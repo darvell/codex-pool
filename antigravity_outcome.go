@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"time"
 )
@@ -45,6 +46,20 @@ func readAntigravityOutcome(resp *http.Response) antigravityOutcome {
 	}
 	outcome.body, _ = readAndCloseAntigravityError(resp)
 	return outcome
+}
+
+func (o antigravityOutcome) bareRateLimit() bool {
+	if o.kind != antigravityQuotaFailure {
+		return false
+	}
+	var payload struct {
+		Error struct {
+			Details []json.RawMessage
+		}
+	}
+	_ = json.Unmarshal(o.body, &payload)
+	_, hasReset := parseAntigravityRetry(o.body, time.Now())
+	return len(payload.Error.Details) == 0 && !hasReset
 }
 
 func (h *proxyHandler) applyAntigravityOutcome(reservation *antigravityReservation, model string, outcome antigravityOutcome, cooldown antigravityCooldown) error {

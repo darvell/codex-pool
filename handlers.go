@@ -191,12 +191,22 @@ func preserveUsageSnapshots(current, loaded []*Account) {
 		resetCredits := append([]RateLimitResetCredit(nil), previous.RateLimitResetCredits...)
 		resetCreditsAvailable := previous.ResetCreditsAvailable
 		resetCreditsRetrievedAt := previous.ResetCreditsRetrievedAt
+		limitedUntil := previous.RateLimitUntil
+		health := previous.health
+		penalty := previous.Penalty
 		previous.mu.Unlock()
 		account.mu.Lock()
 		account.Usage = mergeUsage(account.Usage, usage)
 		account.RateLimitResetCredits = resetCredits
 		account.ResetCreditsAvailable = resetCreditsAvailable
 		account.ResetCreditsRetrievedAt = resetCreditsRetrievedAt
+		if account.RateLimitUntil.Before(limitedUntil) {
+			account.RateLimitUntil = limitedUntil
+		}
+		account.health = health
+		if penalty > account.Penalty {
+			account.Penalty = penalty
+		}
 		account.mu.Unlock()
 	}
 }

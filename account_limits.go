@@ -109,9 +109,10 @@ func isPermanentRefreshTokenError(err error) bool {
 // minutes, so the request moves and the account cools down.
 const maxSameAccountOverloadRetries = 1
 
-// serverOverloadCooldown keeps new requests off an account that shed the
-// same request twice.
-const serverOverloadCooldown = 30 * time.Second
+// serverOverloadCooldown keeps new requests off an account that just
+// shed. A shed wave lasts longer than a few seconds, so the next hello
+// must not start on that account again.
+const serverOverloadCooldown = 2 * time.Minute
 
 func applyServerOverloadCooldown(account *Account) {
 	if account == nil {

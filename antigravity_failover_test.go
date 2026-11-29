@@ -876,3 +876,38 @@ func TestAntigravityCatalogAndRoutingShareAvailability(t *testing.T) {
 		t.Fatalf("catalog reset=%s routing reset=%s", models[0].NextResetAt, report.NextRetryAt)
 	}
 }
+
+func TestAntigravityNeonBare429(t *testing.T) {
+	a := &Account{Type: AccountTypeAntigravity, ID: "a", AccessToken: "a", ProjectID: "pa"}
+	b := &Account{Type: AccountTypeAntigravity, ID: "b", AccessToken: "b", ProjectID: "pb"}
+	var calls []string
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		var envelope struct{ Model string }
+		if err := json.NewDecoder(req.Body).Decode(&envelope); err != nil {
+			t.Fatal(err)
+		}
+		calls = append(calls, req.URL.Host+"/"+envelope.Model)
+		return antigravityHTTPResponse(http.StatusTooManyRequests, `{"error":{"status":"RESOURCE_EXHAUSTED","message":"Resource has been exhausted"}}`), nil
+	})
+	h, _ := testAntigravityHandler(t, transport, a, b)
+	for _, account := range []*Account{a, b} {
+		h.pool.antigravityModels.ReplaceAccount(account.ID, AntigravityAccountSnapshot{
+			FetchedAt: time.Now(), Models: map[string]AntigravityModelInfo{
+				"gemini-4-neon-low": {ID: "gemini-4-neon-low"}, "gemini-4-neon-medium": {ID: "gemini-4-neon-medium"},
+			},
+		})
+	}
+	body := `{"model":"gemini-4-neon","request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}}`
+	req := httptest.NewRequest(http.MethodPost, "/v1internal:streamGenerateContent?alt=sse", strings.NewReader(body))
+	recorder := httptest.NewRecorder()
+	h.handleAntigravityProxy(recorder, req, []byte(body), "gemini-4-neon", "conversation", "user", "origin", "", "request")
+	if got := strings.Join(calls, ","); got != "daily.test/gemini-4-neon-low,daily.test/gemini-4-neon-low" {
+		t.Errorf("requests = %s", got)
+	}
+	if cooled := len(a.ModelRateLimits) + len(b.ModelRateLimits); cooled != 1 {
+		t.Errorf("accounts cooled = %d, want 1", cooled)
+	}
+	if recorder.Code != http.StatusTooManyRequests || recorder.Header().Get("Retry-After") == "" {
+		t.Errorf("status = %d, Retry-After = %q, body = %s", recorder.Code, recorder.Header().Get("Retry-After"), recorder.Body.String())
+	}
+}

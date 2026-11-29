@@ -148,11 +148,22 @@ func requestReasoningEffort(body []byte) string {
 				ThinkingBudget float64 `json:"thinkingBudget"`
 			} `json:"thinkingConfig"`
 		} `json:"generationConfig"`
+		Request struct {
+			GenerationConfig struct {
+				ThinkingConfig struct {
+					ThinkingLevel  string  `json:"thinkingLevel"`
+					ThinkingBudget float64 `json:"thinkingBudget"`
+				} `json:"thinkingConfig"`
+			} `json:"generationConfig"`
+		} `json:"request"`
 	}
 	if json.Unmarshal(body, &request) != nil {
 		return ""
 	}
 	thinking := request.GenerationConfig.ThinkingConfig
+	if thinking.ThinkingLevel == "" && thinking.ThinkingBudget == 0 {
+		thinking = request.Request.GenerationConfig.ThinkingConfig
+	}
 	for _, effort := range []string{request.Reasoning.Effort, request.ReasoningEffort, request.OutputConfig.Effort, thinking.ThinkingLevel} {
 		if effort = strings.TrimSpace(effort); effort != "" {
 			return effort

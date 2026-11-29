@@ -1404,7 +1404,19 @@ func (h *proxyHandler) handleAntigravityProxy(w http.ResponseWriter, r *http.Req
 	}
 
 	exclude := make(map[string]bool)
-	var sawNonQuotaFailure bool
+	var sawNonQuotaFailure, sawRateLimit, cooledBareLimit bool
+	applyOutcome := func(reservation *antigravityReservation, outcome antigravityOutcome, cooldown antigravityCooldown) error {
+		if outcome.kind == antigravityQuotaFailure {
+			sawRateLimit = true
+		}
+		if outcome.bareRateLimit() {
+			if cooledBareLimit {
+				return nil
+			}
+			cooledBareLimit = true
+		}
+		return h.applyAntigravityOutcome(reservation, canonical, outcome, cooldown)
+	}
 	tenant := strings.TrimSpace(userID) + "\x00" + strings.TrimSpace(originID)
 	if tenant == "\x00" {
 		tenant = "anonymous:" + strings.TrimSpace(clientIP) + "\x00" + strings.TrimSpace(conversationID)
@@ -1489,7 +1501,7 @@ func (h *proxyHandler) handleAntigravityProxy(w http.ResponseWriter, r *http.Req
 			if outcome.kind != antigravityServerFailure {
 				antigravityClearNativeReplayOnError(replayScope, outcome.status, outcome.body)
 			}
-			if err := h.applyAntigravityOutcome(reservation, canonical, outcome, antigravityStartCooldown); err != nil || outcome.kind != antigravityQuotaFailure {
+			if err := applyOutcome(reservation, outcome, antigravityStartCooldown); err != nil || outcome.kind != antigravityQuotaFailure {
 				sawNonQuotaFailure = true
 			}
 			release()
@@ -1510,7 +1522,7 @@ func (h *proxyHandler) handleAntigravityProxy(w http.ResponseWriter, r *http.Req
 				case antigravitySuccess:
 					resp = retry
 				case antigravityQuotaFailure, antigravityForbiddenFailure, antigravityServerFailure:
-					_ = h.applyAntigravityOutcome(reservation, canonical, retryOutcome, antigravityKeepCooldown)
+					_ = applyOutcome(reservation, retryOutcome, antigravityKeepCooldown)
 					if retryOutcome.kind != antigravityQuotaFailure {
 						sawNonQuotaFailure = true
 					}
@@ -1567,7 +1579,10 @@ func (h *proxyHandler) handleAntigravityProxy(w http.ResponseWriter, r *http.Req
 	report := buildAntigravityReport(decisions)
 	message := report.publicMessage(requestedModel)
 	format := antigravityFormatForPath(r.URL.Path)
-	if !sawNonQuotaFailure && report.temporaryOnly() {
+	if !sawNonQuotaFailure && (sawRateLimit || report.temporaryOnly()) {
+		if report.Ready > 0 {
+			message = "Antigravity rate limited this request. Try again shortly."
+		}
 		antigravitySetRetryAfter(w.Header(), report.NextRetryAt, time.Now())
 		antigravityWriteError(w, format, http.StatusTooManyRequests, antigravityPublicErrorBody(message))
 		return true
@@ -1680,6 +1695,10 @@ func (h *proxyHandler) doAntigravityRequest(ctx context.Context, incoming http.H
 		return transport.RoundTrip(req)
 	}
 	resp, err := tryBase(provider.dailyBase)
+	family, _, _ := splitAntigravityEffortTier(prepared.UpstreamModel)
+	if family == "gemini-4-neon" {
+		return resp, err
+	}
 	if err == nil && resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
 		return resp, nil
 	}
