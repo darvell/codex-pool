@@ -122,6 +122,53 @@ func unwrapGeminiClientRequest(root map[string]any) map[string]any {
 	return cloneAnyMap(root)
 }
 
+const antigravityNeonSystemLimit = 126
+
+var antigravityClientSystemPrefix = regexp.MustCompile(`(?m)^(?:x-anthropic-billing-header:[^\n]*|You are a Claude agent, built on Anthropic's Claude Agent SDK\.|You are Claude Code, Anthropic's official CLI for Claude(?:, running within the Claude Agent SDK)?\.)\n?`)
+
+func normalizeAntigravityNeonRequest(model string, request map[string]any) {
+	if family, _, ok := splitAntigravityEffortTier(model); !ok || family != "gemini-4-neon" {
+		return
+	}
+	system := mapValue(request["systemInstruction"])
+	parts, _ := system["parts"].([]any)
+	kept := make([]any, 0, len(parts))
+	for _, raw := range parts {
+		part := mapValue(raw)
+		text, _ := part["text"].(string)
+		text = antigravityClientSystemPrefix.ReplaceAllString(text, "")
+		if text == "" {
+			continue
+		}
+		part["text"] = text
+		kept = append(kept, part)
+	}
+	if len(kept) == 0 {
+		delete(request, "systemInstruction")
+		return
+	}
+	system["parts"] = kept
+	request["systemInstruction"] = system
+	texts := make([]string, 0, len(kept))
+	for _, raw := range kept {
+		text, _ := mapValue(raw)["text"].(string)
+		texts = append(texts, text)
+	}
+	if len(strings.Join(texts, "\n\n")) <= antigravityNeonSystemLimit {
+		return
+	}
+	delete(request, "systemInstruction")
+	text := strings.Join(texts, "\n\n")
+	contents, _ := request["contents"].([]any)
+	if len(contents) > 0 && mapValue(contents[0])["role"] == "user" {
+		content := mapValue(contents[0])
+		parts, _ := content["parts"].([]any)
+		content["parts"] = append([]any{map[string]any{"text": text}}, parts...)
+		return
+	}
+	request["contents"] = append([]any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": text}}}}, contents...)
+}
+
 func prepareAntigravityRequest(path string, body []byte, requestedModel, projectID, conversationID string, registry *antigravityModelRegistry) (antigravityPreparedRequest, error) {
 	publicModel := strings.TrimSpace(requestedModel)
 	if publicModel == "" {
@@ -172,6 +219,7 @@ func prepareAntigravityRequest(path string, body []byte, requestedModel, project
 	if err != nil {
 		return antigravityPreparedRequest{}, err
 	}
+	normalizeAntigravityNeonRequest(upstreamModel, gemini)
 	delete(gemini, "stream")
 	delete(gemini, "model")
 	delete(gemini, "safetySettings")

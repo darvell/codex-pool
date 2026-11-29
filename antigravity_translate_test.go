@@ -464,3 +464,60 @@ func TestTranslateAntigravityErrorShapes(t *testing.T) {
 		t.Fatalf("bad OpenAI error: %#v", openAI)
 	}
 }
+
+func TestPrepareAntigravityNeonNormalizesClientPrompt(t *testing.T) {
+	longPrompt := strings.Repeat("project instructions ", 10)
+	body, err := json.Marshal(map[string]any{
+		"model": "gemini-4-neon",
+		"request": map[string]any{
+			"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hello"}}}},
+			"systemInstruction": map[string]any{"parts": []any{
+				map[string]any{"text": "x-anthropic-billing-header: cc_version=test; cc_entrypoint=cli;"},
+				map[string]any{"text": "You are a Claude agent, built on Anthropic's Claude Agent SDK."},
+				map[string]any{"text": longPrompt},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareAntigravityRequest("/v1internal:streamGenerateContent", body, "gemini-4-neon", "project", "", neonRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := decodeMap(t, prepared.Body)["request"].(map[string]any)
+	if _, exists := inner["systemInstruction"]; exists {
+		t.Fatalf("oversized system instruction retained: %#v", inner["systemInstruction"])
+	}
+	contents := inner["contents"].([]any)
+	parts := contents[0].(map[string]any)["parts"].([]any)
+	if len(parts) != 2 || parts[0].(map[string]any)["text"] != longPrompt || parts[1].(map[string]any)["text"] != "hello" {
+		t.Fatalf("system prompt was not preserved before user text: %#v", parts)
+	}
+}
+
+func TestPrepareAntigravityNeonKeepsShortCleanPrompt(t *testing.T) {
+	body := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"systemInstruction":{"parts":[{"text":"Be concise."}]}}}`)
+	prepared, err := prepareAntigravityRequest("/v1internal:streamGenerateContent", body, "gemini-4-neon-high", "project", "", neonRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := decodeMap(t, prepared.Body)["request"].(map[string]any)
+	system := inner["systemInstruction"].(map[string]any)
+	parts := system["parts"].([]any)
+	if len(parts) != 1 || parts[0].(map[string]any)["text"] != "Be concise." {
+		t.Fatalf("clean short prompt changed: %#v", system)
+	}
+}
+
+func TestPrepareAntigravityOtherModelKeepsSystemInstruction(t *testing.T) {
+	body := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"systemInstruction":{"parts":[{"text":"x-anthropic-billing-header: cc_version=test;"}]}}}`)
+	prepared, err := prepareAntigravityRequest("/v1internal:streamGenerateContent", body, "gemini-3.8-flash-low", "project", "", neonRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := decodeMap(t, prepared.Body)["request"].(map[string]any)
+	if inner["systemInstruction"] == nil {
+		t.Fatal("non-Neon prompt changed")
+	}
+}
