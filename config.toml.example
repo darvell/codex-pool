@@ -37,7 +37,7 @@ jwt_secret = ""
 storage_path = "./data/pool_users.json"
 
 # Optional model name aliases (short name -> upstream model).
-# Built-in defaults always include: gpt-5.6 -> gpt-5.6-sol
-# Entries here override built-ins.
+# Built-in defaults include: gpt-5.6 -> gpt-5.6-sol and
+# gpt-6-sol -> gpt-6.2-sol. Entries here override built-ins.
 # [model_aliases]
 # "gpt-5.6" = "gpt-5.6-sol"

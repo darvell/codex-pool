@@ -19,8 +19,8 @@ func TestDefaultModelAliasGPT56ToSol(t *testing.T) {
 	if !ok || got != "gpt-5.6-sol" {
 		t.Fatalf("resolve(GPT-5.6) = (%q, %v), want (gpt-5.6-sol, true)", got, ok)
 	}
-	if got, ok = aliases.resolve("gpt-6-sol"); !ok || got != "gpt-6.1-sol" {
-		t.Fatalf("resolve(gpt-6-sol) = (%q, %v), want (gpt-6.1-sol, true)", got, ok)
+	if got, ok = aliases.resolve("gpt-6-sol"); !ok || got != "gpt-6.2-sol" {
+		t.Fatalf("resolve(gpt-6-sol) = (%q, %v), want (gpt-6.2-sol, true)", got, ok)
 	}
 	// Real variant names pass through.
 	for _, model := range []string{"gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"} {
@@ -31,7 +31,7 @@ func TestDefaultModelAliasGPT56ToSol(t *testing.T) {
 	}
 
 	for model, want := range map[string]string{
-		"gpt-6-sol[1m]":     "gpt-6.1-sol",
+		"gpt-6-sol[1m]":     "gpt-6.2-sol",
 		"gpt-6.1-sol[1m]":   "gpt-6.1-sol",
 		"gpt-5.6-sol[1m]":   "gpt-5.6-sol",
 		"gpt-5.6-terra[1m]": "gpt-5.6-terra",
@@ -92,8 +92,8 @@ func TestApplyModelAliasRewritesBody(t *testing.T) {
 func TestGPT6LongProfilesRewriteRequests(t *testing.T) {
 	aliases := newModelAliases(nil)
 	for input, want := range map[string]string{
-		"gpt-6-sol":       "gpt-6.1-sol",
-		"gpt-6-sol[1m]":   "gpt-6.1-sol",
+		"gpt-6-sol":       "gpt-6.2-sol",
+		"gpt-6-sol[1m]":   "gpt-6.2-sol",
 		"gpt-6.1-sol[1m]": "gpt-6.1-sol",
 		"gpt-6-luna[1m]":  "gpt-6-luna",
 	} {

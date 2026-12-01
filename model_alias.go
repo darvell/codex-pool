@@ -10,7 +10,7 @@ import (
 // [model_aliases]. Keys are matched case-insensitively at resolve time.
 var defaultModelAliases = profileRequestAliases(map[string]string{
 	"gpt-5.6":   "gpt-5.6-sol",
-	"gpt-6-sol": "gpt-6.1-sol",
+	"gpt-6-sol": "gpt-6.2-sol",
 })
 
 // modelAliases manages model name aliases. Thread-safe for hot-reload.
