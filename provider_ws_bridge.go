@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
+
+	"github.com/google/uuid"
 )
 
 // The Codex Responses websocket reaches chatgpt.com, which rejects models
@@ -15,13 +18,56 @@ import (
 // the relay hands those turns to the pool's HTTP route through the same
 // bridge Pro models use and writes the SSE events back as websocket frames.
 
-// webSocketBridgesModel reports models the HTTP route serves from a provider
-// other than the Codex backend.
-func (h *proxyHandler) webSocketBridgesModel(model string) bool {
-	if modelRequiresHTTPProviderRoute(model) {
-		return true
+type websocketBridgeProviderKey struct{}
+
+func withWebSocketBridgeProvider(r *http.Request, provider wsProviderRoute) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), websocketBridgeProviderKey{}, provider))
+}
+
+func websocketBridgeProviderFromRequest(r *http.Request) (wsProviderRoute, bool) {
+	provider, ok := r.Context().Value(websocketBridgeProviderKey{}).(wsProviderRoute)
+	return provider, ok
+}
+
+type wsProviderRoute struct {
+	account AccountType
+	format  RequestFormat
+}
+
+func (h *proxyHandler) websocketBridgeProvider(model string) (wsProviderRoute, bool) {
+	if !strings.Contains(model, "/") && isOpenAIModel(model) {
+		return wsProviderRoute{}, false
 	}
-	return h.pool != nil && shouldRouteAntigravityModel(&h.pool.antigravityModels, model)
+	if h.pool != nil && shouldRouteAntigravityModel(&h.pool.antigravityModels, model) {
+		return wsProviderRoute{account: AccountTypeAntigravity}, true
+	}
+	if route, _, ok := h.externalModelRoute(model, bufferedModelRoute); ok {
+		format := FormatClaude
+		switch route.accountType {
+		case AccountTypeGrok:
+			format = FormatUnknown
+		case AccountTypeMistral, AccountTypeMistralVibe:
+			format = FormatOpenAI
+		case AccountTypeOpencodeGo:
+			format = FormatOpenAI
+			switch opencodeGoEndpointForModel(opencodeGoUpstreamModel(model)) {
+			case opencodeGoEndpointMessages:
+				format = FormatClaude
+			case opencodeGoEndpointResponses:
+				format = FormatUnknown
+			}
+		}
+		return wsProviderRoute{account: route.accountType, format: format}, true
+	}
+	if isClaudeModel(model) {
+		return wsProviderRoute{account: AccountTypeClaude, format: FormatClaude}, true
+	}
+	return wsProviderRoute{}, false
+}
+
+func (h *proxyHandler) webSocketBridgesModel(model string) bool {
+	_, ok := h.websocketBridgeProvider(model)
+	return ok
 }
 
 // providerWSTranscript lets a websocket client chain turns with
@@ -32,6 +78,7 @@ func (h *proxyHandler) webSocketBridgesModel(model string) bool {
 type providerWSTranscript struct {
 	mu      sync.Mutex
 	pending []json.RawMessage
+	output  codexToolReplayCollector
 	turns   map[string][]json.RawMessage
 }
 
@@ -50,6 +97,10 @@ func newProviderRoutedWS(ctx context.Context, h *proxyHandler, r *http.Request, 
 
 func (h *proxyHandler) providerWSHandler(transcript *providerWSTranscript) proWSHandler {
 	return func(w http.ResponseWriter, r *http.Request, body []byte, model string) bool {
+		provider, bridge := h.websocketBridgeProvider(model)
+		if !bridge {
+			return false
+		}
 		expanded, ok := transcript.expand(body)
 		if !ok {
 			w.Header().Set("Content-Type", "application/json")
@@ -58,11 +109,22 @@ func (h *proxyHandler) providerWSHandler(transcript *providerWSTranscript) proWS
 			return true
 		}
 
+		if bytes.Equal(rawJSONField(expanded, "generate"), []byte("false")) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			response := map[string]any{
+				"id": "resp_" + uuid.NewString(), "object": "response", "model": model,
+				"status": "completed", "output": []any{},
+			}
+			_, _ = w.Write(append(append([]byte("data: "), mustJSON(map[string]any{"type": "response.completed", "response": response})...), '\n', '\n'))
+			return true
+		}
+
 		for _, key := range []string{"Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol"} {
 			r.Header.Del(key)
 		}
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "text/event-stream")
+		r = withWebSocketBridgeProvider(r, provider)
 		r.Header.Del("Content-Length")
 		r.Body = io.NopCloser(bytes.NewReader(expanded))
 		r.ContentLength = int64(len(expanded))
@@ -95,6 +157,7 @@ func (t *providerWSTranscript) expand(body []byte) ([]byte, bool) {
 		delete(request, "previous_response_id")
 	}
 	t.pending = input
+	t.output = codexToolReplayCollector{}
 
 	encoded, err := json.Marshal(input)
 	if err != nil {
@@ -109,23 +172,30 @@ func (t *providerWSTranscript) expand(body []byte) ([]byte, bool) {
 }
 
 func (t *providerWSTranscript) observe(data []byte) {
-	var event struct {
-		Type     string `json:"type"`
-		Response struct {
-			ID     string            `json:"id"`
-			Output []json.RawMessage `json:"output"`
-		} `json:"response"`
-	}
-	if json.Unmarshal(data, &event) != nil || event.Type != "response.completed" || event.Response.ID == "" {
+	kind := codexEventType(data)
+	switch kind {
+	case "response.output_item.done", "response.completed", "response.done":
+	default:
 		return
 	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.turns) >= maxProviderWSTranscriptTurns {
-		t.turns = map[string][]json.RawMessage{}
+	t.output.AddEvent(kind, data)
+	if kind == "response.output_item.done" {
+		return
 	}
-	t.turns[event.Response.ID] = append(append([]json.RawMessage{}, t.pending...), event.Response.Output...)
+	id := rawStringValue(rawJSONField(rawJSONField(data, "response"), "id"))
+	if id == "" {
+		return
+	}
+	if len(t.turns) >= maxProviderWSTranscriptTurns {
+		clear(t.turns)
+	}
+	items, truncated := capHistory(combineInputItems(t.pending, t.output.AllItems()))
+	if !truncated {
+		t.turns[id] = items
+	}
 }
 
 func responsesInputItems(raw json.RawMessage) []json.RawMessage {

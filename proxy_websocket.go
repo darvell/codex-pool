@@ -76,8 +76,8 @@ func (h *proxyHandler) proxyRequestWebSocket(
 		if err == nil {
 			_, err = client.account()
 		}
-		if err == nil {
-			h.proxyProOnlyWebSocket(w, r, reqID)
+		if err == nil || h.pool.count() > h.pool.countByType(AccountTypeCodex) {
+			h.proxyHTTPBackedWebSocket(w, r, reqID)
 			return
 		}
 	}

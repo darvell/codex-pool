@@ -222,13 +222,23 @@ func TestClientAuthStillRejected(t *testing.T) {
 	t.Setenv("POOL_JWT_SECRET", "test-secret")
 	base, _ := url.Parse("http://127.0.0.1:1")
 	fx := newCodexProxyFixture(t, base, nil)
-	resp, err := http.Get(fx.server.URL + "/v1/models")
+	resp, err := http.Post(fx.server.URL+"/v1/responses", "application/json", strings.NewReader(`{"model":"opus","input":"hi"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("missing client credential status=%d", resp.StatusCode)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, handshake, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(fx.server.URL, "http")+"/v1/responses", nil)
+	if err == nil {
+		conn.CloseNow()
+		t.Fatal("anonymous inference websocket opened")
+	}
+	if handshake == nil || handshake.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous websocket: response=%v err=%v", handshake, err)
 	}
 }
 

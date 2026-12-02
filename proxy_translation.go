@@ -47,6 +47,17 @@ func translateProxyRequest(r *http.Request, body []byte, accountType AccountType
 		result.direction = TranslateResponsesToClaude
 	}
 
+	if bridge, ok := websocketBridgeProviderFromRequest(r); ok {
+		switch bridge.format {
+		case FormatClaude:
+			result.direction = TranslateResponsesToClaude
+			target = FormatClaude
+		case FormatOpenAI:
+			result.direction = TranslateResponsesToChat
+			target = FormatOpenAI
+		}
+	}
+
 	result.source, result.target = source, target
 	var err error
 	switch result.direction {
@@ -69,6 +80,12 @@ func translateProxyRequest(r *http.Request, body []byte, accountType AccountType
 			result.body, result.imageFormat, err = translateImagesGenerationToResponses(body)
 		}
 		result.path = "/v1/responses"
+	case TranslateResponsesToChat:
+		result.body, err = translateResponsesToClaudeRequest(body)
+		if err == nil {
+			result.body, err = translateClaudeReqToOpenAI(result.body)
+		}
+		result.path = "/v1/chat/completions"
 	case TranslateResponsesToClaude:
 		result.body, err = translateResponsesToClaudeRequest(body)
 		result.path = "/v1/messages"

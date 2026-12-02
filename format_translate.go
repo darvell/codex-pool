@@ -39,6 +39,7 @@ const (
 	TranslateResponsesToClaude                         // Client sent Responses API, upstream expects Claude Messages
 	TranslateClaudeToResponses                         // Client sent Claude format, upstream expects Responses API
 	TranslateImagesToResponses                         // Client sent OpenAI Images API, upstream expects Responses image_generation tool
+	TranslateResponsesToChat
 )
 
 // detectRequestFormat determines the API format from the request path.
@@ -1425,6 +1426,8 @@ func logTranslation(reqID string, direction TranslateDirection, debug bool) {
 		log.Printf("[%s] format translation: completions -> responses api", reqID)
 	case TranslateResponsesToClaude:
 		log.Printf("[%s] format translation: responses api -> claude", reqID)
+	case TranslateResponsesToChat:
+		log.Printf("[%s] format translation: responses api -> chat completions", reqID)
 	case TranslateClaudeToResponses:
 		log.Printf("[%s] format translation: claude -> responses api", reqID)
 	}

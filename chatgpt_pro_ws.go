@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-func (h *proxyHandler) proxyProOnlyWebSocket(w http.ResponseWriter, r *http.Request, reqID string) {
+func (h *proxyHandler) proxyHTTPBackedWebSocket(w http.ResponseWriter, r *http.Request, reqID string) {
 	options := &websocket.AcceptOptions{InsecureSkipVerify: true}
 	if h.cfg.websocketCompression {
 		options.CompressionMode = websocket.CompressionNoContextTakeover
@@ -36,8 +36,7 @@ func (h *proxyHandler) proxyProOnlyWebSocket(w http.ResponseWriter, r *http.Requ
 	atomic.AddInt64(&h.inflight, 1)
 	defer atomic.AddInt64(&h.inflight, -1)
 	activity := make(chan struct{}, 1)
-	var bridge *chatGPTProWS
-	bridge = newChatGPTProWS(ctx, r, h.handleChatGPTPro, func(ctx context.Context, data []byte) error {
+	write := func(ctx context.Context, data []byte) error {
 		if err := writer.Write(ctx, websocket.MessageText, data); err != nil {
 			return err
 		}
@@ -46,8 +45,13 @@ func (h *proxyHandler) proxyProOnlyWebSocket(w http.ResponseWriter, r *http.Requ
 		default:
 		}
 		return nil
-	}, limit, func() { session.setActive(bridge.Active()) })
-	defer bridge.Close()
+	}
+	var pro, provider *chatGPTProWS
+	onDone := func() { session.setActive(pro.Active() || provider.Active()) }
+	pro = newChatGPTProWS(ctx, r, h.handleChatGPTPro, write, limit, onDone)
+	provider = newProviderRoutedWS(ctx, h, r, write, limit, onDone)
+	defer pro.Close()
+	defer provider.Close()
 	heartbeatErr, stopHeartbeat := startWebSocketHeartbeat(ctx, writer, h.cfg.websocketHeartbeatInterval, "client")
 	defer stopHeartbeat()
 	var idle *time.Timer
@@ -104,8 +108,11 @@ func (h *proxyHandler) proxyProOnlyWebSocket(w http.ResponseWriter, r *http.Requ
 			}
 			userID, _, _, _, _ := h.authorizePoolCredentialRequest(r)
 			data = applyEffortCapToJSONFrame(h, reqID, userID, getClientIP(r), data)
-			handled, err := bridge.Handle(data)
-			session.setActive(bridge.Active())
+			handled, err := pro.Handle(data)
+			if !handled && err == nil {
+				handled, err = provider.Handle(data)
+			}
+			onDone()
 			if err != nil {
 				return
 			}

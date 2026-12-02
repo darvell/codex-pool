@@ -88,6 +88,12 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	}
 
 	provider, targetBase := h.pickUpstream(r.URL.Path, r.Header)
+	if bridgeProvider, ok := websocketBridgeProviderFromRequest(r); ok {
+		provider = h.registry.ForType(bridgeProvider.account)
+		if provider != nil {
+			targetBase = provider.UpstreamURL(r.URL.Path)
+		}
+	}
 	if provider == nil || targetBase == nil {
 		http.Error(w, "no upstream for path", http.StatusNotFound)
 		return
@@ -1435,11 +1441,14 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 						debug: h.cfg.debug.Load(),
 						reqID: reqID,
 					}
-				} else if translateDir == TranslateResponsesToClaude {
+				} else if translateDir == TranslateResponsesToClaude || translateDir == TranslateResponsesToChat {
 					writer = &claudeToResponsesWriter{
 						w:     writer,
 						debug: h.cfg.debug.Load(),
 						reqID: reqID,
+					}
+					if translateDir == TranslateResponsesToChat {
+						writer = &sseTranslateWriter{w: writer, direction: TranslateOAIToClaude, finishOnReason: isMistralType(accountType)}
 					}
 				} else if translateDir == TranslateClaudeToResponses {
 					writer = &responsesToClaudeWriter{
