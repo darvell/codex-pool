@@ -15,6 +15,7 @@ import (
 var apiKeyDirectories = map[AccountType]string{
 	AccountTypeKimi:        "kimi",
 	AccountTypeMinimax:     "minimax",
+	AccountTypeSubQ:        "subq",
 	AccountTypeMistral:     "mistral",
 	AccountTypeMistralVibe: "mistral_vibe",
 	AccountTypeOpencodeGo:  "opencode_go",

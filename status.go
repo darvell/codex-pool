@@ -19,6 +19,7 @@ type StatusData struct {
 	ClaudeCount     int
 	KimiCount       int
 	MinimaxCount    int
+	SubQCount       int
 	ZAICount        int
 	GrokCount       int
 	PoolUsers       int
@@ -108,6 +109,8 @@ func (h *proxyHandler) serveStatusPage(w http.ResponseWriter, r *http.Request) {
 			data.KimiCount++
 		case AccountTypeMinimax:
 			data.MinimaxCount++
+		case AccountTypeSubQ:
+			data.SubQCount++
 		case AccountTypeZAI:
 			data.ZAICount++
 		case AccountTypeGrok:

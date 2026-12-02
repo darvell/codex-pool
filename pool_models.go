@@ -48,7 +48,7 @@ func nativeWebSearchTools(accountType AccountType, enabled bool) map[string]pool
 
 	var descriptor poolNativeToolDescriptor
 	switch accountType {
-	case AccountTypeCodex, AccountTypeGrok:
+	case AccountTypeCodex, AccountTypeGrok, AccountTypeSubQ:
 		descriptor = poolNativeToolDescriptor{
 			Protocol: "openai-responses",
 			Endpoint: "/v1/responses",

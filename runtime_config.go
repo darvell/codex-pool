@@ -26,6 +26,7 @@ type config struct {
 	claudeBase             *url.URL
 	kimiBase               *url.URL
 	minimaxBase            *url.URL
+	subqBase               *url.URL
 	zaiBase                *url.URL
 	xiaomiBase             *url.URL
 	grokBase               *url.URL
@@ -135,6 +136,7 @@ func buildConfig() *config {
 	cfg.claudeBase = mustParse(getenv("UPSTREAM_CLAUDE_BASE", "https://api.anthropic.com"))
 	cfg.kimiBase = mustParse(getenv("UPSTREAM_KIMI_BASE", "https://api.kimi.com/coding"))
 	cfg.minimaxBase = mustParse(getenv("UPSTREAM_MINIMAX_BASE", "https://api.minimax.io/anthropic"))
+	cfg.subqBase = mustParse(getenv("UPSTREAM_SUBQ_BASE", "https://api.subq.ai/v1"))
 	cfg.zaiBase = mustParse(getenv("UPSTREAM_ZAI_BASE", "https://api.z.ai/api/anthropic"))
 	cfg.xiaomiBase = mustParse(getenv("UPSTREAM_XIAOMI_BASE", "https://token-plan-sgp.xiaomimimo.com/anthropic"))
 	cfg.grokBase = mustParse(getConfigString("UPSTREAM_GROK_BASE", fileCfg.GrokBase, "https://cli-chat-proxy.grok.com/v1"))

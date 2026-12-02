@@ -49,6 +49,10 @@ func (p *MinimaxProvider) modelCatalog() providerModelCatalog {
 	return providerModelCatalog{base: p.UpstreamURL("/v1/models"), path: "/v1/models", parse: parseProviderModels}
 }
 
+func (p *SubQProvider) modelCatalog() providerModelCatalog {
+	return providerModelCatalog{base: p.UpstreamURL("/v1/models"), path: "/models", parse: parseProviderModels}
+}
+
 func (p *ZAIProvider) modelCatalog() providerModelCatalog {
 	return providerModelCatalog{base: p.UpstreamURL("/v1/models"), path: "/v1/models", parse: parseProviderModels}
 }

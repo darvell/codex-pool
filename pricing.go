@@ -63,6 +63,8 @@ var subscriptionCosts = map[subscriptionKey]struct {
 	{AccountTypeKimi, "kimi"}:               {0, "Kimi Token Plan"},
 	{AccountTypeKimi, ""}:                   {0, "Kimi Token Plan"},
 	{AccountTypeMinimax, "minimax"}:         {0, "MiniMax Token Plan"},
+	{AccountTypeSubQ, "subq_api"}:           {0, "SubQ API"},
+	{AccountTypeSubQ, ""}:                   {0, "SubQ API"},
 	{AccountTypeMinimax, ""}:                {0, "MiniMax Token Plan"},
 	{AccountTypeZAI, "zai"}:                 {0, "Z.ai Coding Plan"},
 	{AccountTypeZAI, ""}:                    {0, "Z.ai Coding Plan"},
@@ -322,6 +324,7 @@ var defaultModelForProvider = map[AccountType]string{
 	AccountTypeAntigravity: "gemini-3.6-flash",
 	AccountTypeKimi:        "k3",
 	AccountTypeMinimax:     "MiniMax-M3",
+	AccountTypeSubQ:        "subq-savant-1.4",
 	AccountTypeZAI:         "glm-5.3",
 	AccountTypeXiaomi:      "mimo-v2.5-pro",
 	AccountTypeGrok:        "grok-4.6",
@@ -389,7 +392,7 @@ func inputTokensExcludeCached(ru RequestUsage) bool {
 	// Historical records predate InputTokenMode. These providers expose the
 	// Anthropic usage shape, where input_tokens is uncached input only.
 	switch ru.AccountType {
-	case AccountTypeClaude, AccountTypeKimi, AccountTypeMinimax, AccountTypeZAI, AccountTypeXiaomi, AccountTypeAdverserial, AccountTypeOpencodeGo:
+	case AccountTypeClaude, AccountTypeKimi, AccountTypeMinimax, AccountTypeSubQ, AccountTypeZAI, AccountTypeXiaomi, AccountTypeAdverserial, AccountTypeOpencodeGo:
 		return true
 	default:
 		return false

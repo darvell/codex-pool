@@ -65,7 +65,7 @@ func providerTargetFormat(accountType AccountType) RequestFormat {
 		return FormatClaude
 	case AccountTypeMistral, AccountTypeMistralVibe:
 		return FormatOpenAI
-	case AccountTypeCodex:
+	case AccountTypeCodex, AccountTypeSubQ:
 		return FormatOpenAI
 	default:
 		return FormatUnknown

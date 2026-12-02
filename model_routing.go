@@ -39,6 +39,7 @@ func externalModelRoutes() []externalModelRoute {
 	return []externalModelRoute{
 		{accountType: AccountTypeKimi, matches: isKimiModel, rewrite: rewriteModelInBody, discovery: catalogModelIdentity, rewriteChangedOnly: true, claimsBareModels: true},
 		{accountType: AccountTypeMinimax, matches: isMinimaxModel, canonical: minimaxCanonicalModel, rewrite: rewriteModelInBody, claimsBareModels: true},
+		{accountType: AccountTypeSubQ, matches: isSubQModel, canonical: subQCanonicalModel, rewrite: rewriteModelInBody, discovery: catalogModelIdentity, rewriteChangedOnly: true, claimsBareModels: true},
 		{accountType: AccountTypeZAI, matches: isZAIModel, canonical: zaiCanonicalModel, rewrite: rewriteModelInBody, claimsBareModels: true},
 		{accountType: AccountTypeXiaomi, matches: isXiaomiModel, canonical: xiaomiCanonicalModel, rewrite: rewriteModelInBody, claimsBareModels: true},
 		{accountType: AccountTypeGrok, matches: isGrokModel, canonical: grokCanonicalModel, rewrite: rewriteAndSanitizeGrokRequestBody, claimsBareModels: true},

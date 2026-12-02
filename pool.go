@@ -25,6 +25,7 @@ const (
 	AccountTypeClaude      AccountType = "claude"
 	AccountTypeKimi        AccountType = "kimi"
 	AccountTypeMinimax     AccountType = "minimax"
+	AccountTypeSubQ        AccountType = "subq"
 	AccountTypeZAI         AccountType = "zai"
 	AccountTypeXiaomi      AccountType = "xiaomi"
 	AccountTypeGrok        AccountType = "grok"
@@ -395,6 +396,7 @@ func loadPool(dir string, registry *ProviderRegistry) ([]*Account, error) {
 		"antigravity":  AccountTypeAntigravity,
 		"kimi":         AccountTypeKimi,
 		"minimax":      AccountTypeMinimax,
+		"subq":         AccountTypeSubQ,
 		"zai":          AccountTypeZAI,
 		"xiaomi":       AccountTypeXiaomi,
 		"grok":         AccountTypeGrok,
@@ -871,6 +873,9 @@ func accountSupportsDiscoveredModel(account *Account, model string) bool {
 func accountDiscoveredModel(account *Account, model string) (DiscoveredModel, bool) {
 	if upstream, ok := defaultModelAliases[strings.ToLower(model)]; ok {
 		model = upstream
+	}
+	if account != nil && account.Type == AccountTypeSubQ {
+		model = subQCanonicalModel(model)
 	}
 	if account != nil && account.Type == AccountTypeMistralVibe {
 		if !account.vibeAccount.current() || !isMistralVibeModel(model) {
@@ -1657,7 +1662,7 @@ func saveAccount(a *Account) error {
 		return saveClaudeAccount(a)
 	case AccountTypeKimi:
 		return saveAPIKeyAccount(a)
-	case AccountTypeMinimax:
+	case AccountTypeMinimax, AccountTypeSubQ:
 		return saveAPIKeyAccount(a)
 	case AccountTypeZAI:
 		return saveAPIKeyAccount(a)

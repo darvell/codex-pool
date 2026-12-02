@@ -551,6 +551,8 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.handleKimiAdd(w, r)
 		case "/api/pool/accounts/minimax/add":
 			h.handleMinimaxAdd(w, r)
+		case "/api/pool/accounts/subq/add":
+			h.handleSubQAdd(w, r)
 		case "/api/pool/accounts/zai/add":
 			h.handleZAIAdd(w, r)
 		case "/api/pool/accounts/xiaomi/add":
@@ -636,6 +638,14 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.serveKimiAdmin(w, r)
+		return
+	}
+
+	if strings.HasPrefix(r.URL.Path, "/admin/subq") {
+		if !h.checkAdminAuth(w, r) {
+			return
+		}
+		h.serveSubQAdmin(w, r)
 		return
 	}
 

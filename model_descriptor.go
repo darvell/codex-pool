@@ -4,7 +4,7 @@ import "strings"
 
 func modelProtocol(provider AccountType, id string) string {
 	switch provider {
-	case AccountTypeCodex, AccountTypeGrok:
+	case AccountTypeCodex, AccountTypeGrok, AccountTypeSubQ:
 		return "openai"
 	case AccountTypeGemini:
 		return "gemini"

@@ -30,7 +30,7 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 	clientIP := getClientIP(r)
 	exclude := h.pool.tierExclusions(nil, accountType, requestedModel, requestedTier)
 	var acc *Account
-	if accountType == AccountTypeKimi {
+	if accountType == AccountTypeKimi || accountType == AccountTypeSubQ {
 		acc = h.pool.candidateForModel(contextSession, exclude, accountType, requiredPlan, clientIP, requestedModel)
 	} else {
 		acc = h.pool.candidate(contextSession, exclude, accountType, requiredPlan, clientIP)

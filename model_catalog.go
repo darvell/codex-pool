@@ -50,6 +50,8 @@ var poolModels = addContextProfiles([]poolModel{
 	{AccountType: AccountTypeClaude, ID: "claude-haiku-4-5-20251001", DisplayName: "Claude Haiku 4.5", ContextWindow: 200000, MaxTokens: 64000, Reasoning: true, Input: []string{"text", "image"}, Aliases: []string{"haiku", "claude-haiku-4-5"}},
 	{AccountType: AccountTypeClaude, ID: "claude-sonnet-4-5-20250929", DisplayName: "Claude Sonnet 4.5", ContextWindow: 200000, MaxTokens: 64000, Reasoning: true, Input: []string{"text", "image"}},
 
+	{AccountType: AccountTypeSubQ, ID: "subq-savant-1.4", DisplayName: "SubQ Savant 1.4", Description: "Long-context reasoning model for text generation.", ContextWindow: 4000000, MaxTokens: 128000, Reasoning: true, WebSearch: true, Input: []string{"text", "image"}, Aliases: []string{"subq-savant-latest"}, RequiresDiscovery: true},
+
 	{AccountType: AccountTypeKimi, ID: "k3", DisplayName: "Kimi K3", Description: "Kimi's flagship model for long-horizon coding and knowledge work.", ContextWindow: 1048576, MaxTokens: 32768, Reasoning: true, WebSearch: true, Input: []string{"text", "image", "video"}},
 	{AccountType: AccountTypeKimi, ID: "k3-256k", DisplayName: "Kimi K3-256K", Description: "Kimi K3 with a smaller context window and lower latency.", ContextWindow: 262144, MaxTokens: 32768, Reasoning: true, WebSearch: true, Input: []string{"text", "image"}},
 	{AccountType: AccountTypeKimi, ID: "kimi-for-coding", DisplayName: "K2.7 Coding", ContextWindow: 262144, MaxTokens: 32768, Reasoning: true, Input: []string{"text", "image", "video"}, Aliases: []string{"kimi", "k2p5", "kimi-k2-thinking"}},

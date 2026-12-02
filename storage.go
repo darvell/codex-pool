@@ -102,6 +102,7 @@ type UserDailyUsage struct {
 	GeminiTokens  int64 `json:"gemini_tokens,omitempty"`
 	KimiTokens    int64 `json:"kimi_tokens,omitempty"`
 	MinimaxTokens int64 `json:"minimax_tokens,omitempty"`
+	SubQTokens    int64 `json:"subq_tokens,omitempty"`
 }
 
 // UserHourlyUsage tracks per-hour per-provider token usage.
@@ -453,6 +454,8 @@ func (s *usageStore) recordWithCost(u RequestUsage, costUSD float64) error {
 				daily.KimiTokens += u.BillableTokens
 			case AccountTypeMinimax:
 				daily.MinimaxTokens += u.BillableTokens
+			case AccountTypeSubQ:
+				daily.SubQTokens += u.BillableTokens
 			}
 			enc, err = json.Marshal(&daily)
 			if err != nil {

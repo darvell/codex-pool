@@ -44,7 +44,7 @@ func (h *proxyHandler) websocketBridgeProvider(model string) (wsProviderRoute, b
 	if route, _, ok := h.externalModelRoute(model, bufferedModelRoute); ok {
 		format := FormatClaude
 		switch route.accountType {
-		case AccountTypeGrok:
+		case AccountTypeGrok, AccountTypeSubQ:
 			format = FormatUnknown
 		case AccountTypeMistral, AccountTypeMistralVibe:
 			format = FormatOpenAI
