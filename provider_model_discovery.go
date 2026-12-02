@@ -33,8 +33,9 @@ type DiscoveredModel struct {
 }
 
 type providerModelSnapshot struct {
-	FetchedAt time.Time                  `json:"fetched_at"`
-	Models    map[string]DiscoveredModel `json:"models"`
+	FetchedAt    time.Time                  `json:"fetched_at"`
+	Models       map[string]DiscoveredModel `json:"models"`
+	codexCatalog *nativeCodexCatalog
 }
 
 func parseProviderModels(body []byte) (map[string]DiscoveredModel, error) {
@@ -252,7 +253,16 @@ func fetchProviderModels(ctx context.Context, transport http.RoundTripper, provi
 	if err != nil {
 		return providerModelSnapshot{}, err
 	}
-	return providerModelSnapshot{FetchedAt: time.Now().UTC(), Models: models}, nil
+	snapshot := providerModelSnapshot{FetchedAt: time.Now().UTC(), Models: models}
+	if provider.Type() == AccountTypeCodex {
+		var root struct {
+			Models json.RawMessage `json:"models"`
+		}
+		if json.Unmarshal(body, &root) == nil && len(root.Models) > 0 {
+			snapshot.codexCatalog = &nativeCodexCatalog{version: req.URL.Query().Get("client_version"), rows: root.Models}
+		}
+	}
+	return snapshot, nil
 }
 
 func fetchOpencodeGoFreeModels(ctx context.Context, transport http.RoundTripper, provider *OpencodeGoProvider) (map[string]DiscoveredModel, error) {
@@ -325,6 +335,7 @@ func syncProviderModels(ctx context.Context, transport http.RoundTripper, regist
 	changed := !reflect.DeepEqual(account.Models, snapshot.Models)
 	account.Models = snapshot.Models
 	account.ModelsFetchedAt = snapshot.FetchedAt
+	account.codexCatalog = snapshot.codexCatalog
 	if account.Type == AccountTypeCodex {
 		hasDaybreak := accountHasDaybreak(snapshot.Models)
 		if account.CyberAccess != hasDaybreak {

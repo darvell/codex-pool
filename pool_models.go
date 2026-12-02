@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -267,12 +268,34 @@ func servePoolModels(w http.ResponseWriter, pools ...*poolState) {
 	})
 }
 
-func serveUnifiedOpenAIModels(w http.ResponseWriter, pools ...*poolState) {
-	descriptors := poolModelDescriptors(pools...)
+func modelCatalogRank(id string) int {
+	switch strings.ToLower(id) {
+	case "gpt-6.2-sol":
+		return 0
+	case "gpt-6.2-astra":
+		return 1
+	default:
+		if strings.HasPrefix(strings.ToLower(id), "gpt-") {
+			return 2
+		}
+		return 3
+	}
+}
+
+func isGPT5CatalogModel(id string) bool {
+	id = strings.ToLower(id[strings.LastIndexByte(id, '/')+1:])
+	return id == "gpt-5" || strings.HasPrefix(id, "gpt-5.") || strings.HasPrefix(id, "gpt-5-")
+}
+
+func serveUnifiedOpenAIModels(w http.ResponseWriter, pool *poolState) {
+	descriptors := poolModelDescriptors(pool)
+	sort.SliceStable(descriptors, func(i, j int) bool {
+		return modelCatalogRank(descriptors[i].ID) < modelCatalogRank(descriptors[j].ID)
+	})
 	data := make([]map[string]any, 0, len(descriptors))
 	seen := make(map[string]bool)
 	for _, model := range descriptors {
-		if seen[model.ID] || (model.Protocol == "gemini" && model.Provider != string(AccountTypeAntigravity)) {
+		if seen[model.ID] || isGPT5CatalogModel(model.ID) || (model.Protocol == "gemini" && model.Provider != string(AccountTypeAntigravity)) {
 			continue
 		}
 		seen[model.ID] = true

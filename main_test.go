@@ -1533,24 +1533,24 @@ func TestCodexCatalogAddsFallbackModels(t *testing.T) {
 			found[slug] = m
 		}
 	}
-	if found["gpt-5.5"] == nil {
-		t.Fatalf("missing gpt-5.5 in injected catalog: %#v", models)
+	if found["gpt-6-astra"] == nil {
+		t.Fatalf("missing gpt-6-astra in injected catalog: %#v", models)
 	}
-	if got := int(found["gpt-5.5"]["context_window"].(float64)); got != 272000 {
-		t.Fatalf("gpt-5.5 context_window = %d", got)
+	if got := int(found["gpt-6-astra"]["context_window"].(float64)); got != 272000 {
+		t.Fatalf("gpt-6-astra context_window = %d", got)
 	}
-	if got := found["gpt-5.5"]["display_name"]; got != "GPT-5.5" {
-		t.Fatalf("gpt-5.5 display_name = %#v", got)
+	if got := found["gpt-6-astra"]["display_name"]; got != "GPT-6-Astra" {
+		t.Fatalf("gpt-6-astra display_name = %#v", got)
 	}
-	for _, slug := range []string{"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"} {
+	for _, slug := range []string{"gpt-6-sol", "gpt-6-luna"} {
 		if found[slug] == nil {
 			t.Fatalf("missing %s in injected catalog: %#v", slug, models)
 		}
-		if got := int(found[slug]["context_window"].(float64)); got != 372000 {
-			t.Fatalf("%s context_window = %d, want 372000", slug, got)
+		if got := int(found[slug]["context_window"].(float64)); got != 272000 {
+			t.Fatalf("%s context_window = %d, want 272000", slug, got)
 		}
 	}
-	for _, slug := range []string{"gpt-5.6-sol[1m]", "gpt-5.6-terra[1m]", "gpt-5.6-luna[1m]"} {
+	for _, slug := range []string{"gpt-6-sol[1m]", "gpt-6-luna[1m]"} {
 		if found[slug] == nil {
 			t.Fatalf("missing %s in injected catalog: %#v", slug, models)
 		}
@@ -1618,7 +1618,7 @@ func TestCodexCatalogRequiredFields(t *testing.T) {
 func TestCodexCatalogKeepsNativeRows(t *testing.T) {
 	t.Parallel()
 
-	body := []byte(`{"models":[{"slug":"gpt-5.5","display_name":"gpt-5.5"}]}`)
+	body := []byte(`{"models":[{"slug":"gpt-6-astra","display_name":"gpt-6-astra"}]}`)
 	out := mergeCodexCatalog(body, poolModelDescriptors())
 
 	var catalog map[string]any
@@ -1629,12 +1629,12 @@ func TestCodexCatalogKeepsNativeRows(t *testing.T) {
 	count := 0
 	for _, model := range models {
 		m, ok := model.(map[string]any)
-		if ok && m["slug"] == "gpt-5.5" {
+		if ok && m["slug"] == "gpt-6-astra" {
 			count++
 		}
 	}
 	if count != 1 {
-		t.Fatalf("gpt-5.5 count = %d, want 1", count)
+		t.Fatalf("gpt-6-astra count = %d, want 1", count)
 	}
 }
 

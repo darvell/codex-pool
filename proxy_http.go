@@ -75,10 +75,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		servePoolModels(w, h.pool)
 		return
 	}
-	if r.Method == http.MethodGet && normalizeNoopPath(r.URL.Path) == "/v1/models" {
-		serveUnifiedOpenAIModels(w, h.pool)
-		return
-	}
 	if r.Method == http.MethodGet && normalizeNoopPath(r.URL.Path) == "/v1beta/models" {
 		serveUnifiedGeminiModels(w, h.pool)
 		return
@@ -982,24 +978,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			copyHeader(w.Header(), resp.Header)
 			removeHopByHopHeaders(w.Header())
 			h.replaceUsageHeaders(w.Header())
-		}
-
-		if r.Method == http.MethodGet && isCodexCatalogPath(r.URL.Path) && resp.StatusCode == http.StatusOK {
-			w.Header().Del("Content-Length")
-			w.Header().Del("Content-Encoding")
-			w.Header().Del("ETag")
-			w.Header().Del("Last-Modified")
-			w.Header().Set("Cache-Control", "private, no-store")
-			respBody, readErr := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if readErr == nil {
-				modified := mergeCodexServiceTiers(mergeCodexCatalog(respBody, poolModelDescriptors(h.pool)), h.pool)
-				w.WriteHeader(resp.StatusCode)
-				w.Write(modified)
-			} else {
-				w.WriteHeader(http.StatusBadGateway)
-			}
-			return
 		}
 
 		flusher, _ := w.(http.Flusher)

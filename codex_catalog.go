@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"io"
 	"maps"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 func isCodexCatalogPath(path string) bool {
@@ -18,6 +21,39 @@ func isCodexCatalogPath(path string) bool {
 	default:
 		return false
 	}
+}
+
+type nativeCodexCatalog struct {
+	version string
+	rows    json.RawMessage
+}
+
+func serveCodexCatalog(w http.ResponseWriter, r *http.Request, pool *poolState) {
+	body := []byte(`{"models":[]}`)
+	version := "v" + r.URL.Query().Get("client_version")
+	if semver.IsValid(version) && pool != nil {
+		for _, account := range pool.allAccounts() {
+			account.mu.Lock()
+			native := account.codexCatalog
+			active := !account.Dead && !account.Disabled
+			account.mu.Unlock()
+			if active && native != nil && semver.IsValid("v"+native.version) && semver.Compare(version, "v"+native.version) >= 0 {
+				body, _ = json.Marshal(map[string]json.RawMessage{"models": native.rows})
+				break
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	models := poolModelDescriptors(pool)
+	models = slices.DeleteFunc(models, func(model poolModelDescriptor) bool {
+		if model.Provider != string(AccountTypeOpencodeGo) || pool == nil {
+			return false
+		}
+		_, discovered := pool.discoveredCanonicalModel(AccountTypeOpencodeGo, model.ID)
+		return !discovered
+	})
+	_, _ = w.Write(mergeCodexServiceTiers(mergeCodexCatalog(body, models), pool))
 }
 
 func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor) []byte {
@@ -49,7 +85,9 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor) []byte {
 			continue
 		}
 		seen[key] = row
-		models = append(models, row)
+		if !isGPT5CatalogModel(key) {
+			models = append(models, row)
+		}
 		if template == nil && strings.HasPrefix(key, "gpt-") {
 			template = row
 		}
@@ -64,7 +102,7 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor) []byte {
 	})
 	for _, model := range descriptors {
 		key := strings.ToLower(model.ID)
-		if seen[key] != nil || !isCodexPickerModel(model) {
+		if seen[key] != nil || isGPT5CatalogModel(key) || !isCodexPickerModel(model) {
 			continue
 		}
 		entry := codexPickerEntry(model.ID, model.Name, model.ContextWindow)
@@ -107,8 +145,7 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor) []byte {
 		models = append(models, entry)
 	}
 	sort.SliceStable(models, func(i, j int) bool {
-		return strings.HasPrefix(strings.ToLower(models[i]["slug"].(string)), "gpt-") &&
-			!strings.HasPrefix(strings.ToLower(models[j]["slug"].(string)), "gpt-")
+		return modelCatalogRank(models[i]["slug"].(string)) < modelCatalogRank(models[j]["slug"].(string))
 	})
 	for priority, row := range models {
 		row["priority"] = priority
@@ -125,7 +162,7 @@ func isCodexPickerModel(model poolModelDescriptor) bool {
 	case AccountTypeGrok:
 		return model.SupportingAccounts > 0
 	case AccountTypeOpencodeGo:
-		return model.SupportingAccounts > 0 && opencodeGoEndpointForModel(model.UpstreamID) == opencodeGoEndpointResponses
+		return model.SupportingAccounts > 0 && opencodeGoEndpointForModel(opencodeGoUpstreamModel(model.ID)) == opencodeGoEndpointResponses
 	default:
 		return false
 	}

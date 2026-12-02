@@ -193,6 +193,7 @@ func preserveUsageSnapshots(current, loaded []*Account) {
 		resetCreditsRetrievedAt := previous.ResetCreditsRetrievedAt
 		limitedUntil := previous.RateLimitUntil
 		health := previous.health
+		nativeCatalog := previous.codexCatalog
 		penalty := previous.Penalty
 		previous.mu.Unlock()
 		account.mu.Lock()
@@ -204,6 +205,7 @@ func preserveUsageSnapshots(current, loaded []*Account) {
 			account.RateLimitUntil = limitedUntil
 		}
 		account.health = health
+		account.codexCatalog = nativeCatalog
 		if penalty > account.Penalty {
 			account.Penalty = penalty
 		}

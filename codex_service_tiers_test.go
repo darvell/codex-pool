@@ -242,20 +242,12 @@ func TestUltrafastWebSocketRouting(t *testing.T) {
 }
 
 func TestCodexCatalogPublishesTiers(t *testing.T) {
-	t.Setenv("POOL_JWT_SECRET", "tier-catalog-secret")
 	ordinary, eligible := tierAccounts(t)
-	h := preflightHandler(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{
-			StatusCode: http.StatusOK, Status: "200 OK",
-			Header: http.Header{"Content-Type": {"application/json"}},
-			Body:   io.NopCloser(strings.NewReader(`{"models":[{"slug":"gpt-6-astra","service_tiers":[{"id":"priority","name":"Fast"}]}]}`)),
-		}, nil
-	}))
+	h := preflightHandler(nil)
 	h.pool = newPoolState([]*Account{ordinary, eligible}, false)
 	req := httptest.NewRequest(http.MethodGet, "/backend-api/codex/models?client_version=0.159.0", nil)
-	req.Header.Set("Authorization", "Bearer "+generateClaudePoolToken("tier-catalog-secret", "tier-user"))
 	rr := httptest.NewRecorder()
-	h.proxyRequest(rr, req, "tier-catalog")
+	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("catalog status=%d body=%s", rr.Code, rr.Body.String())
 	}

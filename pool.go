@@ -110,6 +110,7 @@ type Account struct {
 	ModelBackoffLevels      map[string]int
 	Models                  map[string]DiscoveredModel
 	ModelsFetchedAt         time.Time
+	codexCatalog            *nativeCodexCatalog
 	NeedsVerification       bool
 	VerificationURL         string
 	HealthError             string

@@ -2,91 +2,106 @@ package main
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
 
-func TestCodexCatalogListsPoolModels(t *testing.T) {
-	t.Setenv("POOL_JWT_SECRET", "picker-secret")
+func TestPublicModelCatalogs(t *testing.T) {
 	h := preflightHandler(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.Header.Get("If-None-Match") != "" {
-			t.Error("upstream received a validator for the merged catalog")
-		}
-		if req.URL.Query().Get("client_version") != "0.172.0" {
-			t.Errorf("upstream query = %s", req.URL.RawQuery)
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": {"application/json"}, "Etag": {`"upstream"`}},
-			Body:       io.NopCloser(strings.NewReader(`{"models":[{"slug":"codex-auto-review","visibility":"hide","priority":0},{"slug":"gpt-6-astra","priority":5,"base_instructions":"native instructions"},{"slug":"gpt-6.2-sol","priority":1,"context_window":500000},{"slug":"gpt-6-astra","priority":99}]}`)),
-		}, nil
+		t.Fatalf("public route tried to fetch %s", req.URL.Path)
+		return nil, nil
 	}))
+	codex := h.pool.accounts[0]
+	codex.Models = map[string]DiscoveredModel{
+		"gpt-6.2-sol":   {ID: "gpt-6.2-sol", DisplayName: "GPT-6.2 Sol", ContextWindow: 500000},
+		"gpt-6.2-astra": {ID: "gpt-6.2-astra", DisplayName: "GPT-6.2 Astra", ContextWindow: 272000},
+	}
+	codex.codexCatalog = &nativeCodexCatalog{version: "0.170.0", rows: json.RawMessage(`[
+  {"slug":"codex-auto-review","visibility":"hide","priority":0},
+  {"slug":"gpt-5.5","priority":1},
+  {"slug":"gpt-6-astra","priority":2,"base_instructions":"native instructions"},
+  {"slug":"gpt-6.2-astra","priority":3,"context_window":272000},
+  {"slug":"gpt-6.2-sol","priority":4,"context_window":500000},
+  {"slug":"gpt-6-astra","priority":99}
+ ]`)}
 	h.pool.accounts = append(h.pool.accounts,
 		&Account{ID: "grok", Type: AccountTypeGrok},
 		&Account{ID: "gemini", Type: AccountTypeGemini},
-		&Account{ID: "codex-other", Type: AccountTypeCodex, Models: map[string]DiscoveredModel{
-			"gpt-6.2-astra": {ID: "gpt-6.2-astra", DisplayName: "GPT-6.2-Astra", ContextWindow: 272000},
+		&Account{ID: "opencode", Type: AccountTypeOpencodeGo, Models: map[string]DiscoveredModel{
+			"muse-spark-1.3-contributor": {ID: "muse-spark-1.3-contributor"},
+			"minimax-m3":                 {ID: "minimax-m3"},
 		}},
 	)
-	req := httptest.NewRequest(http.MethodGet, "/backend-api/codex/models?client_version=0.172.0", nil)
-	req.Header.Set("If-None-Match", `"previous"`)
-	req.Header.Set("Authorization", "Bearer "+generateClaudePoolToken("picker-secret", "picker-user"))
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("catalog status = %d: %s", rr.Code, rr.Body.String())
-	}
-	if rr.Header().Get("ETag") != "" {
-		t.Error("merged catalog returned the upstream ETag")
-	}
-	var catalog struct {
-		Models []struct {
-			Slug         string
-			Priority     int
-			Visibility   string
-			Instructions string `json:"base_instructions"`
-			Context      int    `json:"context_window"`
-		}
-	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &catalog); err != nil {
-		t.Fatal(err)
-	}
-	if len(catalog.Models) < 2 || catalog.Models[0].Slug != "gpt-6.2-sol" || catalog.Models[1].Slug != "gpt-6-astra" {
-		t.Fatalf("unexpected catalog order: %+v", catalog.Models)
-	}
-	seen := make(map[string]bool)
-	other := false
-	for i, row := range catalog.Models {
-		if seen[row.Slug] || row.Priority != i {
-			t.Fatalf("duplicate or wrong priority at row %d: %+v", i, row)
-		}
-		seen[row.Slug] = true
-		if strings.HasPrefix(row.Slug, "gpt-") {
-			if other {
-				t.Fatalf("%s appears after non-GPT models", row.Slug)
+	for _, path := range []string{"/backend-api/codex/models?client_version=0.172.0", "/backend-api/codex/models?client_version=0.121.0", "/models", "/v1/models"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", rr.Code, rr.Body.String())
 			}
-		} else {
-			other = true
-		}
-		if row.Slug == "gpt-6.2-astra" && row.Context != 272000 {
-			t.Fatalf("lost discovered context window: %+v", row)
-		}
-		if row.Slug == "gpt-6-astra" && row.Instructions != "native instructions" {
-			t.Fatalf("lost native metadata: %+v", row)
-		}
-		if row.Slug == "codex-auto-review" && row.Visibility != "hide" {
-			t.Fatalf("internal model is visible: %+v", row)
-		}
+			var catalog struct {
+				Models []struct {
+					Slug         string
+					Priority     int
+					Visibility   string
+					Instructions string `json:"base_instructions"`
+				}
+				Data []struct{ ID string }
+			}
+			if err := json.Unmarshal(rr.Body.Bytes(), &catalog); err != nil {
+				t.Fatal(err)
+			}
+			ids := make([]string, 0, len(catalog.Models)+len(catalog.Data))
+			isCodex := strings.HasPrefix(path, "/backend-api/")
+			native := strings.HasSuffix(path, "0.172.0")
+			for i, row := range catalog.Models {
+				ids = append(ids, row.Slug)
+				if row.Priority != i {
+					t.Errorf("%s priority=%d want %d", row.Slug, row.Priority, i)
+				}
+				if row.Slug == "gpt-6-astra" && (row.Instructions == "native instructions") != native {
+					t.Errorf("unexpected native metadata: %+v", row)
+				}
+				if row.Slug == "codex-auto-review" && row.Visibility != "hide" {
+					t.Errorf("internal model visible: %+v", row)
+				}
+			}
+			for _, row := range catalog.Data {
+				ids = append(ids, row.ID)
+			}
+			if len(ids) < 2 || !reflect.DeepEqual(ids[:2], []string{"gpt-6.2-sol", "gpt-6.2-astra"}) {
+				t.Fatalf("unexpected order: %v", ids)
+			}
+			seen := make(map[string]bool)
+			previous := 0
+			for _, id := range ids {
+				if seen[id] || strings.HasPrefix(id, "gpt-5") || strings.Contains(id, "/gpt-5") || modelCatalogRank(id) < previous {
+					t.Errorf("unexpected model or order: %s", id)
+				}
+				previous = modelCatalogRank(id)
+				seen[id] = true
+			}
+			if !seen["opencode-go/muse-spark-1.3-contributor"] || seen["opencode-go/minimax-m3"] == isCodex || seen["gemini-3.7-flash"] || isCodex && seen["opencode-go/grok-4.5"] {
+				t.Errorf("unexpected provider rows: %v", ids)
+			}
+			if seen["codex-auto-review"] != native {
+				t.Errorf("internal native row did not match client version")
+			}
+		})
 	}
-	for _, slug := range []string{"gpt-6.2-astra", "gpt-6-astra[1m]", "claude-sonnet-5", "grok-4.5"} {
-		if !seen[slug] {
-			t.Errorf("missing %s", slug)
+	for _, path := range []string{"/v1/responses", "/backend-api/codex/responses", "/models", "/backend-api/codex/models", "/api/pool/models"} {
+		method := http.MethodPost
+		if path == "/api/pool/models" {
+			method = http.MethodGet
 		}
-	}
-	if seen["gemini-3.7-flash"] {
-		t.Error("native Gemini model cannot run through Codex Responses")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest(method, path, nil))
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("anonymous %s %s: %d", method, path, rr.Code)
+		}
 	}
 }

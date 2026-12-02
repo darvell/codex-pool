@@ -115,10 +115,6 @@ func (h *proxyHandler) tryOnce(
 
 		outReq.Host = targetBase.Host
 		outReq.Header = cloneHeader(in.Header)
-		if in.Method == http.MethodGet && isCodexCatalogPath(in.URL.Path) {
-			outReq.Header.Del("If-None-Match")
-			outReq.Header.Del("If-Modified-Since")
-		}
 		removeHopByHopHeaders(outReq.Header)
 		removeConflictingProxyHeaders(outReq.Header)
 		// A client echo minted by another account is a proxy-chain-only

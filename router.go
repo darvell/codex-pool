@@ -317,6 +317,18 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.Method == http.MethodGet {
+		if isCodexCatalogPath(r.URL.Path) {
+			serveCodexCatalog(w, r, h.pool)
+			return
+		}
+		switch normalizeNoopPath(r.URL.Path) {
+		case "/models", "/v1/models":
+			serveUnifiedOpenAIModels(w, h.pool)
+			return
+		}
+	}
+
 	// Profiles may contain request data and runtime internals; require admin auth.
 	if strings.HasPrefix(r.URL.Path, "/debug/pprof/") {
 		if !h.checkAdminAuth(w, r) {
