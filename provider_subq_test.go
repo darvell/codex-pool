@@ -115,3 +115,18 @@ func TestSubQUsage(t *testing.T) {
 		t.Fatalf("canonical model = %q", got)
 	}
 }
+
+func TestSubQCatalogExcludesDecisionModels(t *testing.T) {
+	models, err := parseSubQModels([]byte(subqCatalogWithSnap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 {
+		t.Fatalf("text catalog models = %d, want 1", len(models))
+	}
+	if _, ok := models["subq-savant-1.4"]; !ok {
+		t.Fatal("Savant model missing from text catalog")
+	}
+}
+
+const subqCatalogWithSnap = `{"object":"list","data":[{"id":"subq-savant-1.4"},{"id":"subq-snap-1.2"},{"id":"subq-snap-latest"}]}`

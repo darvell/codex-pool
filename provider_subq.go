@@ -113,6 +113,22 @@ func (p *SubQProvider) DetectsSSE(_ string, contentType string) bool {
 	return strings.Contains(strings.ToLower(contentType), "text/event-stream")
 }
 
+func parseSubQModels(body []byte) (map[string]DiscoveredModel, error) {
+	models, err := parseProviderModels(body)
+	if err != nil {
+		return nil, err
+	}
+	for id := range models {
+		if !strings.HasPrefix(strings.ToLower(id), "subq-savant-") {
+			delete(models, id)
+		}
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("model endpoint returned no SubQ text models")
+	}
+	return models, nil
+}
+
 func isSubQModel(model string) bool {
 	_, ok := modelForProvider(AccountTypeSubQ, model)
 	return ok
