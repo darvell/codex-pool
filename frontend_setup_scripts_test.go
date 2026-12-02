@@ -105,7 +105,7 @@ func TestServeCodexSetupScript_Bash(t *testing.T) {
 
 func TestCodexSetupCatalogFailure(t *testing.T) {
 	catalog, err := json.Marshal(map[string]any{
-		"models": []any{claudeModelEntry("gpt-6-astra", "gpt-6-astra", 200000)},
+		"models": []any{codexPickerEntry("gpt-6-astra", "gpt-6-astra", 200000)},
 	})
 	if err != nil {
 		t.Fatal(err)

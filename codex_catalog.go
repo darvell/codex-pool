@@ -1,0 +1,184 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+)
+
+func isCodexCatalogPath(path string) bool {
+	switch normalizeNoopPath(path) {
+	case "/backend-api/codex/models", "/api/codex/models", "/codex/models":
+		return true
+	default:
+		return false
+	}
+}
+
+func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor) []byte {
+	if len(body) > 2 && body[0] == 0x1f && body[1] == 0x8b {
+		reader, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return body
+		}
+		decoded, err := io.ReadAll(reader)
+		reader.Close()
+		if err != nil {
+			return body
+		}
+		body = decoded
+	}
+	var catalog map[string]json.RawMessage
+	var upstream []map[string]any
+	if json.Unmarshal(body, &catalog) != nil || json.Unmarshal(catalog["models"], &upstream) != nil {
+		return body
+	}
+
+	seen := make(map[string]map[string]any, len(upstream)+len(descriptors))
+	models := make([]map[string]any, 0, len(upstream)+len(descriptors))
+	var template map[string]any
+	for _, row := range upstream {
+		slug, _ := row["slug"].(string)
+		key := strings.ToLower(slug)
+		if key == "" || seen[key] != nil {
+			continue
+		}
+		seen[key] = row
+		models = append(models, row)
+		if template == nil && strings.HasPrefix(key, "gpt-") {
+			template = row
+		}
+	}
+	if template == nil && len(models) > 0 {
+		template = models[0]
+	}
+	sort.SliceStable(models, func(i, j int) bool {
+		a, rankedA := models[i]["priority"].(float64)
+		b, rankedB := models[j]["priority"].(float64)
+		return rankedA && (!rankedB || a < b)
+	})
+	for _, model := range descriptors {
+		key := strings.ToLower(model.ID)
+		if seen[key] != nil || !isCodexPickerModel(model) {
+			continue
+		}
+		entry := codexPickerEntry(model.ID, model.Name, model.ContextWindow)
+		if model.Provider == string(AccountTypeCodex) {
+			source := template
+			base, ok := defaultModelAliases[key]
+			if ok && seen[strings.ToLower(base)] != nil {
+				source = seen[strings.ToLower(base)]
+			}
+			setCodexReasoning(entry, []string{"low", "medium", "high", "xhigh"}, "high")
+			maps.Copy(entry, source)
+		}
+		entry["slug"] = model.ID
+		entry["display_name"] = model.Name
+		if model.Description != "" {
+			entry["description"] = model.Description
+		} else {
+			entry["description"] = model.Name
+		}
+		if model.ContextWindow > 0 {
+			entry["context_window"] = model.ContextWindow
+			entry["max_context_window"] = model.ContextWindow
+		} else {
+			delete(entry, "context_window")
+			delete(entry, "max_context_window")
+		}
+		entry["supported_in_api"] = true
+		entry["visibility"] = "list"
+		if model.Modalities != nil {
+			modalities := []string{"text"}
+			if slices.Contains(model.Modalities, "image") {
+				modalities = append(modalities, "image")
+			}
+			entry["input_modalities"] = modalities
+		}
+		if len(model.reasoningLevels) > 0 {
+			setCodexReasoning(entry, model.reasoningLevels, model.defaultReasoningLevel)
+		}
+		seen[key] = entry
+		models = append(models, entry)
+	}
+	sort.SliceStable(models, func(i, j int) bool {
+		return strings.HasPrefix(strings.ToLower(models[i]["slug"].(string)), "gpt-") &&
+			!strings.HasPrefix(strings.ToLower(models[j]["slug"].(string)), "gpt-")
+	})
+	for priority, row := range models {
+		row["priority"] = priority
+	}
+	catalog["models"], _ = json.Marshal(models)
+	out, _ := json.Marshal(catalog)
+	return out
+}
+
+func isCodexPickerModel(model poolModelDescriptor) bool {
+	switch AccountType(model.Provider) {
+	case AccountTypeCodex, AccountTypeClaude, AccountTypeAntigravity:
+		return true
+	case AccountTypeGrok:
+		return model.SupportingAccounts > 0
+	case AccountTypeOpencodeGo:
+		return model.SupportingAccounts > 0 && opencodeGoEndpointForModel(model.UpstreamID) == opencodeGoEndpointResponses
+	default:
+		return false
+	}
+}
+
+var reasoningLevelDescriptions = map[string]string{
+	"low":    "Fast responses with lighter reasoning",
+	"medium": "Balances speed and reasoning depth",
+	"high":   "Greater reasoning depth for complex problems",
+	"xhigh":  "Extra high reasoning depth for complex problems",
+	"max":    "Maximum reasoning depth for the hardest problems",
+}
+
+func setCodexReasoning(entry map[string]any, efforts []string, defaultEffort string) {
+	levels := make([]map[string]string, 0, len(efforts))
+	for _, effort := range efforts {
+		levels = append(levels, map[string]string{"effort": effort, "description": reasoningLevelDescriptions[effort]})
+	}
+	entry["supported_reasoning_levels"] = levels
+	entry["default_reasoning_level"] = defaultEffort
+}
+
+func codexPickerEntry(slug, displayName string, contextWindow int) map[string]any {
+	return map[string]any{
+		"slug":                           slug,
+		"display_name":                   displayName,
+		"description":                    displayName,
+		"prefer_websockets":              false,
+		"support_verbosity":              false,
+		"default_verbosity":              nil,
+		"default_reasoning_level":        "high",
+		"default_reasoning_summary":      "none",
+		"apply_patch_tool_type":          "freeform",
+		"web_search_tool_type":           "text",
+		"shell_type":                     "shell_command",
+		"input_modalities":               []string{"text", "image"},
+		"supports_image_detail_original": false,
+		"supports_parallel_tool_calls":   true,
+		"supports_reasoning_summaries":   false,
+		"supports_search_tool":           false,
+		"supported_in_api":               true,
+		"supported_reasoning_levels":     []any{},
+		"experimental_supported_tools":   []any{},
+		"truncation_policy":              map[string]any{"mode": "tokens", "limit": 10000},
+		"context_window":                 contextWindow,
+		"priority":                       100,
+		"visibility":                     "list",
+		"availability_nux":               nil,
+		"available_in_plans":             []string{"plus", "pro", "team", "enterprise", "business"},
+		"minimal_client_version":         "0.1.0",
+		"reasoning_summary_format":       "none",
+		"model_messages":                 nil,
+		"base_instructions":              "",
+		"upgrade":                        nil,
+	}
+}

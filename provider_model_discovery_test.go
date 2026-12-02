@@ -28,7 +28,7 @@ func TestParseProviderModelsReadsSlugWhenIDMissing(t *testing.T) {
 func TestGPT6CatalogUsesLongContextDespiteDiscoveryDefault(t *testing.T) {
 	models, err := parseProviderModels([]byte(`{"models":[
 		{"slug":"gpt-6-astra","context_window":272000},
-		{"slug":"gpt-6-sol","context_window":272000},
+		{"slug":"gpt-6.2-sol","context_window":500000,"max_output_tokens":128000},
 		{"slug":"gpt-6.1-sol","context_window":272000},
 		{"slug":"gpt-6-luna","context_window":272000}
 	]}`))
@@ -43,7 +43,7 @@ func TestGPT6CatalogUsesLongContextDespiteDiscoveryDefault(t *testing.T) {
 		}
 		found[descriptor.ID] = true
 		wantContext := 272000
-		if descriptor.ID == "gpt-6.1-sol" {
+		if descriptor.ID == "gpt-6.1-sol" || descriptor.ID == "gpt-6.2-sol" {
 			wantContext = 500000
 		}
 		if strings.HasSuffix(descriptor.ID, "[1m]") {

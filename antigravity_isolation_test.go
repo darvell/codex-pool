@@ -89,7 +89,7 @@ func TestAntigravityPoolReloadIsolation(t *testing.T) {
 		}
 		return map[string][]byte{
 			"public": models.Body.Bytes(), "pi": pi, "cute": cute,
-			"codex": injectClaudeModels([]byte(`{"models":[]}`), antigravityCatalog(pool)),
+			"codex": mergeCodexCatalog([]byte(`{"models":[]}`), poolModelDescriptors(pool)),
 		}
 	}
 	assertPool := func(h *proxyHandler, model, token string) {

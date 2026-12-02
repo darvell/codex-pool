@@ -193,7 +193,7 @@ func TestCodexCatalogListsAntigravityFamilyWithLevels(t *testing.T) {
 		{AntigravityModelInfo: AntigravityModelInfo{ID: "gemini-4-neon-low", DisplayName: "Gemini 4 Neon (Low)"}},
 		{AntigravityModelInfo: AntigravityModelInfo{ID: "gemini-4-neon-medium", DisplayName: "Gemini 4 Neon (Medium)"}},
 	})
-	out := injectClaudeModels([]byte(`{"models":[]}`), family)
+	out := mergeCodexCatalog([]byte(`{"models":[]}`), []poolModelDescriptor{antigravityModelDescriptor(family[0])})
 	var catalog struct {
 		Models []struct {
 			Slug    string `json:"slug"`

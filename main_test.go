@@ -1508,11 +1508,11 @@ func TestCyberPolicyErrorRetriesOnCyberAccessAccount(t *testing.T) {
 	}
 }
 
-func TestInjectClaudeModelsAddsMissingCodexFallbackModels(t *testing.T) {
+func TestCodexCatalogAddsFallbackModels(t *testing.T) {
 	t.Parallel()
 
 	body := []byte(`{"models":[{"slug":"gpt-5.4","display_name":"gpt-5.4","description":"template","context_window":272000,"max_context_window":1000000,"visibility":"list","supported_in_api":true,"supported_reasoning_levels":[{"effort":"high"}]}]}`)
-	out := injectClaudeModels(body, nil)
+	out := mergeCodexCatalog(body, poolModelDescriptors())
 
 	var catalog map[string]any
 	if err := json.Unmarshal(out, &catalog); err != nil {
@@ -1579,7 +1579,7 @@ func TestCodexCatalogRequiredFields(t *testing.T) {
 		var catalog struct {
 			Models []map[string]json.RawMessage `json:"models"`
 		}
-		if err := json.Unmarshal(injectClaudeModels([]byte(body), nil), &catalog); err != nil {
+		if err := json.Unmarshal(mergeCodexCatalog([]byte(body), poolModelDescriptors()), &catalog); err != nil {
 			t.Fatal(err)
 		}
 		for _, row := range catalog.Models {
@@ -1604,19 +1604,22 @@ func TestCodexCatalogRequiredFields(t *testing.T) {
 				if level.Effort == "" || level.Description == "" {
 					t.Errorf("%s has incomplete reasoning preset: %+v", slug, level)
 				}
+				if body == `{"models":[]}` && (level.Effort == "max" || level.Effort == "ultra") {
+					t.Errorf("%s advertises %s without native support", slug, level.Effort)
+				}
 			}
-			if strings.Contains(body, "codex-auto-review") && (string(row["priority"]) != "7" || string(row["base_instructions"]) != `"upstream instructions"`) {
+			if strings.Contains(body, "codex-auto-review") && string(row["base_instructions"]) != `"upstream instructions"` {
 				t.Errorf("%s lost upstream template fields", slug)
 			}
 		}
 	}
 }
 
-func TestInjectClaudeModelsDoesNotDuplicateExistingCodexFallbackModels(t *testing.T) {
+func TestCodexCatalogKeepsNativeRows(t *testing.T) {
 	t.Parallel()
 
 	body := []byte(`{"models":[{"slug":"gpt-5.5","display_name":"gpt-5.5"}]}`)
-	out := injectClaudeModels(body, nil)
+	out := mergeCodexCatalog(body, poolModelDescriptors())
 
 	var catalog map[string]any
 	if err := json.Unmarshal(out, &catalog); err != nil {

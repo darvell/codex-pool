@@ -15,27 +15,29 @@ type poolNativeToolDescriptor struct {
 }
 
 type poolModelDescriptor struct {
-	ID                 string                              `json:"id"`
-	Name               string                              `json:"name,omitempty"`
-	Protocol           string                              `json:"protocol"`
-	ContextWindow      int                                 `json:"contextWindow,omitempty"`
-	Description        string                              `json:"description,omitempty"`
-	Provider           string                              `json:"provider,omitempty"`
-	UpstreamID         string                              `json:"upstream_id,omitempty"`
-	MaxOutputTokens    int                                 `json:"max_output_tokens,omitempty"`
-	Protocols          []string                            `json:"protocols,omitempty"`
-	Modalities         []string                            `json:"modalities,omitempty"`
-	Capabilities       map[string]bool                     `json:"capabilities,omitempty"`
-	NativeTools        map[string]poolNativeToolDescriptor `json:"native_tools,omitempty"`
-	SupportedMimeTypes []string                            `json:"supported_mime_types,omitempty"`
-	Recommended        bool                                `json:"recommended,omitempty"`
-	QuotaRemaining     *float64                            `json:"quota_remaining_fraction,omitempty"`
-	Aliases            []string                            `json:"aliases,omitempty"`
-	SupportingAccounts int                                 `json:"supporting_accounts,omitempty"`
-	AvailableAccounts  int                                 `json:"available_accounts,omitempty"`
-	AvailableNow       bool                                `json:"available_now"`
-	NextResetAt        *time.Time                          `json:"next_reset_at,omitempty"`
-	Stale              bool                                `json:"stale,omitempty"`
+	ID                    string                              `json:"id"`
+	Name                  string                              `json:"name,omitempty"`
+	Protocol              string                              `json:"protocol"`
+	ContextWindow         int                                 `json:"contextWindow,omitempty"`
+	Description           string                              `json:"description,omitempty"`
+	Provider              string                              `json:"provider,omitempty"`
+	UpstreamID            string                              `json:"upstream_id,omitempty"`
+	MaxOutputTokens       int                                 `json:"max_output_tokens,omitempty"`
+	Protocols             []string                            `json:"protocols,omitempty"`
+	Modalities            []string                            `json:"modalities,omitempty"`
+	Capabilities          map[string]bool                     `json:"capabilities,omitempty"`
+	NativeTools           map[string]poolNativeToolDescriptor `json:"native_tools,omitempty"`
+	SupportedMimeTypes    []string                            `json:"supported_mime_types,omitempty"`
+	Recommended           bool                                `json:"recommended,omitempty"`
+	QuotaRemaining        *float64                            `json:"quota_remaining_fraction,omitempty"`
+	Aliases               []string                            `json:"aliases,omitempty"`
+	SupportingAccounts    int                                 `json:"supporting_accounts,omitempty"`
+	AvailableAccounts     int                                 `json:"available_accounts,omitempty"`
+	AvailableNow          bool                                `json:"available_now"`
+	NextResetAt           *time.Time                          `json:"next_reset_at,omitempty"`
+	Stale                 bool                                `json:"stale,omitempty"`
+	reasoningLevels       []string
+	defaultReasoningLevel string
 }
 
 func nativeWebSearchTools(accountType AccountType, enabled bool) map[string]poolNativeToolDescriptor {
@@ -126,26 +128,31 @@ func poolModelDescriptors(pools ...*poolState) []poolModelDescriptor {
 		models = append(models, descriptor)
 	}
 	for _, model := range antigravityListedCatalog(pool) {
-		modalities := []string{"text"}
-		if model.SupportsImages {
-			modalities = append(modalities, "image")
-		}
-		canonicalID := "antigravity/" + model.ID
-		aliases := antigravityDescriptorAliases(canonicalID, model.ID, model.Aliases)
-		protocol := antigravityClientProtocol(model.ID)
-		models = append(models, poolModelDescriptor{
-			ID: canonicalID, Name: model.DisplayName, Protocol: protocol,
-			ContextWindow: model.MaxTokens, Provider: string(AccountTypeAntigravity), UpstreamID: model.ID,
-			MaxOutputTokens: model.MaxOutputTokens, Protocols: []string{"gemini", "openai", "responses", "anthropic"},
-			Modalities: modalities, Capabilities: map[string]bool{"reasoning": model.SupportsThinking, "images": model.SupportsImages, "tools": model.SupportsTools, "web_search": model.WebSearch},
-			NativeTools:        nativeWebSearchTools(AccountTypeAntigravity, model.WebSearch),
-			SupportedMimeTypes: append([]string(nil), model.SupportedMimeTypes...), Recommended: model.Recommended, QuotaRemaining: model.Quota.RemainingFraction,
-			Aliases: aliases, SupportingAccounts: model.SupportingAccounts, AvailableAccounts: model.AvailableAccounts,
-			AvailableNow: model.AvailableNow, NextResetAt: optionalModelReset(model.NextResetAt), Stale: model.Stale,
-		})
+		models = append(models, antigravityModelDescriptor(model))
 	}
 	models = append(models, discoveredModelsForPool(pool)...)
 	return models
+}
+
+func antigravityModelDescriptor(model AntigravityCatalogModel) poolModelDescriptor {
+	modalities := []string{"text"}
+	if model.SupportsImages {
+		modalities = append(modalities, "image")
+	}
+	canonicalID := "antigravity/" + model.ID
+	aliases := antigravityDescriptorAliases(canonicalID, model.ID, model.Aliases)
+	protocol := antigravityClientProtocol(model.ID)
+	return poolModelDescriptor{
+		ID: canonicalID, Name: model.DisplayName, Protocol: protocol,
+		ContextWindow: model.MaxTokens, Provider: string(AccountTypeAntigravity), UpstreamID: model.ID,
+		MaxOutputTokens: model.MaxOutputTokens, Protocols: []string{"gemini", "openai", "responses", "anthropic"},
+		Modalities: modalities, Capabilities: map[string]bool{"reasoning": model.SupportsThinking, "images": model.SupportsImages, "tools": model.SupportsTools, "web_search": model.WebSearch},
+		NativeTools:        nativeWebSearchTools(AccountTypeAntigravity, model.WebSearch),
+		SupportedMimeTypes: append([]string(nil), model.SupportedMimeTypes...), Recommended: model.Recommended, QuotaRemaining: model.Quota.RemainingFraction,
+		Aliases: aliases, SupportingAccounts: model.SupportingAccounts, AvailableAccounts: model.AvailableAccounts,
+		AvailableNow: model.AvailableNow, NextResetAt: optionalModelReset(model.NextResetAt), Stale: model.Stale,
+		reasoningLevels: model.ReasoningLevels, defaultReasoningLevel: model.DefaultReasoningLevel,
+	}
 }
 
 func antigravityClientProtocol(modelID string) string {
