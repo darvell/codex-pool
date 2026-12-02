@@ -56,9 +56,6 @@ type proxyHandler struct {
 	turnStateMu      sync.Mutex
 	turnStateOrigins map[string]codexTurnStateOrigin
 	turnStateWrites  uint64
-
-	codexSocketsMu sync.Mutex
-	codexSockets   *codexUpstreamPool
 }
 
 const largeReplayBodyThreshold = 8 * 1024 * 1024

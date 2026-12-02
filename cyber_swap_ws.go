@@ -123,24 +123,10 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 ) codexCyberSwapResult {
 	ctx := clientReq.Context()
 
-	var upstreamConn *websocket.Conn
-	var upstreamResp *http.Response
-	var subprotocols []string
-	var err error
-	var disarmDial func() bool
-	var dialCtx context.Context
-	if reused := h.takeCodexUpstream(opts.InitialAccount, opts.ConversationID); reused != nil {
-		upstreamConn = reused.conn
-		subprotocols = append([]string(nil), reused.subprotocols...)
-		upstreamConn.SetReadLimit(opts.ReadLimit)
-		disarmDial = func() bool { return false }
-		dialCtx = ctx
-	} else {
-		dialCtx, disarmDial = beginFirstByteDeadline(ctx, opts.FirstByteTimeout)
-		initialHeaders := cloneHeader(opts.InitialUpstreamHeaders)
-		scopeCodexDeviceHeaders(initialHeaders, opts.InitialAccount, opts.UserID)
-		upstreamConn, upstreamResp, subprotocols, err = dialUpstreamWebSocket(dialCtx, opts.InitialOutURL, initialHeaders, clientReq.Header, opts.ReadLimit, opts.CompressionEnabled)
-	}
+	dialCtx, disarmDial := beginFirstByteDeadline(ctx, opts.FirstByteTimeout)
+	initialHeaders := cloneHeader(opts.InitialUpstreamHeaders)
+	scopeCodexDeviceHeaders(initialHeaders, opts.InitialAccount, opts.UserID)
+	upstreamConn, upstreamResp, subprotocols, err := dialUpstreamWebSocket(dialCtx, opts.InitialOutURL, initialHeaders, clientReq.Header, opts.ReadLimit, opts.CompressionEnabled)
 	if disarmDial() || errors.Is(err, errUpstreamFirstByteTimeout) || errors.Is(context.Cause(dialCtx), errUpstreamFirstByteTimeout) {
 		if upstreamConn != nil {
 			upstreamConn.CloseNow()
@@ -236,7 +222,6 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 	// they survive across swap rounds; per-round writers/inspectors are
 	// gated by a per-round context derived from it.
 	relayCtx, relayCancel := context.WithCancel(ctx)
-	upstreamRead := startWebSocketRead(relayCtx, upstreamConn)
 
 	state := &codexRelayState{
 		h:                    h,
@@ -249,8 +234,7 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 		contextAccount:       opts.InitialContextAccount,
 		subprotocols:         subprotocols,
 		clientCh:             startWebSocketReader(relayCtx, clientConn),
-		upstreamCh:           upstreamRead.frames,
-		upstreamDone:         upstreamRead.done,
+		upstreamCh:           startWebSocketReader(relayCtx, upstreamConn),
 		session:              session,
 		activityCh:           make(chan struct{}, 1),
 		activeConversationID: opts.ConversationID,
@@ -259,7 +243,10 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 		overloadTimes:    make(map[string][]time.Time),
 		bootstrapEnabled: true,
 	}
-	defer state.finish(relayCancel)
+	defer func() {
+		relayCancel()
+		state.closeAll()
+	}()
 	if state.contextEnabled() {
 		state.proWS = newChatGPTProWS(relayCtx, clientReq, h.handleChatGPTPro, func(ctx context.Context, data []byte) error {
 			if err := state.clientWriter.Write(ctx, websocket.MessageText, data); err != nil {
@@ -345,8 +332,6 @@ type codexRelayState struct {
 
 	clientCh            <-chan wsFrame
 	upstreamCh          <-chan wsFrame
-	upstreamDone        <-chan struct{}
-	parkUpstream        bool
 	upstreamResponseCh  chan struct{}
 	sawUpstreamResponse atomic.Bool
 	session             *trackedWebSocketSession
@@ -1506,10 +1491,7 @@ func (s *codexRelayState) replaceTurnUpstream(cand *Account, turn *codexRelayTur
 	log.Printf("[%s] replacing codex upstream: %s -> %s (reason=%s)", s.opts.ReqID, accountIDForLog(old), cand.ID, reason)
 	s.upstreamConn.CloseNow()
 	s.upstreamConn = newConn
-	read := startWebSocketRead(s.ctx, newConn)
-	s.upstreamCh = read.frames
-	s.upstreamDone = read.done
-	s.parkUpstream = false
+	s.upstreamCh = startWebSocketReader(s.ctx, newConn)
 	s.activeAccount = cand
 	s.contextAccount = authAccount
 	turn.account = cand
@@ -1595,10 +1577,7 @@ func (s *codexRelayState) doSwap(cand *Account) error {
 
 	s.upstreamConn.CloseNow()
 	s.upstreamConn = newConn
-	read := startWebSocketRead(s.ctx, newConn)
-	s.upstreamCh = read.frames
-	s.upstreamDone = read.done
-	s.parkUpstream = false
+	s.upstreamCh = startWebSocketReader(s.ctx, newConn)
 	s.activeAccount = cand
 	s.contextAccount = authAccount
 	turn.account = cand
@@ -1667,35 +1646,6 @@ func (c *cyberPolicyHTTPSuppressor) onEvent(eventData []byte) (drop bool, termin
 	return false, false
 }
 
-func (s *codexRelayState) canParkUpstream() bool {
-	if s == nil || s.upstreamConn == nil || s.upstreamClosing {
-		return false
-	}
-	s.turnMu.Lock()
-	idle := len(s.turns) == 0
-	s.turnMu.Unlock()
-	return idle
-}
-
-func (s *codexRelayState) finish(cancel context.CancelFunc) {
-	if cancel != nil {
-		cancel()
-	}
-	if s.parkUpstream && s.upstreamDone != nil {
-		select {
-		case <-s.upstreamDone:
-		case <-time.After(2 * time.Second):
-			s.parkUpstream = false
-		}
-	}
-	if s.parkUpstream && s.upstreamConn != nil && s.h != nil && s.activeAccount != nil {
-		conn := s.upstreamConn
-		s.upstreamConn = nil
-		s.h.parkCodexUpstream(s.activeAccount, s.activeConversationID, s.subprotocols, conn)
-	}
-	s.closeAll()
-}
-
 func (s *codexRelayState) closeAll() {
 	if s.clientConn != nil && !s.clientClosing {
 		s.clientConn.CloseNow()
@@ -1716,10 +1666,6 @@ func (s *codexRelayState) closePeer(term webSocketTermination) {
 	case "client":
 		s.clientConn.CloseNow()
 		s.clientClosing = true
-		if s.canParkUpstream() {
-			s.parkUpstream = true
-			return
-		}
 		s.upstreamClosing = true
 		beginWebSocketClose(s.upstreamConn, code, reason)
 	default:
@@ -1869,16 +1815,9 @@ func extractWebSocketSubprotocols(h http.Header) []string {
 // ctx, NOT to a per-round context — that's the whole reason this
 // function exists: it lets the per-round pump get cancelled (via
 // roundCtx) without affecting the underlying conn.
-type wsRead struct {
-	frames <-chan wsFrame
-	done   <-chan struct{}
-}
-
-func startWebSocketRead(ctx context.Context, conn *websocket.Conn) wsRead {
+func startWebSocketReader(ctx context.Context, conn *websocket.Conn) <-chan wsFrame {
 	ch := make(chan wsFrame, 64)
-	done := make(chan struct{})
 	go func() {
-		defer close(done)
 		defer close(ch)
 		for {
 			mt, data, err := conn.Read(ctx)
@@ -1893,11 +1832,7 @@ func startWebSocketRead(ctx context.Context, conn *websocket.Conn) wsRead {
 			}
 		}
 	}()
-	return wsRead{frames: ch, done: done}
-}
-
-func startWebSocketReader(ctx context.Context, conn *websocket.Conn) <-chan wsFrame {
-	return startWebSocketRead(ctx, conn).frames
+	return ch
 }
 
 func isCodexResponseCreate(data []byte) bool {
