@@ -192,6 +192,7 @@ func preserveUsageSnapshots(current, loaded []*Account) {
 		resetCreditsAvailable := previous.ResetCreditsAvailable
 		resetCreditsRetrievedAt := previous.ResetCreditsRetrievedAt
 		limitedUntil := previous.RateLimitUntil
+		overloadedUntil := previous.OverloadUntil
 		health := previous.health
 		nativeCatalog := previous.codexCatalog
 		penalty := previous.Penalty
@@ -203,6 +204,9 @@ func preserveUsageSnapshots(current, loaded []*Account) {
 		account.ResetCreditsRetrievedAt = resetCreditsRetrievedAt
 		if account.RateLimitUntil.Before(limitedUntil) {
 			account.RateLimitUntil = limitedUntil
+		}
+		if account.OverloadUntil.Before(overloadedUntil) {
+			account.OverloadUntil = overloadedUntil
 		}
 		account.health = health
 		account.codexCatalog = nativeCatalog

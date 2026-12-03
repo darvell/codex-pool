@@ -109,9 +109,10 @@ func isPermanentRefreshTokenError(err error) bool {
 // minutes, so the request moves and the account cools down.
 const maxSameAccountOverloadRetries = 1
 
-// serverOverloadCooldown keeps new requests off an account that just
+// serverOverloadCooldown moves new requests off an account that just
 // shed. A shed wave lasts longer than a few seconds, so the next hello
-// must not start on that account again.
+// prefers another account. Unlike a rate limit, the account still serves
+// when every other candidate is unavailable.
 const serverOverloadCooldown = 2 * time.Minute
 
 func applyServerOverloadCooldown(account *Account) {
@@ -120,8 +121,8 @@ func applyServerOverloadCooldown(account *Account) {
 	}
 	until := time.Now().Add(serverOverloadCooldown)
 	account.mu.Lock()
-	if account.RateLimitUntil.Before(until) {
-		account.RateLimitUntil = until
+	if account.OverloadUntil.Before(until) {
+		account.OverloadUntil = until
 	}
 	account.mu.Unlock()
 }

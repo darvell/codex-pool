@@ -40,6 +40,10 @@ func accountCoolingDownLocked(a *Account, now time.Time) bool {
 	return !a.RateLimitUntil.IsZero() && a.RateLimitUntil.After(now)
 }
 
+func accountOverloadedLocked(a *Account, now time.Time) bool {
+	return a != nil && a.OverloadUntil.After(now)
+}
+
 func accountUsageExhaustedLocked(a *Account) bool {
 	if a == nil {
 		return false

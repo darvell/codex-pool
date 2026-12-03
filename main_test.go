@@ -706,7 +706,7 @@ func overloadSplitAccounts() (*Account, *Account) {
 func accountCooling(account *Account) bool {
 	account.mu.Lock()
 	defer account.mu.Unlock()
-	return account.RateLimitUntil.After(time.Now())
+	return account.OverloadUntil.After(time.Now())
 }
 
 func TestServerOverloadRetriesSameAccountOnce(t *testing.T) {

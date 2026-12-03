@@ -96,6 +96,7 @@ type Account struct {
 	LastUsed                time.Time
 	health                  accountHealth
 	RateLimitUntil          time.Time
+	OverloadUntil           time.Time
 	BackoffLevel            int // exponent: cooldown = min(1s * 2^level, 30m)
 	AllowedSourceIPs        []string
 	AccountUUID             string // Anthropic internal account UUID, learned from /api/claude_cli/bootstrap
@@ -788,11 +789,12 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 	var best *Account
 	bestScore := -1e9
 	const (
-		deferredProMax = iota
+		overloadedAccount = iota
+		deferredProMax
 		ordinaryAccount
 		preferredProMax
 	)
-	bestPriority := deferredProMax
+	bestPriority := overloadedAccount
 	for _, a := range p.accounts {
 		if exclude != nil && exclude[a.ID] {
 			continue
@@ -822,6 +824,9 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 			if proMaxOverBudgetLocked(a, now) {
 				priority = deferredProMax
 			}
+		}
+		if accountOverloadedLocked(a, now) {
+			priority = overloadedAccount
 		}
 		a.mu.Unlock()
 		score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
@@ -975,6 +980,12 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 							conversationID, id, a.RateLimitUntil.Format(time.RFC3339))
 					}
 				}
+				if ok && accountOverloadedLocked(a, now) {
+					ok = false
+					if p.debug {
+						log.Printf("unpinning conversation %s from overloaded account %s", conversationID, id)
+					}
+				}
 				// Unpin at 95% secondary (raised from 90% for better stickiness)
 				secondaryUsed := accountSecondaryUsageLocked(a)
 				if ok && secondaryUsed >= secondaryHardExcludeThreshold {
@@ -1038,6 +1049,10 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 	}
 	var eligible []scoredAccount
 	var rateLimited []scoredAccount
+	// Overloaded accounts recently shed a request. They serve only when no
+	// other account can, because a shed usually clears within a minute and a
+	// pool where every account shed must keep trying rather than fail.
+	var overloaded []scoredAccount
 
 	start := int(p.rr % uint64(n))
 	for i := 0; i < n; i++ {
@@ -1087,10 +1102,16 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		score := scoreAccountLocked(a, now) * health
 		proMax := accountType == AccountTypeCodex && normalizeCodexPlanType(a.PlanType) == codexPlanProMax
 		overBudget := proMax && proMaxOverBudgetLocked(a, now)
+		isOverloaded := accountOverloadedLocked(a, now)
 		a.mu.Unlock()
 		// Prefer less-loaded accounts
 		score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
-		eligible = append(eligible, scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, health: health, proMax: proMax, overBudget: overBudget})
+		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, health: health, proMax: proMax, overBudget: overBudget}
+		if isOverloaded {
+			overloaded = append(overloaded, sa)
+			continue
+		}
+		eligible = append(eligible, sa)
 	}
 
 	selectCandidate := func(accounts []scoredAccount) *Account {
@@ -1271,6 +1292,9 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		return choose(all)
 	}
 
+	if len(eligible) == 0 && len(overloaded) > 0 {
+		return selectCandidate(overloaded)
+	}
 	if len(eligible) == 0 {
 		if len(rateLimited) > 0 && p.debug {
 			log.Printf("no non-rate-limited %s accounts available; refusing to route to rate-limited accounts", accountType)

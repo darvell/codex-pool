@@ -644,7 +644,7 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 			status = "verify"
 		} else if accountCoolingDownLocked(acc, stats.GeneratedAt) || accountUsageExhaustedLocked(acc) {
 			status = "cooldown"
-		} else if acc.Penalty > 2.0 {
+		} else if acc.Penalty > 2.0 || accountOverloadedLocked(acc, stats.GeneratedAt) {
 			status = "degraded"
 		}
 		if status == "healthy" || status == "degraded" {

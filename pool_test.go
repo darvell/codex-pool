@@ -125,6 +125,24 @@ func TestCandidateUnpinsRateLimitedCodexAccount(t *testing.T) {
 	}
 }
 
+// Production 2026-12-03: an overload wave cooled every account entitled to
+// gpt-6.2-sol, and the model swap found nothing, closing the session.
+func TestCandidateFallsBackToOverloadedEntitledAccount(t *testing.T) {
+	models := map[string]DiscoveredModel{"gpt-6.2-sol": {ID: "gpt-6.2-sol"}}
+	unentitled := &Account{ID: "unentitled", Type: AccountTypeCodex, PlanType: "pro"}
+	shed := &Account{ID: "shed", Type: AccountTypeCodex, PlanType: "pro", Models: models}
+	limited := &Account{ID: "limited", Type: AccountTypeCodex, PlanType: "pro", Models: models, RateLimitUntil: time.Now().Add(time.Hour)}
+	pool := newPoolState([]*Account{unentitled, shed, limited}, false)
+	applyServerOverloadCooldown(shed)
+
+	if got := pool.candidateForTier("", map[string]bool{unentitled.ID: true}, AccountTypeCodex, "", "", "gpt-6.2-sol", ""); got != shed {
+		t.Fatalf("candidate = %v, want overloaded entitled account", got)
+	}
+	if got := pool.candidate("", nil, AccountTypeCodex, "", ""); got != unentitled {
+		t.Fatalf("candidate = %v, want the account that did not shed", got)
+	}
+}
+
 func TestCandidateRequiredPlanFiltersAccounts(t *testing.T) {
 	plus := &Account{ID: "plus", Type: AccountTypeCodex, PlanType: "plus", Usage: UsageSnapshot{PrimaryUsedPercent: 0.1}}
 	pro := &Account{ID: "pro", Type: AccountTypeCodex, PlanType: "pro", Usage: UsageSnapshot{PrimaryUsedPercent: 0.2}}

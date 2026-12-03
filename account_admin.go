@@ -67,6 +67,7 @@ func (p *poolState) reviveAccount(id string) (bool, error) {
 		a.Dead = false
 		a.Penalty = 0
 		a.RateLimitUntil = time.Time{}
+		a.OverloadUntil = time.Time{}
 		a.mu.Unlock()
 		log.Printf("resurrected account %s (was_dead=%v, was_rate_limited=%v)", id, wasDead, wasRateLimited)
 		return wasDead, nil
@@ -81,8 +82,9 @@ func (p *poolState) clearRateLimits() int {
 	cleared := 0
 	for _, a := range p.accounts {
 		a.mu.Lock()
-		if !a.RateLimitUntil.IsZero() && a.RateLimitUntil.After(now) {
+		if accountCoolingDownLocked(a, now) || accountOverloadedLocked(a, now) {
 			a.RateLimitUntil = time.Time{}
+			a.OverloadUntil = time.Time{}
 			cleared++
 		}
 		a.mu.Unlock()
@@ -97,6 +99,7 @@ func (h *proxyHandler) refreshManagedAccount(ctx context.Context, id string) err
 	}
 	target.mu.Lock()
 	target.RateLimitUntil = time.Time{}
+	target.OverloadUntil = time.Time{}
 	// LastRefresh must be cleared to bypass the automatic refresh interval.
 	target.LastRefresh = time.Time{}
 	hasRefreshToken := target.RefreshToken != ""

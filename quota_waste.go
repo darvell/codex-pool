@@ -167,7 +167,7 @@ func quotaWasteObservationRowsWithSeats(accounts []*Account, now time.Time, link
 			health = "dead"
 		} else if !a.RateLimitUntil.IsZero() && a.RateLimitUntil.After(now) {
 			health = "cooldown"
-		} else if a.NeedsVerification || a.HealthError != "" {
+		} else if a.NeedsVerification || a.HealthError != "" || accountOverloadedLocked(a, now) {
 			health = "degraded"
 		}
 		if seat == "" {
