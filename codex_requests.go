@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -83,6 +85,12 @@ type codexRequestTracker struct {
 	hours  [codexRequestStatsHours]codexRequestHour
 	total  codexRequestStats
 	policy *overloadPolicy
+
+	// untracked counts requests with no turn_id by client, and seenShapes
+	// keeps the metadata shapes already logged, so tracking gaps show up
+	// without logging every request.
+	untracked  map[string]int64
+	seenShapes map[string]bool
 }
 
 func (h *proxyHandler) requestTracker() *codexRequestTracker {
@@ -93,7 +101,7 @@ func (h *proxyHandler) requestTracker() *codexRequestTracker {
 }
 
 func newCodexRequestTracker() *codexRequestTracker {
-	return &codexRequestTracker{open: map[string]*openCodexRequest{}, policy: newOverloadPolicy()}
+	return &codexRequestTracker{open: map[string]*openCodexRequest{}, policy: newOverloadPolicy(), untracked: map[string]int64{}, seenShapes: map[string]bool{}}
 }
 
 // codexRequestKey returns the CLI's turn_id for a response.create or
@@ -131,6 +139,63 @@ func codexTurnMetadataID(raw string) string {
 	}
 	_ = json.Unmarshal([]byte(raw), &turn)
 	return turn.TurnID
+}
+
+// untrackedRequest counts a request the tracker cannot follow because it
+// carries no turn_id, and logs each new client and metadata shape once.
+// Only key names are logged; values can hold repository paths.
+func (t *codexRequestTracker) untrackedRequest(client string, body []byte) {
+	if t == nil {
+		return
+	}
+	var obj map[string]any
+	if json.Unmarshal(body, &obj) != nil {
+		return
+	}
+	if nested, ok := obj["response"].(map[string]any); ok && obj["client_metadata"] == nil {
+		obj = nested
+	}
+	if generate, ok := obj["generate"].(bool); ok && !generate {
+		return
+	}
+	metadata, _ := obj["client_metadata"].(map[string]any)
+	shape := fmt.Sprintf("client=%s client_metadata=%v turn_metadata=%v", client, sortedKeys(metadata), sortedKeys(contextTurnMetadata(obj)))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.untracked[client]++
+	if t.seenShapes[shape] {
+		return
+	}
+	t.seenShapes[shape] = true
+	log.Printf("codex request without turn_id: %s", shape)
+}
+
+// codexClientName is the product token of the client's User-Agent, such as
+// codex_cli_rs, safe to use as a metric label.
+func codexClientName(h http.Header) string {
+	name, _, _ := strings.Cut(strings.TrimSpace(h.Get("User-Agent")), "/")
+	name = strings.Map(func(r rune) rune {
+		if r == '"' || r == '\\' || r < ' ' {
+			return -1
+		}
+		return r
+	}, name)
+	if len(name) > 40 {
+		name = name[:40]
+	}
+	if name == "" {
+		return "unknown"
+	}
+	return name
+}
+
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // decide picks how a request recovers from a first capacity shed and keeps
@@ -312,6 +377,16 @@ func (t *codexRequestTracker) writeMetrics(w io.Writer) {
 	for _, reason := range reasons {
 		fmt.Fprintf(w, "codexpool_codex_failed_attempts_total{reason=\"%s\"} %d\n", reason, total.FailedAttempts[reason])
 	}
+	t.mu.Lock()
+	clients := make([]string, 0, len(t.untracked))
+	for client := range t.untracked {
+		clients = append(clients, client)
+	}
+	sort.Strings(clients)
+	for _, client := range clients {
+		fmt.Fprintf(w, "codexpool_codex_requests_untracked_total{client=\"%s\"} %d\n", client, t.untracked[client])
+	}
+	t.mu.Unlock()
 	for _, arm := range t.policy.snapshot() {
 		fmt.Fprintf(w, "codexpool_overload_policy_samples{context=\"%s\",action=\"%s\"} %d\n", arm.Context, arm.Action, arm.Samples)
 		fmt.Fprintf(w, "codexpool_overload_policy_seconds{context=\"%s\",action=\"%s\"} %.3f\n", arm.Context, arm.Action, arm.MeanSeconds)

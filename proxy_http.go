@@ -624,6 +624,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		if requestKey == "" {
 			requestKey = codexTurnMetadataID(r.Header.Get("X-Codex-Turn-Metadata"))
 		}
+		if requestKey == "" {
+			h.requestTracker().untrackedRequest(codexClientName(r.Header), bodyBytes)
+		}
 	}
 	requestServed := false
 	defer func() {

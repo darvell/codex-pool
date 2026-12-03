@@ -238,6 +238,7 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 		session:              session,
 		activityCh:           make(chan struct{}, 1),
 		activeConversationID: opts.ConversationID,
+		clientName:           codexClientName(clientReq.Header),
 		// Already on a cyber account — no further swap is meaningful.
 		swapDone:         opts.InitialAccount.CyberAccess,
 		overloadTimes:    make(map[string][]time.Time),
@@ -358,6 +359,7 @@ type codexRelayState struct {
 	bootstrapEnabled bool
 
 	activeConversationID string
+	clientName           string
 	recordedResponses    map[string]struct{}
 	clientClosing        bool
 	upstreamClosing      bool
@@ -816,6 +818,9 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		hasPrevID:      hasPreviousResponseID(data),
 		sentAt:         time.Now(),
 		key:            codexRequestKey(data),
+	}
+	if turn.key == "" {
+		s.h.requestTracker().untrackedRequest(s.clientName, data)
 	}
 	s.turns = append(s.turns, turn)
 	tier := serviceTierFromJSON(data)
