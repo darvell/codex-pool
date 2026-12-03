@@ -68,6 +68,27 @@ func TestCodexRequestAbandonedAfterSilence(t *testing.T) {
 	}
 }
 
+// Codex CLI 0.121 sends turn_id only inside the x-codex-turn-metadata JSON
+// string, in client_metadata on websocket and as a header on HTTP.
+func TestCodexRequestKeyReadsEveryCLIShape(t *testing.T) {
+	cases := map[string]string{
+		"flat":    `{"type":"response.create","client_metadata":{"turn_id":"turn-1"}}`,
+		"nested":  `{"type":"response.create","client_metadata":{"x-codex-turn-metadata":"{\"session_id\":\"s\",\"turn_id\":\"turn-1\"}"}}`,
+		"wrapped": `{"type":"response.create","response":{"client_metadata":{"x-codex-turn-metadata":"{\"turn_id\":\"turn-1\"}"}}}`,
+	}
+	for name, body := range cases {
+		if got := codexRequestKey([]byte(body)); got != "turn-1" {
+			t.Errorf("%s: key = %q, want turn-1", name, got)
+		}
+	}
+	if got := codexRequestKey([]byte(`{"generate":false,"client_metadata":{"turn_id":"turn-1"}}`)); got != "" {
+		t.Errorf("warmup key = %q, want none", got)
+	}
+	if got := codexTurnMetadataID(`{"session_id":"s","turn_id":"turn-1"}`); got != "turn-1" {
+		t.Errorf("header key = %q, want turn-1", got)
+	}
+}
+
 func TestOverloadPolicyPrefersFasterRecovery(t *testing.T) {
 	policy := newOverloadPolicy()
 	policy.random = func() float64 { return 1 }

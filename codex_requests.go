@@ -97,28 +97,40 @@ func newCodexRequestTracker() *codexRequestTracker {
 }
 
 // codexRequestKey returns the CLI's turn_id for a response.create or
-// Responses body. A warmup (generate=false) is connection setup, not a
-// request the user waits on, and returns no key.
+// Responses body. Recent CLIs send it flat in client_metadata; every
+// version sends it inside the x-codex-turn-metadata JSON string there. A
+// warmup (generate=false) is connection setup, not a request the user waits
+// on, and returns no key.
 func codexRequestKey(body []byte) string {
-	if !bytes.Contains(body, []byte(`"turn_id"`)) {
+	if !bytes.Contains(body, []byte("turn_id")) {
 		return ""
 	}
-	var envelope struct {
-		Generate       *bool            `json:"generate"`
-		ClientMetadata map[string]any   `json:"client_metadata"`
-		Response       *json.RawMessage `json:"response"`
-	}
-	if json.Unmarshal(body, &envelope) != nil {
+	var obj map[string]any
+	if json.Unmarshal(body, &obj) != nil {
 		return ""
 	}
-	if envelope.ClientMetadata == nil && envelope.Response != nil {
-		return codexRequestKey(*envelope.Response)
+	if nested, ok := obj["response"].(map[string]any); ok && obj["client_metadata"] == nil {
+		obj = nested
 	}
-	if envelope.Generate != nil && !*envelope.Generate {
+	if generate, ok := obj["generate"].(bool); ok && !generate {
 		return ""
 	}
-	turnID, _ := envelope.ClientMetadata["turn_id"].(string)
+	metadata, _ := obj["client_metadata"].(map[string]any)
+	if turnID, _ := metadata["turn_id"].(string); turnID != "" {
+		return turnID
+	}
+	turnID, _ := contextTurnMetadata(obj)["turn_id"].(string)
 	return turnID
+}
+
+// codexTurnMetadataID reads turn_id from an x-codex-turn-metadata value,
+// which older CLIs send as a header on HTTP instead of in the body.
+func codexTurnMetadataID(raw string) string {
+	var turn struct {
+		TurnID string `json:"turn_id"`
+	}
+	_ = json.Unmarshal([]byte(raw), &turn)
+	return turn.TurnID
 }
 
 // decide picks how a request recovers from a first capacity shed and keeps

@@ -621,6 +621,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	requestKey := ""
 	if accountType == AccountTypeCodex && isCodexResponsesPath(r.URL.Path) {
 		requestKey = codexRequestKey(bodyBytes)
+		if requestKey == "" {
+			requestKey = codexTurnMetadataID(r.Header.Get("X-Codex-Turn-Metadata"))
+		}
 	}
 	requestServed := false
 	defer func() {
