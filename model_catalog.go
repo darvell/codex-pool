@@ -18,6 +18,14 @@ type poolModel struct {
 	Input             []string
 }
 
+func (model poolModel) catalogMetadata() DiscoveredModel {
+	return DiscoveredModel{
+		ID: model.ID, DisplayName: model.DisplayName, Description: model.Description,
+		ContextWindow: model.ContextWindow, MaxOutputTokens: model.MaxTokens,
+		Reasoning: model.Reasoning, Tools: true, WebSearch: model.WebSearch, Modalities: model.Input,
+	}
+}
+
 // Codex discovery reports a 272K default context for GPT-6. The [1m]
 // profiles advertise a long-context budget and route to the base model IDs.
 var poolModels = addContextProfiles([]poolModel{

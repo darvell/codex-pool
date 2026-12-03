@@ -442,12 +442,21 @@ func discoveredModelsForPool(pool *poolState) []poolModelDescriptor {
 			publicID = entry.sourceID
 		}
 		metadata := entry.model
+		upstreamID := entry.model.ID
 		if isMistralType(entry.provider) {
 			publicID = mistralPublicID(entry.provider, entry.model.ID)
 		} else {
 			metadata.Tools = true
 		}
-		descriptor := projectModel(entry.provider, publicID, entry.model.ID, metadata)
+		if entry.provider == AccountTypeSubQ {
+			if model, ok := modelForProvider(entry.provider, publicID); ok {
+				// Routing resolves this alias to the pinned model.
+				metadata = model.catalogMetadata()
+				upstreamID = model.ID
+				entry.supporting, entry.available, _ = poolModelAvailability(pool, entry.provider, model.ID)
+			}
+		}
+		descriptor := projectModel(entry.provider, publicID, upstreamID, metadata)
 		descriptor.SupportingAccounts = entry.supporting
 		descriptor.AvailableAccounts = entry.available
 		descriptor.AvailableNow = entry.available > 0

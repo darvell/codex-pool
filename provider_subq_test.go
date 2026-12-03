@@ -150,3 +150,30 @@ func TestSubQUsagePollKeepsKeyLive(t *testing.T) {
 		t.Fatalf("usage poll sent %d requests and set dead=%v for a SubQ key", calls, acc.Dead)
 	}
 }
+
+func TestSubQSavantAliasCatalogLimits(t *testing.T) {
+	t.Setenv("POOL_JWT_SECRET", "subq-catalog-test")
+	models, err := parseSubQModels([]byte(`{"data":[{"id":"subq-savant-1.4"},{"id":"subq-savant-latest"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &proxyHandler{cfg: &config{}, pool: newPoolState([]*Account{{Type: AccountTypeSubQ, Models: models}}, false)}
+	req := httptest.NewRequest(http.MethodGet, "/api/pool/models", nil)
+	req.Header.Set("Authorization", "Bearer "+generateClaudePoolToken("subq-catalog-test", "catalog-user"))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	var catalog struct{ Models []poolModelDescriptor }
+	if err := json.Unmarshal(w.Body.Bytes(), &catalog); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("catalog status=%d, decode error=%v", w.Code, err)
+	}
+	byID := make(map[string]poolModelDescriptor)
+	for _, model := range catalog.Models {
+		byID[model.ID] = model
+	}
+	for _, id := range []string{"subq-savant-1.4", "subq-savant-latest"} {
+		m := byID[id]
+		if m.ContextWindow != 4_000_000 || m.MaxOutputTokens != 128_000 || m.UpstreamID != "subq-savant-1.4" || !m.AvailableNow {
+			t.Errorf("catalog entry for %s = %+v", id, m)
+		}
+	}
+}

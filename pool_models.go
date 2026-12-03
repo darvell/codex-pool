@@ -80,11 +80,7 @@ func poolModelDescriptors(pools ...*poolState) []poolModelDescriptor {
 	models := make([]poolModelDescriptor, 0, len(poolModels)+len(grokModelCatalog))
 	for _, model := range poolModels {
 		supportingAccounts, availableAccounts, availableNow := poolModelAvailability(pool, model.AccountType, model.ID)
-		metadata := DiscoveredModel{
-			ID: model.ID, DisplayName: model.DisplayName, Description: model.Description,
-			ContextWindow: model.ContextWindow, MaxOutputTokens: model.MaxTokens,
-			Reasoning: model.Reasoning, Tools: true, WebSearch: model.WebSearch, Modalities: model.Input,
-		}
+		metadata := model.catalogMetadata()
 		upstreamID := model.ID
 		if model.AccountType == AccountTypeKimi {
 			if discovered, ok := discoveredMetadataForPool(pool, model.AccountType, model.ID); ok {
