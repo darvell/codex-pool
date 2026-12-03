@@ -107,7 +107,7 @@ func TestWebSocketOverloadRetriesOnSameClientConnection(t *testing.T) {
 	// The relay recovered inside the session, so the user got the answer
 	// on the first try. Only the first shed is a policy decision; the
 	// repeat always moves, and the answer scores the decision.
-	if day := requests.lastDay(); day.ServedFirstTry != 1 || len(day.FailedAttempts) != 0 {
+	if day := requests.lastDay(); day.All().ServedFirstTry != 1 || len(day.FailedAttempts) != 0 {
 		t.Fatalf("request stats = %+v, want one request served first try", day)
 	}
 	samples := int64(0)

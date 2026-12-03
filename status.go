@@ -497,14 +497,11 @@ const statusHTML = `<!DOCTYPE html>
 
     <h2 style="color: #58a6ff; margin-top: 20px; margin-bottom: 10px;">Codex requests, last 24h</h2>
     <p style="color: #8b949e; font-size: 13px; margin-bottom: 10px;">
-        {{range $client, $c := .CodexRequests.Clients}}{{$client}}: <strong style="color: #c9d1d9;">{{printf "%.2f%%" $c.ServedPercent}}</strong> of attempts served ({{$c.Served}} served, {{$c.Failed}} failed)<br>{{end}}
-        Codex CLI: <strong style="color: #c9d1d9;">{{printf "%.2f%%" .CodexRequests.ServedPercent}}</strong> of requests served ·
-        {{.CodexRequests.ServedFirstTry}} first try ·
-        {{.CodexRequests.ServedAfterRetry}} after a hidden retry ·
-        {{.CodexRequests.ServedReconnecting}} after "Reconnecting" ·
-        {{if .CodexRequests.Failed}}<span class="status-dead">{{.CodexRequests.Failed}} failed</span>{{else}}0 failed{{end}} ·
-        {{.CodexRequests.Canceled}} canceled
-        {{range $reason, $count := .CodexRequests.FailedAttempts}}<br><small>{{$count}} failed attempts: {{$reason}}</small>{{end}}
+        {{range $client, $o := .CodexRequests.Clients}}{{$client}}: <strong style="color: #c9d1d9;">{{printf "%.2f%%" $o.ServedPercent}}</strong> served ·
+        {{$o.ServedFirstTry}} first try · {{$o.ServedAfterRetry}} after a retry · {{$o.ServedAfterRetries}} after 2+ retries ·
+        {{if $o.Failed}}<span class="status-dead">{{$o.Failed}} failed</span>{{else}}0 failed{{end}} · {{$o.Canceled}} canceled<br>
+        {{else}}No Codex requests yet.<br>{{end}}
+        {{range $reason, $count := .CodexRequests.FailedAttempts}}<small>{{$count}} failed attempts: {{$reason}}</small><br>{{end}}
     </p>
     {{if .OverloadPolicy}}
     <p style="color: #8b949e; font-size: 12px; margin-bottom: 15px;">

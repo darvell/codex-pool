@@ -37,7 +37,7 @@ func TestCodexRequestServedAfterRetryAcrossHTTPAttempts(t *testing.T) {
 	}
 
 	day := requests.lastDay()
-	if day.ServedAfterRetry != 1 || day.ServedFirstTry != 0 || day.Failed != 0 {
+	if all := day.All(); all.ServedAfterRetry != 1 || all.ServedFirstTry != 0 || all.Failed != 0 {
 		t.Fatalf("stats = %+v, want one request served after a retry", day)
 	}
 	if day.FailedAttempts["http_500"] != 1 {
@@ -50,15 +50,15 @@ func TestCodexRequestServedAfterRetryAcrossHTTPAttempts(t *testing.T) {
 func TestCodexRequestAbandonedAfterSilence(t *testing.T) {
 	requests := newCodexRequestTracker()
 	requests.policy.random = func() float64 { return 1 }
-	attempt := requests.begin("codex_cli_rs", []byte(`{"client_metadata":{"turn_id":"turn-1"}}`), nil)
+	attempt := requests.begin("codex_cli_rs", []byte(`{"client_metadata":{"turn_id":"turn-1"}}`), nil, "")
 	action := requests.decide(attempt, overloadContextWebsocket)
 	requests.failed(attempt, "no_account")
 
 	requests.mu.Lock()
-	requests.open["turn-1"].lastAt = time.Now().Add(-codexRequestAbandonAfter)
+	requests.open["turn:turn-1"].lastAt = time.Now().Add(-codexRequestAbandonAfter)
 	requests.mu.Unlock()
 
-	if day := requests.lastDay(); day.Failed != 1 {
+	if day := requests.lastDay(); day.All().Failed != 1 {
 		t.Fatalf("stats = %+v, want one failed request", day)
 	}
 	for _, arm := range requests.policy.snapshot() {
@@ -86,6 +86,31 @@ func TestCodexRequestKeyReadsEveryCLIShape(t *testing.T) {
 	}
 	if got := codexTurnMetadataID(`{"session_id":"s","turn_id":"turn-1"}`); got != "turn-1" {
 		t.Errorf("header key = %q, want turn-1", got)
+	}
+}
+
+// Claude Code's OpenAI client answers the pool's previous_response_not_found
+// frame by sending the request again over HTTP in the same conversation. That
+// is one request served after a retry, and the overload decision scores by
+// the time to the HTTP answer, not as unanswered.
+func TestCodexRequestLinksResendToHTTPRetryByConversation(t *testing.T) {
+	requests := newCodexRequestTracker()
+	frame := []byte(`{"type":"response.create","previous_response_id":"resp-1","prompt_cache_key":"conv-1"}`)
+	turn := requests.begin("claude-cli", frame, nil, "conv-1")
+	action := requests.decide(turn, overloadContextWebsocketResend)
+	requests.failed(turn, "resend")
+
+	retry := requests.begin("claude-cli", []byte(`{"model":"gpt-6.2-sol","prompt_cache_key":"conv-1"}`), http.Header{}, "conv-1")
+	requests.served(retry)
+
+	claude := requests.lastDay().Clients["claude-cli"]
+	if claude.ServedAfterRetry != 1 || claude.Failed != 0 {
+		t.Fatalf("claude-cli outcomes = %+v, want one request served after a retry", claude)
+	}
+	for _, arm := range requests.policy.snapshot() {
+		if arm.Action == action.String() && arm.Context == overloadContextWebsocketResend && (arm.Samples != 1 || arm.MeanSeconds >= overloadRewardCap.Seconds()) {
+			t.Fatalf("arm = %+v, want one sample scored by the retry's answer", arm)
+		}
 	}
 }
 

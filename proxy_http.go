@@ -620,7 +620,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	requestedTier := serviceTierFromJSON(bodyBytes)
 	var tracked *codexAttempt
 	if accountType == AccountTypeCodex && isCodexResponsesPath(r.URL.Path) {
-		tracked = h.requestTracker().begin(codexClientName(r.Header), bodyBytes, r.Header)
+		tracked = h.requestTracker().begin(codexClientName(r.Header), bodyBytes, r.Header, conversationID)
 	}
 	// Reports the attempt's failure unless the success path already
 	// reported it as served.

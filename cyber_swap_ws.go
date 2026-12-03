@@ -815,7 +815,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		inputItems:     extractInputItems(data),
 		hasPrevID:      hasPreviousResponseID(data),
 		sentAt:         time.Now(),
-		attempt:        s.h.requestTracker().begin(s.clientName, data, nil),
+		attempt:        s.h.requestTracker().begin(s.clientName, data, nil, conversationID),
 	}
 	s.turns = append(s.turns, turn)
 	tier := serviceTierFromJSON(data)

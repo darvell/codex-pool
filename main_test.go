@@ -795,7 +795,7 @@ func TestServerOverloadMovesFirstShedWhenPolicyPrefersMove(t *testing.T) {
 	}
 	// The request carried no turn_id, like Claude Code and Pi, so it counts
 	// per client, and the served attempt still scores the decision.
-	if client := requests.lastDay().Clients["Go-http-client"]; client.Served != 1 || client.Failed != 0 {
+	if client := requests.lastDay().Clients["Go-http-client"]; client.ServedFirstTry != 1 || client.Failed != 0 {
 		t.Fatalf("client stats = %+v, want one served attempt", requests.lastDay().Clients)
 	}
 	for _, arm := range requests.policy.snapshot() {
