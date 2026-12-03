@@ -632,6 +632,11 @@ func TestServerOverloadRetriesBeforeWritingResponse(t *testing.T) {
 
 func newOverloadFailoverHandler(t *testing.T, upstream *httptest.Server, accounts []*Account) *httptest.Server {
 	t.Helper()
+	return newPolicyFailoverHandler(t, upstream, accounts, newCodexRequestTracker())
+}
+
+func newPolicyFailoverHandler(t *testing.T, upstream *httptest.Server, accounts []*Account, requests *codexRequestTracker) *httptest.Server {
+	t.Helper()
 	baseURL, _ := url.Parse(upstream.URL)
 	registry := NewProviderRegistry(
 		NewCodexProvider(baseURL, baseURL, baseURL),
@@ -647,12 +652,13 @@ func newOverloadFailoverHandler(t *testing.T, upstream *httptest.Server, account
 			maxAttempts:          1,
 			disableRefresh:       true,
 		},
-		transport: http.DefaultTransport,
-		pool:      newPoolState(accounts, false),
-		registry:  registry,
-		metrics:   newMetrics(),
-		recent:    newRecentErrors(5),
-		aliases:   newModelAliases(nil),
+		transport:     http.DefaultTransport,
+		pool:          newPoolState(accounts, false),
+		registry:      registry,
+		metrics:       newMetrics(),
+		recent:        newRecentErrors(5),
+		aliases:       newModelAliases(nil),
+		codexRequests: requests,
 	}
 	proxy := httptest.NewServer(h)
 	t.Cleanup(proxy.Close)
@@ -709,14 +715,26 @@ func accountCooling(account *Account) bool {
 	return account.OverloadUntil.After(time.Now())
 }
 
-func TestServerOverloadRetriesSameAccountOnce(t *testing.T) {
+// trackerPreferring returns a request tracker whose overload policy has
+// learned that action recovers faster on HTTP and never explores.
+func trackerPreferring(action overloadAction) *codexRequestTracker {
+	tracker := newCodexRequestTracker()
+	arms := tracker.policy.armsLocked(overloadContextHTTP)
+	arms[overloadRetrySame] = overloadArm{Samples: overloadMinSamples, MeanSeconds: 5}
+	arms[overloadMove] = overloadArm{Samples: overloadMinSamples, MeanSeconds: 5}
+	arms[action].MeanSeconds = 1
+	tracker.policy.random = func() float64 { return 1 }
+	return tracker
+}
+
+func TestServerOverloadRetriesSameAccountWhenPolicyPrefersIt(t *testing.T) {
 	t.Setenv("POOL_JWT_SECRET", "test-secret")
 
 	var busyCalls, freeCalls atomic.Int32
 	upstream := overloadSplitUpstream(1, &busyCalls, &freeCalls)
 	defer upstream.Close()
 	busy, free := overloadSplitAccounts()
-	proxy := newOverloadFailoverHandler(t, upstream, []*Account{busy, free})
+	proxy := newPolicyFailoverHandler(t, upstream, []*Account{busy, free}, trackerPreferring(overloadRetrySame))
 
 	start := time.Now()
 	status, body := postPoolResponses(t, proxy, `{"model":"gpt-5.6-sol","stream":true,"input":"hello"}`)
@@ -741,17 +759,38 @@ func TestServerOverloadRepeatMovesAndCoolsAccount(t *testing.T) {
 	upstream := overloadSplitUpstream(1<<30, &busyCalls, &freeCalls)
 	defer upstream.Close()
 	busy, free := overloadSplitAccounts()
-	proxy := newOverloadFailoverHandler(t, upstream, []*Account{busy, free})
+	proxy := newPolicyFailoverHandler(t, upstream, []*Account{busy, free}, trackerPreferring(overloadRetrySame))
 
 	status, body := postPoolResponses(t, proxy, `{"model":"gpt-5.6-sol","stream":true,"input":"hello"}`)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%s", status, body)
 	}
-	if want := int32(maxSameAccountOverloadRetries + 1); busyCalls.Load() != want || freeCalls.Load() != 1 {
-		t.Fatalf("busy calls=%d free calls=%d, want %d and 1", busyCalls.Load(), freeCalls.Load(), want)
+	if busyCalls.Load() != 2 || freeCalls.Load() != 1 {
+		t.Fatalf("busy calls=%d free calls=%d, want 2 and 1", busyCalls.Load(), freeCalls.Load())
 	}
 	if !accountCooling(busy) {
 		t.Fatal("an account that shed the request twice was not cooled down")
+	}
+}
+
+func TestServerOverloadMovesFirstShedWhenPolicyPrefersMove(t *testing.T) {
+	t.Setenv("POOL_JWT_SECRET", "test-secret")
+
+	var busyCalls, freeCalls atomic.Int32
+	upstream := overloadSplitUpstream(1<<30, &busyCalls, &freeCalls)
+	defer upstream.Close()
+	busy, free := overloadSplitAccounts()
+	proxy := newPolicyFailoverHandler(t, upstream, []*Account{busy, free}, trackerPreferring(overloadMove))
+
+	status, body := postPoolResponses(t, proxy, `{"model":"gpt-5.6-sol","stream":true,"input":"hello"}`)
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	if busyCalls.Load() != 1 || freeCalls.Load() != 1 {
+		t.Fatalf("busy calls=%d free calls=%d, want 1 and 1", busyCalls.Load(), freeCalls.Load())
+	}
+	if !accountCooling(busy) {
+		t.Fatal("the account the request moved off was not cooled down")
 	}
 }
 

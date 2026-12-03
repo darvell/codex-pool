@@ -1,0 +1,92 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// A Codex CLI request that fails once and succeeds on the CLI's retry is one
+// request served after a hidden retry, not a failure.
+func TestCodexRequestServedAfterRetryAcrossHTTPAttempts(t *testing.T) {
+	t.Setenv("POOL_JWT_SECRET", "test-secret")
+
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n"))
+	}))
+	defer upstream.Close()
+	account := &Account{Type: AccountTypeCodex, ID: "only", AccessToken: "token", PlanType: "pro", AccountID: "acct"}
+	requests := newCodexRequestTracker()
+	proxy := newPolicyFailoverHandler(t, upstream, []*Account{account}, requests)
+
+	body := `{"model":"gpt-5.6-sol","stream":true,"input":"hello","client_metadata":{"turn_id":"turn-1"}}`
+	if status, out := postPoolResponses(t, proxy, body); status == http.StatusOK {
+		t.Fatalf("first attempt status=%d body=%s, want a failure", status, out)
+	}
+	if status, out := postPoolResponses(t, proxy, body); status != http.StatusOK {
+		t.Fatalf("retry status=%d body=%s", status, out)
+	}
+
+	day := requests.lastDay()
+	if day.ServedAfterRetry != 1 || day.ServedFirstTry != 0 || day.Failed != 0 {
+		t.Fatalf("stats = %+v, want one request served after a retry", day)
+	}
+	if day.FailedAttempts["http_500"] != 1 {
+		t.Fatalf("failed attempts = %v, want one http_500", day.FailedAttempts)
+	}
+}
+
+// A request the client stops retrying counts as failed once it goes quiet,
+// and its overload decision scores as the slowest outcome.
+func TestCodexRequestAbandonedAfterSilence(t *testing.T) {
+	requests := newCodexRequestTracker()
+	requests.policy.random = func() float64 { return 1 }
+	action := requests.decide("turn-1", overloadContextWebsocket)
+	requests.failed("turn-1", "no_account")
+
+	requests.mu.Lock()
+	requests.open["turn-1"].lastAt = time.Now().Add(-codexRequestAbandonAfter)
+	requests.open["turn-1"].decisions[0].At = time.Now().Add(-codexRequestAbandonAfter)
+	requests.mu.Unlock()
+
+	if day := requests.lastDay(); day.Failed != 1 {
+		t.Fatalf("stats = %+v, want one failed request", day)
+	}
+	for _, arm := range requests.policy.snapshot() {
+		if arm.Action == action.String() && (arm.Samples != 1 || arm.MeanSeconds != overloadRewardCap.Seconds()) {
+			t.Fatalf("arm = %+v, want one sample at the cap", arm)
+		}
+	}
+}
+
+func TestOverloadPolicyPrefersFasterRecovery(t *testing.T) {
+	policy := newOverloadPolicy()
+	policy.random = func() float64 { return 1 }
+	for i := 0; i < 2*overloadMinSamples; i++ {
+		action := policy.choose(overloadContextWebsocket)
+		took := 8 * time.Second
+		if action == overloadRetrySame {
+			took = 2 * time.Second
+		}
+		policy.record(overloadDecision{Context: overloadContextWebsocket, Action: action}, took)
+	}
+	if got := policy.choose(overloadContextWebsocket); got != overloadRetrySame {
+		t.Fatalf("choice = %s, want retry_same after it recovered faster", got)
+	}
+	policy.random = func() float64 { return 0 }
+	if got := policy.choose(overloadContextWebsocket); got != overloadMove {
+		t.Fatalf("exploring choice = %s, want move", got)
+	}
+	if got := policy.choose(overloadContextHTTP); got != overloadMove {
+		t.Fatalf("untrained context choice = %s, want move", got)
+	}
+}

@@ -44,6 +44,15 @@ func accountOverloadedLocked(a *Account, now time.Time) bool {
 	return a != nil && a.OverloadUntil.After(now)
 }
 
+func accountOverloaded(a *Account) bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return accountOverloadedLocked(a, time.Now())
+}
+
 func accountUsageExhaustedLocked(a *Account) bool {
 	if a == nil {
 		return false

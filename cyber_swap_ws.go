@@ -282,6 +282,7 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 
 	statusCode, relayErr := state.run()
 	termination := normalizeCompletedWebSocketTermination(classifyWebSocketTermination(relayErr), session)
+	state.reportPendingTurns(termination)
 	state.closePeer(termination)
 	return state.result(statusCode, relayErr, termination)
 }
@@ -307,6 +308,13 @@ type codexRelayTurn struct {
 	// yields the account's time to first response.
 	sentAt         time.Time
 	healthObserved bool
+
+	// key is the client's turn_id, which the request tracker follows across
+	// attempts. served is set once upstream output reached the client;
+	// failReason is set when the relay itself ended the attempt.
+	key        string
+	served     bool
+	failReason string
 }
 
 func (t *codexRelayTurn) restartHealthClock() {
@@ -681,6 +689,7 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 			turn.healthObserved = true
 			s.activeAccount.observeHealth(healthSuccess, time.Since(turn.sentAt))
 		}
+		s.serveTurn(turn)
 	}
 	overloaded := isServerOverloadedError(data)
 	if overloaded {
@@ -806,18 +815,19 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		inputItems:     extractInputItems(data),
 		hasPrevID:      hasPreviousResponseID(data),
 		sentAt:         time.Now(),
+		key:            codexRequestKey(data),
 	}
 	s.turns = append(s.turns, turn)
 	tier := serviceTierFromJSON(data)
 	if s.h != nil && s.h.pool != nil && ((s.h.pool.discoveredModelRequiresEntitlement(AccountTypeCodex, model) && !accountSupportsDiscoveredModel(s.activeAccount, model)) || !accountSupportsTier(s.activeAccount, model, tier)) {
 		if len(s.turns) > 1 {
-			s.finishTurn(turn)
+			s.failTurn(turn, "busy_swap")
 			return nil, fmt.Errorf("cannot change websocket account while responses are pending")
 		}
 		exclude := map[string]bool{s.activeAccount.ID: true}
 		next := s.h.pool.candidateForTier(conversationID, exclude, AccountTypeCodex, s.opts.RequiredPlan, s.opts.ClientIP, model, tier)
 		if next == nil {
-			s.finishTurn(turn)
+			s.failTurn(turn, "no_account")
 			if tierNeedsDiscovery(tier) && s.clientWriter != nil {
 				payload, _ := json.Marshal(map[string]any{
 					"type": "error", "status": http.StatusServiceUnavailable,
@@ -833,7 +843,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		return nil, &swapPendingErr{next: next}
 	}
 	if modelRequiresHTTPProviderRoute(model) {
-		s.finishTurn(turn)
+		s.failTurn(turn, "websocket_model")
 		payload, _ := json.Marshal(map[string]any{
 			"type":   "error",
 			"status": 400,
@@ -854,7 +864,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	if s.contextEnabled() {
 		data, err = s.h.prepareContextFrame(s.opts.UserID, s.opts.ClientIP, data, s.contextAccount)
 		if err != nil {
-			s.finishTurn(turn)
+			s.failTurn(turn, "context")
 			return []byte{}, s.writeContextError(err)
 		}
 	}
@@ -925,6 +935,11 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 			if turn.completedOK {
 				s.recordHistory(turn)
 			}
+			if turn.failReason != "" {
+				s.h.requestTracker().failed(turn.key, turn.failReason)
+			} else {
+				s.serveTurn(turn)
+			}
 			if turn.responseID != "" {
 				if s.recordedResponses == nil {
 					s.recordedResponses = make(map[string]struct{})
@@ -936,6 +951,47 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 			s.turns = s.turns[:len(s.turns)-1]
 			return
 		}
+	}
+}
+
+// serveTurn reports that upstream output for the turn reached the client.
+// The caller holds turnMu.
+func (s *codexRelayState) serveTurn(turn *codexRelayTurn) {
+	if turn == nil || turn.served {
+		return
+	}
+	turn.served = true
+	s.h.requestTracker().served(turn.key)
+}
+
+// failTurn ends a turn the relay could not serve. The caller holds turnMu.
+func (s *codexRelayState) failTurn(turn *codexRelayTurn, reason string) {
+	turn.failReason = reason
+	s.finishTurn(turn)
+}
+
+// reportPendingTurns reports the turns a closed session never served. A
+// client that closed mid-turn stopped waiting; any other close failed the
+// attempt, and the CLI retries it on a new connection.
+func (s *codexRelayState) reportPendingTurns(term webSocketTermination) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	for _, turn := range s.turns {
+		if turn.served {
+			continue
+		}
+		if term.Side == "client" {
+			s.h.requestTracker().canceled(turn.key)
+			continue
+		}
+		reason := "relay_closed"
+		switch {
+		case errors.Is(term.Err, errUpstreamFirstByteTimeout):
+			reason = "first_byte_timeout"
+		case term.Side == "upstream":
+			reason = "upstream_closed"
+		}
+		s.h.requestTracker().failed(turn.key, reason)
 	}
 }
 
@@ -1173,11 +1229,9 @@ func isCodexMeaningfulOutput(data []byte) bool {
 }
 
 const (
+	// websocketOverloadWindow is how long a shed counts against the account
+	// for this session. A second shed inside it always moves the turn.
 	websocketOverloadWindow = 30 * time.Second
-	// One shed is enough to leave the account. A same-account retry keeps a
-	// prompt cache that this turn has not established yet, and live sheds
-	// come back again a few seconds later.
-	websocketOverloadSwapAfter = 1
 
 	// websocketOverloadRecoveryMax bounds how many times a turn re-enters
 	// the relay after every other candidate is cooling down from overload.
@@ -1221,10 +1275,22 @@ func (s *codexRelayState) recordOverload(account *Account) int {
 	}
 	kept = append(kept, now)
 	s.overloadTimes[account.ID] = kept
-	if len(kept) >= websocketOverloadSwapAfter {
-		applyServerOverloadCooldown(account)
-	}
 	return len(kept)
+}
+
+// overloadAction decides how a shed turn recovers. A second shed in this
+// session, or a shed on an account another request already left, means the
+// account is shedding, so the turn moves. A first shed is the policy's call.
+// The caller holds turnMu.
+func (s *codexRelayState) overloadAction(pending *overloadPendingErr) overloadAction {
+	if pending.count > 1 || accountOverloaded(s.activeAccount) {
+		return overloadMove
+	}
+	context := overloadContextWebsocket
+	if _, err := s.replayForNewSocket(pending.turn); err != nil {
+		context = overloadContextWebsocketResend
+	}
+	return s.h.requestTracker().decide(pending.turn.key, context)
 }
 
 func (s *codexRelayState) overloadCandidate(turn *codexRelayTurn) *Account {
@@ -1323,13 +1389,17 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 	if pending == nil || pending.turn == nil {
 		return errors.New("overload retry has no pending turn")
 	}
-	delay := websocketOverloadDelay(pending.count)
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-s.ctx.Done():
-		return s.ctx.Err()
+	s.turnMu.Lock()
+	action := s.overloadAction(pending)
+	s.turnMu.Unlock()
+	if action == overloadRetrySame {
+		timer := time.NewTimer(websocketOverloadDelay(pending.count))
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-s.ctx.Done():
+			return s.ctx.Err()
+		}
 	}
 	s.discardOverloadTail()
 	s.clearBootstrap()
@@ -1341,7 +1411,8 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 		return fmt.Errorf("cannot retry websocket overload with %d pending responses", pendingCount)
 	}
 	turn := s.turns[0]
-	if pending.count >= websocketOverloadSwapAfter {
+	if action == overloadMove {
+		applyServerOverloadCooldown(s.activeAccount)
 		if cand := s.overloadCandidate(turn); cand != nil {
 			s.turnMu.Unlock()
 			return s.replaceTurnUpstream(cand, turn, "overload")
@@ -1471,7 +1542,7 @@ func (s *codexRelayState) replaceTurnUpstream(cand *Account, turn *codexRelayTur
 		replay, err = s.h.prepareContextFrame(s.opts.UserID, s.opts.ClientIP, replay, authAccount)
 		if err != nil {
 			newConn.CloseNow()
-			s.finishTurn(turn)
+			s.failTurn(turn, "context")
 			return err
 		}
 	}
@@ -1503,7 +1574,7 @@ func (s *codexRelayState) replaceTurnUpstream(cand *Account, turn *codexRelayTur
 // rejectUnreplayableTurn drops the turn under turnMu. The caller writes the
 // previous_response_not_found frame after releasing the lock.
 func (s *codexRelayState) rejectUnreplayableTurn(turn *codexRelayTurn) error {
-	s.finishTurn(turn)
+	s.failTurn(turn, "resend")
 	log.Printf("[%s] refusing redial of previous_response_id on a new upstream socket", s.opts.ReqID)
 	return errPreviousResponseUnreplayable
 }
@@ -1554,7 +1625,7 @@ func (s *codexRelayState) doSwap(cand *Account) error {
 		replay, err = s.h.prepareContextFrame(s.opts.UserID, s.opts.ClientIP, replay, authAccount)
 		if err != nil {
 			newConn.CloseNow()
-			s.finishTurn(turn)
+			s.failTurn(turn, "context")
 			return err
 		}
 	}

@@ -102,13 +102,6 @@ func isPermanentRefreshTokenError(err error) bool {
 	return false
 }
 
-// maxSameAccountOverloadRetries bounds how often one request retries a
-// capacity shed on the account that returned it before moving elsewhere. A
-// single shed is often a blip, and retrying in place keeps the warm prompt
-// cache. A repeat usually means upstream is shedding that account for
-// minutes, so the request moves and the account cools down.
-const maxSameAccountOverloadRetries = 1
-
 // serverOverloadCooldown moves new requests off an account that just
 // shed. A shed wave lasts longer than a few seconds, so the next hello
 // prefers another account. Unlike a rate limit, the account still serves

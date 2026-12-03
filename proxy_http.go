@@ -618,6 +618,24 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	cyberAccessRetry := false
 	requiredPlan := requiredPlanForRequest(accountType, r, requestedModel)
 	requestedTier := serviceTierFromJSON(bodyBytes)
+	requestKey := ""
+	if accountType == AccountTypeCodex && isCodexResponsesPath(r.URL.Path) {
+		requestKey = codexRequestKey(bodyBytes)
+	}
+	requestServed := false
+	defer func() {
+		switch {
+		case requestKey == "" || requestServed:
+		case r.Context().Err() != nil:
+			h.requestTracker().canceled(requestKey)
+		case lastStatus >= 200 && lastStatus < 300:
+			h.requestTracker().failed(requestKey, "http_stream")
+		case lastStatus != 0:
+			h.requestTracker().failed(requestKey, fmt.Sprintf("http_%d", lastStatus))
+		default:
+			h.requestTracker().failed(requestKey, "http_error")
+		}
+	}()
 
 	const maxCooldownWait = 10 * time.Second
 	const preferredImageCodexAccountID = "neon"
@@ -627,7 +645,8 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	var overloadRetryAccount *Account
 	firstByteFailedOver := false
 
-	// Retry a shed once on the same account, then move and cool it down.
+	// A first shed retries on the same account or moves, as the overload
+	// policy decides. A repeat shed always moves and cools the account down.
 	retryOverload := func(acc *Account, header http.Header, body []byte) bool {
 		if serverOverloadRetries >= maxServerOverloadRetries {
 			return false
@@ -640,9 +659,10 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			}
 			return ctx.Err() == nil
 		}
-		if sameAccountOverloads[acc.ID] < maxSameAccountOverloadRetries {
-			sameAccountOverloads[acc.ID]++
-			delay := serverOverloadRetryDelay(header, body, sameAccountOverloads[acc.ID])
+		firstShed := sameAccountOverloads[acc.ID] == 0
+		sameAccountOverloads[acc.ID]++
+		if firstShed && !accountOverloaded(acc) && h.requestTracker().decide(requestKey, overloadContextHTTP) == overloadRetrySame {
+			delay := serverOverloadRetryDelay(header, body, 1)
 			if h.cfg.debug.Load() {
 				log.Printf("[%s] upstream overloaded on account %s; retrying same account in %s (%d/%d)", reqID, acc.ID, delay, serverOverloadRetries, maxServerOverloadRetries)
 			}
@@ -1574,6 +1594,8 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			acc.mu.Unlock()
 		}
 
+		requestServed = true
+		h.requestTracker().served(requestKey)
 		h.metrics.inc(strconv.Itoa(resp.StatusCode), acc.ID)
 
 		if h.cfg.debug.Load() {

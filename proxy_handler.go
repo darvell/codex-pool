@@ -9,6 +9,7 @@ import (
 
 type proxyHandler struct {
 	cfg                  *config
+	codexRequests        *codexRequestTracker
 	transport            http.RoundTripper
 	antigravityTransport http.RoundTripper
 	refreshTransport     http.RoundTripper

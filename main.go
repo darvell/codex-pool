@@ -288,6 +288,7 @@ func main() {
 		effortCap:            newEffortCap(effortByUser, effortByOrigin),
 		bruteForce:           newBruteForceTracker(),
 		metrics:              newMetrics(),
+		codexRequests:        newCodexRequestTracker(),
 		recent:               newRecentErrors(50),
 		startTime:            time.Now(),
 		pacer:                pacer,

@@ -38,6 +38,7 @@ func fileBytes(path string) int64 {
 
 func (h *proxyHandler) serveOperationalMetrics(w http.ResponseWriter, r *http.Request) {
 	h.metrics.serve(w, r)
+	h.codexRequests.writeMetrics(w)
 	fmt.Fprintf(w, "codexpool_active_sessions %d\n", activePassportSessions(h.passport))
 	if h.duckAnalytics != nil {
 		health := h.duckAnalytics.Health()

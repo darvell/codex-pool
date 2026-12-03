@@ -26,6 +26,8 @@ type StatusData struct {
 	Accounts        []AccountStatus
 	TokenAnalytics  *TokenAnalytics
 	PoolUtilization []PoolUtilization `json:"pool_utilization,omitempty"`
+	CodexRequests   codexRequestStats `json:"codex_requests"`
+	OverloadPolicy  []overloadArmView `json:"overload_policy"`
 
 	MistralVibeCount int
 }
@@ -202,6 +204,10 @@ func (h *proxyHandler) serveStatusPage(w http.ResponseWriter, r *http.Request) {
 
 	// Compute per-provider time-weighted utilization
 	data.PoolUtilization = h.pool.getPoolUtilization()
+	data.CodexRequests = h.codexRequests.lastDay()
+	if h.codexRequests != nil {
+		data.OverloadPolicy = h.codexRequests.policy.snapshot()
+	}
 
 	// Check Accept header for JSON
 	if r.Header.Get("Accept") == "application/json" {
@@ -487,6 +493,23 @@ const statusHTML = `<!DOCTYPE html>
         </div>
         {{end}}
     </div>
+    {{end}}
+
+    <h2 style="color: #58a6ff; margin-top: 20px; margin-bottom: 10px;">Codex requests, last 24h</h2>
+    <p style="color: #8b949e; font-size: 13px; margin-bottom: 10px;">
+        <strong style="color: #c9d1d9;">{{printf "%.2f%%" .CodexRequests.ServedPercent}}</strong> served ·
+        {{.CodexRequests.ServedFirstTry}} first try ·
+        {{.CodexRequests.ServedAfterRetry}} after a hidden retry ·
+        {{.CodexRequests.ServedReconnecting}} after "Reconnecting" ·
+        {{if .CodexRequests.Failed}}<span class="status-dead">{{.CodexRequests.Failed}} failed</span>{{else}}0 failed{{end}} ·
+        {{.CodexRequests.Canceled}} canceled
+        {{range $reason, $count := .CodexRequests.FailedAttempts}}<br><small>{{$count}} failed attempts: {{$reason}}</small>{{end}}
+    </p>
+    {{if .OverloadPolicy}}
+    <p style="color: #8b949e; font-size: 12px; margin-bottom: 15px;">
+        Overload recovery, average seconds to output:
+        {{range .OverloadPolicy}}<br>{{.Context}} {{.Action}}: {{printf "%.1fs" .MeanSeconds}} over {{.Samples}}{{end}}
+    </p>
     {{end}}
 
     <table>

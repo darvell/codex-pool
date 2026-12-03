@@ -62,13 +62,15 @@ func TestWebSocketOverloadRetriesOnSameClientConnection(t *testing.T) {
 		AccountID:   "acct",
 		PlanType:    "pro",
 	}}, false)
+	requests := newCodexRequestTracker()
 	h := &proxyHandler{
-		cfg:       &config{maxAttempts: 1, websocketReadLimit: 1 << 20, disableRefresh: true},
-		transport: http.DefaultTransport,
-		pool:      pool,
-		registry:  registry,
-		metrics:   newMetrics(),
-		recent:    newRecentErrors(5),
+		cfg:           &config{maxAttempts: 1, websocketReadLimit: 1 << 20, disableRefresh: true},
+		transport:     http.DefaultTransport,
+		pool:          pool,
+		registry:      registry,
+		metrics:       newMetrics(),
+		recent:        newRecentErrors(5),
+		codexRequests: requests,
 	}
 	proxy := httptest.NewServer(h)
 	defer proxy.Close()
@@ -82,7 +84,7 @@ func TestWebSocketOverloadRetriesOnSameClientConnection(t *testing.T) {
 		t.Fatalf("dial proxy websocket: %v", err)
 	}
 	defer client.CloseNow()
-	if err := client.Write(context.Background(), websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-5.6-sol","input":"hello"}`)); err != nil {
+	if err := client.Write(context.Background(), websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-5.6-sol","input":"hello","client_metadata":{"turn_id":"turn-1"}}`)); err != nil {
 		t.Fatalf("write response.create: %v", err)
 	}
 
@@ -101,6 +103,19 @@ func TestWebSocketOverloadRetriesOnSameClientConnection(t *testing.T) {
 	}
 	if overloads != 2 {
 		t.Fatalf("upstream overload frames=%d, want 2", overloads)
+	}
+	// The relay recovered inside the session, so the user got the answer
+	// on the first try. Only the first shed is a policy decision; the
+	// repeat always moves, and the answer scores the decision.
+	if day := requests.lastDay(); day.ServedFirstTry != 1 || len(day.FailedAttempts) != 0 {
+		t.Fatalf("request stats = %+v, want one request served first try", day)
+	}
+	samples := int64(0)
+	for _, arm := range requests.policy.snapshot() {
+		samples += arm.Samples
+	}
+	if samples != 1 {
+		t.Fatalf("policy arms = %+v, want one scored decision", requests.policy.snapshot())
 	}
 }
 
@@ -249,7 +264,7 @@ func TestCodexRelayOverloadRecoveryWithoutCandidateReplaysInPlace(t *testing.T) 
 	// The other account is still cooling when the retry delay ends, so the
 	// relay waits for it. Its plan cannot serve the turn, so candidate
 	// selection still finds nothing after the wait.
-	retryDelay := websocketOverloadDelay(websocketOverloadSwapAfter)
+	retryDelay := websocketOverloadDelay(1)
 	other := &Account{Type: AccountTypeCodex, ID: "other", AccessToken: "b", PlanType: "pro", RateLimitUntil: time.Now().Add(retryDelay + 300*time.Millisecond)}
 	turn := &codexRelayTurn{model: "gpt-5.6-sol", request: []byte(`{"type":"response.create","model":"gpt-5.6-sol","input":"hi"}`)}
 	state := &codexRelayState{
@@ -261,7 +276,7 @@ func TestCodexRelayOverloadRecoveryWithoutCandidateReplaysInPlace(t *testing.T) 
 		turns:         []*codexRelayTurn{turn},
 	}
 
-	if err := state.retryOverloadedTurn(&overloadPendingErr{turn: turn, count: websocketOverloadSwapAfter}); err != nil {
+	if err := state.retryOverloadedTurn(&overloadPendingErr{turn: turn, count: 1}); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	select {
