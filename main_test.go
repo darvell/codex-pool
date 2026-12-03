@@ -201,6 +201,7 @@ func TestAutoRedeemExpiringCodexResetCredit(t *testing.T) {
 		}),
 	}
 	account := &Account{
+		Type:        AccountTypeCodex,
 		ID:          "account",
 		AccessToken: "access-token",
 		AccountID:   "account-id",
@@ -303,6 +304,7 @@ func TestAutoRedeemCodexResetCreditWhenExhausted(t *testing.T) {
 		}),
 	}
 	account := &Account{
+		Type:        AccountTypeCodex,
 		ID:          "lean",
 		AccessToken: "access-token",
 		AccountID:   "account-id",

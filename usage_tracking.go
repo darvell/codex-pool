@@ -246,7 +246,7 @@ func (h *proxyHandler) pollUpstreamUsage() {
 		if !retrievedAt.IsZero() && now.Sub(retrievedAt) < h.cfg.usageRefresh {
 			continue
 		}
-		if err := h.fetchUsage(now, a); err != nil && h.cfg.debug.Load() {
+		if err := h.fetchCodexUsage(now, a); err != nil && h.cfg.debug.Load() {
 			log.Printf("usage fetch %s failed: %v", a.ID, err)
 		}
 	}
@@ -307,7 +307,11 @@ func (h *proxyHandler) fetchGrokBillingPart(a *Account, weekly bool) ([]byte, er
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }
 
-func (h *proxyHandler) fetchUsage(now time.Time, a *Account) error {
+func (h *proxyHandler) fetchCodexUsage(now time.Time, a *Account) error {
+	if a.Type != AccountTypeCodex {
+		return nil
+	}
+
 	// Refresh only when the access token is expired. Codex ID tokens die in
 	// about an hour; the access token is still valid for days.
 	if !h.cfg.disableRefresh && h.needsRefresh(a) {
@@ -608,7 +612,7 @@ func (h *proxyHandler) autoRedeemExpiringCodexResetCredit(now time.Time, a *Acco
 	)
 
 	creditsErr := h.fetchCodexResetCredits(a)
-	usageErr := h.fetchUsage(time.Now(), a)
+	usageErr := h.fetchCodexUsage(time.Now(), a)
 	switch {
 	case creditsErr != nil && usageErr != nil:
 		return fmt.Errorf("refresh reset credits: %v; refresh usage: %v", creditsErr, usageErr)

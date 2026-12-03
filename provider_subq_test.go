@@ -130,3 +130,23 @@ func TestSubQCatalogExcludesDecisionModels(t *testing.T) {
 }
 
 const subqCatalogWithSnap = `{"object":"list","data":[{"id":"subq-savant-1.4"},{"id":"subq-snap-1.2"},{"id":"subq-snap-latest"}]}`
+
+func TestSubQUsagePollKeepsKeyLive(t *testing.T) {
+	acc := &Account{Type: AccountTypeSubQ, ID: "subq", AccessToken: "fixture", File: filepath.Join(t.TempDir(), "subq.json")}
+	if err := os.WriteFile(acc.File, []byte(`{"api_key":"fixture"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	h := &proxyHandler{
+		cfg:  &config{disableRefresh: true, whamBase: mustParse("https://codex.example")},
+		pool: newPoolState([]*Account{acc}, false),
+		transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader("unauthorized"))}, nil
+		}),
+	}
+	h.pollUpstreamUsage()
+	if calls != 0 || acc.Dead {
+		t.Fatalf("usage poll sent %d requests and set dead=%v for a SubQ key", calls, acc.Dead)
+	}
+}
