@@ -497,7 +497,8 @@ const statusHTML = `<!DOCTYPE html>
 
     <h2 style="color: #58a6ff; margin-top: 20px; margin-bottom: 10px;">Codex requests, last 24h</h2>
     <p style="color: #8b949e; font-size: 13px; margin-bottom: 10px;">
-        <strong style="color: #c9d1d9;">{{printf "%.2f%%" .CodexRequests.ServedPercent}}</strong> served ·
+        {{range $client, $c := .CodexRequests.Clients}}{{$client}}: <strong style="color: #c9d1d9;">{{printf "%.2f%%" $c.ServedPercent}}</strong> of attempts served ({{$c.Served}} served, {{$c.Failed}} failed)<br>{{end}}
+        Codex CLI: <strong style="color: #c9d1d9;">{{printf "%.2f%%" .CodexRequests.ServedPercent}}</strong> of requests served ·
         {{.CodexRequests.ServedFirstTry}} first try ·
         {{.CodexRequests.ServedAfterRetry}} after a hidden retry ·
         {{.CodexRequests.ServedReconnecting}} after "Reconnecting" ·

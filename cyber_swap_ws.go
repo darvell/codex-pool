@@ -310,11 +310,9 @@ type codexRelayTurn struct {
 	sentAt         time.Time
 	healthObserved bool
 
-	// key is the client's turn_id, which the request tracker follows across
-	// attempts. served is set once upstream output reached the client;
-	// failReason is set when the relay itself ended the attempt.
-	key        string
-	served     bool
+	// attempt reports the turn's outcome to the request tracker; it is nil
+	// for a warmup. failReason is set when the relay itself ended the turn.
+	attempt    *codexAttempt
 	failReason string
 }
 
@@ -817,10 +815,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		inputItems:     extractInputItems(data),
 		hasPrevID:      hasPreviousResponseID(data),
 		sentAt:         time.Now(),
-		key:            codexRequestKey(data),
-	}
-	if turn.key == "" {
-		s.h.requestTracker().untrackedRequest(s.clientName, data)
+		attempt:        s.h.requestTracker().begin(s.clientName, data, nil),
 	}
 	s.turns = append(s.turns, turn)
 	tier := serviceTierFromJSON(data)
@@ -941,7 +936,7 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 				s.recordHistory(turn)
 			}
 			if turn.failReason != "" {
-				s.h.requestTracker().failed(turn.key, turn.failReason)
+				s.h.requestTracker().failed(turn.attempt, turn.failReason)
 			} else {
 				s.serveTurn(turn)
 			}
@@ -962,11 +957,9 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 // serveTurn reports that upstream output for the turn reached the client.
 // The caller holds turnMu.
 func (s *codexRelayState) serveTurn(turn *codexRelayTurn) {
-	if turn == nil || turn.served {
-		return
+	if turn != nil {
+		s.h.requestTracker().served(turn.attempt)
 	}
-	turn.served = true
-	s.h.requestTracker().served(turn.key)
 }
 
 // failTurn ends a turn the relay could not serve. The caller holds turnMu.
@@ -982,11 +975,8 @@ func (s *codexRelayState) reportPendingTurns(term webSocketTermination) {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	for _, turn := range s.turns {
-		if turn.served {
-			continue
-		}
 		if term.Side == "client" {
-			s.h.requestTracker().canceled(turn.key)
+			s.h.requestTracker().canceled(turn.attempt)
 			continue
 		}
 		reason := "relay_closed"
@@ -996,7 +986,7 @@ func (s *codexRelayState) reportPendingTurns(term webSocketTermination) {
 		case term.Side == "upstream":
 			reason = "upstream_closed"
 		}
-		s.h.requestTracker().failed(turn.key, reason)
+		s.h.requestTracker().failed(turn.attempt, reason)
 	}
 }
 
@@ -1295,7 +1285,7 @@ func (s *codexRelayState) overloadAction(pending *overloadPendingErr) overloadAc
 	if _, err := s.replayForNewSocket(pending.turn); err != nil {
 		context = overloadContextWebsocketResend
 	}
-	return s.h.requestTracker().decide(pending.turn.key, context)
+	return s.h.requestTracker().decide(pending.turn.attempt, context)
 }
 
 func (s *codexRelayState) overloadCandidate(turn *codexRelayTurn) *Account {

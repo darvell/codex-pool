@@ -618,28 +618,22 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	cyberAccessRetry := false
 	requiredPlan := requiredPlanForRequest(accountType, r, requestedModel)
 	requestedTier := serviceTierFromJSON(bodyBytes)
-	requestKey := ""
+	var tracked *codexAttempt
 	if accountType == AccountTypeCodex && isCodexResponsesPath(r.URL.Path) {
-		requestKey = codexRequestKey(bodyBytes)
-		if requestKey == "" {
-			requestKey = codexTurnMetadataID(r.Header.Get("X-Codex-Turn-Metadata"))
-		}
-		if requestKey == "" {
-			h.requestTracker().untrackedRequest(codexClientName(r.Header), bodyBytes)
-		}
+		tracked = h.requestTracker().begin(codexClientName(r.Header), bodyBytes, r.Header)
 	}
-	requestServed := false
+	// Reports the attempt's failure unless the success path already
+	// reported it as served.
 	defer func() {
 		switch {
-		case requestKey == "" || requestServed:
 		case r.Context().Err() != nil:
-			h.requestTracker().canceled(requestKey)
+			h.requestTracker().canceled(tracked)
 		case lastStatus >= 200 && lastStatus < 300:
-			h.requestTracker().failed(requestKey, "http_stream")
+			h.requestTracker().failed(tracked, "http_stream")
 		case lastStatus != 0:
-			h.requestTracker().failed(requestKey, fmt.Sprintf("http_%d", lastStatus))
+			h.requestTracker().failed(tracked, fmt.Sprintf("http_%d", lastStatus))
 		default:
-			h.requestTracker().failed(requestKey, "http_error")
+			h.requestTracker().failed(tracked, "http_error")
 		}
 	}()
 
@@ -667,7 +661,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		}
 		firstShed := sameAccountOverloads[acc.ID] == 0
 		sameAccountOverloads[acc.ID]++
-		if firstShed && !accountOverloaded(acc) && h.requestTracker().decide(requestKey, overloadContextHTTP) == overloadRetrySame {
+		if firstShed && !accountOverloaded(acc) && h.requestTracker().decide(tracked, overloadContextHTTP) == overloadRetrySame {
 			delay := serverOverloadRetryDelay(header, body, 1)
 			if h.cfg.debug.Load() {
 				log.Printf("[%s] upstream overloaded on account %s; retrying same account in %s (%d/%d)", reqID, acc.ID, delay, serverOverloadRetries, maxServerOverloadRetries)
@@ -1600,8 +1594,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			acc.mu.Unlock()
 		}
 
-		requestServed = true
-		h.requestTracker().served(requestKey)
+		h.requestTracker().served(tracked)
 		h.metrics.inc(strconv.Itoa(resp.StatusCode), acc.ID)
 
 		if h.cfg.debug.Load() {

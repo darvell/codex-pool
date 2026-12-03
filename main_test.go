@@ -780,7 +780,8 @@ func TestServerOverloadMovesFirstShedWhenPolicyPrefersMove(t *testing.T) {
 	upstream := overloadSplitUpstream(1<<30, &busyCalls, &freeCalls)
 	defer upstream.Close()
 	busy, free := overloadSplitAccounts()
-	proxy := newPolicyFailoverHandler(t, upstream, []*Account{busy, free}, trackerPreferring(overloadMove))
+	requests := trackerPreferring(overloadMove)
+	proxy := newPolicyFailoverHandler(t, upstream, []*Account{busy, free}, requests)
 
 	status, body := postPoolResponses(t, proxy, `{"model":"gpt-5.6-sol","stream":true,"input":"hello"}`)
 	if status != http.StatusOK {
@@ -791,6 +792,16 @@ func TestServerOverloadMovesFirstShedWhenPolicyPrefersMove(t *testing.T) {
 	}
 	if !accountCooling(busy) {
 		t.Fatal("the account the request moved off was not cooled down")
+	}
+	// The request carried no turn_id, like Claude Code and Pi, so it counts
+	// per client, and the served attempt still scores the decision.
+	if client := requests.lastDay().Clients["Go-http-client"]; client.Served != 1 || client.Failed != 0 {
+		t.Fatalf("client stats = %+v, want one served attempt", requests.lastDay().Clients)
+	}
+	for _, arm := range requests.policy.snapshot() {
+		if arm.Context == overloadContextHTTP && arm.Action == "move" && arm.Samples != overloadMinSamples+1 {
+			t.Fatalf("move arm = %+v, want one new sample", arm)
+		}
 	}
 }
 

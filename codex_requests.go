@@ -13,12 +13,16 @@ import (
 	"time"
 )
 
-// The Codex CLI retries a failed request by itself. A dropped socket or a
-// previous_response_not_found frame makes it reconnect and resend the full
-// conversation, and it shows "Reconnecting..." only from the second failure
-// in a row. A failed session is therefore not a failure the user saw. The
-// tracker follows each request across sessions and transports by the turn_id
-// the CLI sends in client_metadata, and counts how it ended for the user.
+// The pool follows each client request as one or more attempts. An attempt
+// is one HTTP request or one websocket turn; it carries the overload
+// decisions made while serving it, and its outcome scores them.
+//
+// The Codex CLI also retries a failed attempt by itself: a dropped socket or
+// previous_response_not_found makes it reconnect and resend the request, and
+// it shows "Reconnecting..." only from the second failure in a row. Its
+// requests carry a turn_id, so the tracker links those attempts and counts
+// how the request ended for the user. Other clients, such as Claude Code and
+// Pi, send no turn_id; their attempts count as served or failed per client.
 
 const (
 	// codexRequestAbandonAfter gives up on a request whose last attempt
@@ -29,15 +33,22 @@ const (
 	codexRequestStatsHours = 24
 )
 
-// codexRequestStats counts requests by how they ended. Served means upstream
-// output reached the client.
+// codexRequestStats counts turn_id requests by how they ended, and attempts
+// without a turn_id by client. Served means upstream output reached the
+// client.
 type codexRequestStats struct {
-	ServedFirstTry     int64            `json:"served_first_try"`
-	ServedAfterRetry   int64            `json:"served_after_retry"`
-	ServedReconnecting int64            `json:"served_after_reconnecting"`
-	Failed             int64            `json:"failed"`
-	Canceled           int64            `json:"canceled"`
-	FailedAttempts     map[string]int64 `json:"failed_attempts"`
+	ServedFirstTry     int64                         `json:"served_first_try"`
+	ServedAfterRetry   int64                         `json:"served_after_retry"`
+	ServedReconnecting int64                         `json:"served_after_reconnecting"`
+	Failed             int64                         `json:"failed"`
+	Canceled           int64                         `json:"canceled"`
+	FailedAttempts     map[string]int64              `json:"failed_attempts"`
+	Clients            map[string]clientAttemptStats `json:"clients"`
+}
+
+type clientAttemptStats struct {
+	Served int64 `json:"served"`
+	Failed int64 `json:"failed"`
 }
 
 func (s *codexRequestStats) add(other codexRequestStats) {
@@ -47,30 +58,63 @@ func (s *codexRequestStats) add(other codexRequestStats) {
 	s.Failed += other.Failed
 	s.Canceled += other.Canceled
 	for reason, n := range other.FailedAttempts {
-		if s.FailedAttempts == nil {
-			s.FailedAttempts = map[string]int64{}
-		}
-		s.FailedAttempts[reason] += n
+		s.addFailedAttempt(reason, n)
 	}
+	for client, n := range other.Clients {
+		s.addClient(client, n)
+	}
+}
+
+func (s *codexRequestStats) addFailedAttempt(reason string, n int64) {
+	if s.FailedAttempts == nil {
+		s.FailedAttempts = map[string]int64{}
+	}
+	s.FailedAttempts[reason] += n
+}
+
+func (s *codexRequestStats) addClient(client string, n clientAttemptStats) {
+	if s.Clients == nil {
+		s.Clients = map[string]clientAttemptStats{}
+	}
+	current := s.Clients[client]
+	current.Served += n.Served
+	current.Failed += n.Failed
+	s.Clients[client] = current
 }
 
 func (s codexRequestStats) Served() int64 {
 	return s.ServedFirstTry + s.ServedAfterRetry + s.ServedReconnecting
 }
 
-// ServedPercent is the share of finished requests the user got an answer
-// for. Canceled requests are the user's choice and are left out.
+// ServedPercent is the share of finished turn_id requests the user got an
+// answer for. Canceled requests are the user's choice and are left out.
 func (s codexRequestStats) ServedPercent() float64 {
-	total := s.Served() + s.Failed
-	if total == 0 {
+	return servedPercent(s.Served(), s.Failed)
+}
+
+func (c clientAttemptStats) ServedPercent() float64 {
+	return servedPercent(c.Served, c.Failed)
+}
+
+func servedPercent(served, failed int64) float64 {
+	if served+failed == 0 {
 		return 100
 	}
-	return 100 * float64(s.Served()) / float64(total)
+	return 100 * float64(served) / float64(served+failed)
 }
 
 type codexRequestHour struct {
 	hour  int64
 	stats codexRequestStats
+}
+
+// codexAttempt is one HTTP request or websocket turn. The transport that
+// owns it reports its outcome exactly once.
+type codexAttempt struct {
+	key       string
+	client    string
+	decisions []overloadDecision
+	done      bool
 }
 
 type openCodexRequest struct {
@@ -80,16 +124,11 @@ type openCodexRequest struct {
 }
 
 type codexRequestTracker struct {
-	mu     sync.Mutex
-	open   map[string]*openCodexRequest
-	hours  [codexRequestStatsHours]codexRequestHour
-	total  codexRequestStats
-	policy *overloadPolicy
-
-	// untracked counts requests with no turn_id by client, and seenShapes
-	// keeps the metadata shapes already logged, so tracking gaps show up
-	// without logging every request.
-	untracked  map[string]int64
+	mu         sync.Mutex
+	open       map[string]*openCodexRequest
+	hours      [codexRequestStatsHours]codexRequestHour
+	total      codexRequestStats
+	policy     *overloadPolicy
 	seenShapes map[string]bool
 }
 
@@ -101,7 +140,7 @@ func (h *proxyHandler) requestTracker() *codexRequestTracker {
 }
 
 func newCodexRequestTracker() *codexRequestTracker {
-	return &codexRequestTracker{open: map[string]*openCodexRequest{}, policy: newOverloadPolicy(), untracked: map[string]int64{}, seenShapes: map[string]bool{}}
+	return &codexRequestTracker{open: map[string]*openCodexRequest{}, policy: newOverloadPolicy(), seenShapes: map[string]bool{}}
 }
 
 // codexRequestKey returns the CLI's turn_id for a response.create or
@@ -141,35 +180,6 @@ func codexTurnMetadataID(raw string) string {
 	return turn.TurnID
 }
 
-// untrackedRequest counts a request the tracker cannot follow because it
-// carries no turn_id, and logs each new client and metadata shape once.
-// Only key names are logged; values can hold repository paths.
-func (t *codexRequestTracker) untrackedRequest(client string, body []byte) {
-	if t == nil {
-		return
-	}
-	var obj map[string]any
-	if json.Unmarshal(body, &obj) != nil {
-		return
-	}
-	if nested, ok := obj["response"].(map[string]any); ok && obj["client_metadata"] == nil {
-		obj = nested
-	}
-	if generate, ok := obj["generate"].(bool); ok && !generate {
-		return
-	}
-	metadata, _ := obj["client_metadata"].(map[string]any)
-	shape := fmt.Sprintf("client=%s client_metadata=%v turn_metadata=%v", client, sortedKeys(metadata), sortedKeys(contextTurnMetadata(obj)))
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.untracked[client]++
-	if t.seenShapes[shape] {
-		return
-	}
-	t.seenShapes[shape] = true
-	log.Printf("codex request without turn_id: %s", shape)
-}
-
 // codexClientName is the product token of the client's User-Agent, such as
 // codex_cli_rs, safe to use as a metric label.
 func codexClientName(h http.Header) string {
@@ -189,7 +199,7 @@ func codexClientName(h http.Header) string {
 	return name
 }
 
-func sortedKeys(m map[string]any) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for key := range m {
 		keys = append(keys, key)
@@ -198,38 +208,74 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
-// decide picks how a request recovers from a first capacity shed and keeps
-// the choice so the request's outcome can score it.
-func (t *codexRequestTracker) decide(key, context string) overloadAction {
+// begin starts tracking an attempt for a Codex response.create frame or
+// Responses body. A warmup (generate=false) is connection setup, not a
+// request anyone waits on, and is not tracked. A body without a turn_id has
+// its client and metadata shape logged once, key names only.
+func (t *codexRequestTracker) begin(client string, body []byte, header http.Header) *codexAttempt {
+	if t == nil {
+		return nil
+	}
+	var obj map[string]any
+	if json.Unmarshal(body, &obj) != nil {
+		return nil
+	}
+	if nested, ok := obj["response"].(map[string]any); ok && obj["client_metadata"] == nil {
+		obj = nested
+	}
+	if generate, ok := obj["generate"].(bool); ok && !generate {
+		return nil
+	}
+	key := codexRequestKey(body)
+	if key == "" && header != nil {
+		key = codexTurnMetadataID(header.Get("X-Codex-Turn-Metadata"))
+	}
+	if key == "" {
+		metadata, _ := obj["client_metadata"].(map[string]any)
+		shape := fmt.Sprintf("client=%s client_metadata=%v turn_metadata=%v", client, sortedKeys(metadata), sortedKeys(contextTurnMetadata(obj)))
+		t.mu.Lock()
+		if !t.seenShapes[shape] {
+			t.seenShapes[shape] = true
+			log.Printf("codex request without turn_id: %s", shape)
+		}
+		t.mu.Unlock()
+	}
+	return &codexAttempt{key: key, client: client}
+}
+
+// decide picks how an attempt recovers from a first capacity shed and keeps
+// the choice on the attempt so its outcome can score it.
+func (t *codexRequestTracker) decide(a *codexAttempt, context string) overloadAction {
 	if t == nil {
 		return overloadMove
 	}
 	action := t.policy.choose(context)
-	if key == "" {
-		return action
+	if a != nil {
+		a.decisions = append(a.decisions, overloadDecision{Context: context, Action: action, At: time.Now()})
 	}
-	now := time.Now()
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	request := t.openLocked(key, now)
-	request.decisions = append(request.decisions, overloadDecision{Context: context, Action: action, At: now})
-	log.Printf("codex request %s overload decision context=%s action=%s", shortRequestKey(key), context, action)
 	return action
 }
 
-// served records that upstream output for the request reached the client.
-func (t *codexRequestTracker) served(key string) {
-	if t == nil || key == "" {
+// served records that upstream output for the attempt reached the client.
+func (t *codexRequestTracker) served(a *codexAttempt) {
+	if t == nil || a == nil || a.done {
 		return
 	}
+	a.done = true
 	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.sweepLocked(now)
+	t.scoreLocked(a.decisions, now, false)
+	if a.key == "" {
+		t.countLocked(now, func(s *codexRequestStats) { s.addClient(a.client, clientAttemptStats{Served: 1}) })
+		return
+	}
 	failures := 0
-	if request := t.open[key]; request != nil {
+	if request := t.open[a.key]; request != nil {
 		failures = request.failures
-		t.closeLocked(key, request, now, false)
+		t.scoreLocked(request.decisions, now, false)
+		delete(t.open, a.key)
 	}
 	t.countLocked(now, func(s *codexRequestStats) {
 		switch failures {
@@ -242,81 +288,80 @@ func (t *codexRequestTracker) served(key string) {
 		}
 	})
 	if failures > 0 {
-		log.Printf("codex request %s served after %d failed attempts", shortRequestKey(key), failures)
+		log.Printf("codex request %s served after %d failed attempts", shortRequestKey(a.key), failures)
 	}
 }
 
 // failed records an attempt that ended without output the client can use.
-// The CLI retries it, so the request stays open.
-func (t *codexRequestTracker) failed(key, reason string) {
-	if t == nil || key == "" {
+// A turn_id request stays open for the client's retry, and its decisions
+// wait for that outcome. Any other attempt's decisions score as unanswered.
+func (t *codexRequestTracker) failed(a *codexAttempt, reason string) {
+	if t == nil || a == nil || a.done {
 		return
 	}
+	a.done = true
 	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.sweepLocked(now)
-	request := t.openLocked(key, now)
+	t.countLocked(now, func(s *codexRequestStats) { s.addFailedAttempt(reason, 1) })
+	if a.key == "" {
+		t.scoreLocked(a.decisions, now, true)
+		t.countLocked(now, func(s *codexRequestStats) { s.addClient(a.client, clientAttemptStats{Failed: 1}) })
+		log.Printf("codex attempt failed client=%s reason=%s", a.client, reason)
+		return
+	}
+	request := t.open[a.key]
+	if request == nil {
+		request = &openCodexRequest{}
+		t.open[a.key] = request
+	}
 	request.failures++
 	request.lastAt = now
-	t.countLocked(now, func(s *codexRequestStats) {
-		if s.FailedAttempts == nil {
-			s.FailedAttempts = map[string]int64{}
-		}
-		s.FailedAttempts[reason]++
-	})
-	log.Printf("codex request %s attempt failed reason=%s failures=%d", shortRequestKey(key), reason, request.failures)
+	request.decisions = append(request.decisions, a.decisions...)
+	log.Printf("codex request %s attempt failed reason=%s failures=%d", shortRequestKey(a.key), reason, request.failures)
 }
 
-// canceled records that the client stopped waiting for the request.
-func (t *codexRequestTracker) canceled(key string) {
-	if t == nil || key == "" {
+// canceled records that the client stopped waiting. A cancel says nothing
+// about how well a recovery choice worked, so its decisions are dropped.
+func (t *codexRequestTracker) canceled(a *codexAttempt) {
+	if t == nil || a == nil || a.done {
 		return
 	}
+	a.done = true
 	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.sweepLocked(now)
-	if request := t.open[key]; request != nil {
-		t.closeLocked(key, request, now, true)
+	if a.key != "" {
+		delete(t.open, a.key)
+		t.countLocked(now, func(s *codexRequestStats) { s.Canceled++ })
 	}
-	t.countLocked(now, func(s *codexRequestStats) { s.Canceled++ })
 }
 
-func (t *codexRequestTracker) openLocked(key string, now time.Time) *openCodexRequest {
-	request := t.open[key]
-	if request == nil {
-		request = &openCodexRequest{lastAt: now}
-		t.open[key] = request
-	}
-	return request
-}
-
-// closeLocked scores the request's overload decisions by the time from each
-// decision to now, or the cap when the user never got an answer.
-func (t *codexRequestTracker) closeLocked(key string, request *openCodexRequest, now time.Time, unanswered bool) {
-	for _, d := range request.decisions {
+// scoreLocked scores decisions by the time from each decision to now, or
+// the cap when the user never got an answer.
+func (t *codexRequestTracker) scoreLocked(decisions []overloadDecision, now time.Time, unanswered bool) {
+	for _, d := range decisions {
 		took := now.Sub(d.At)
 		if unanswered {
 			took = overloadRewardCap
 		}
 		t.policy.record(d, took)
 	}
-	delete(t.open, key)
 }
 
-// sweepLocked fails requests the client stopped retrying. Only requests
-// mid-retry are open, so the walk is short.
+// sweepLocked fails turn_id requests the client stopped retrying. Only
+// requests mid-retry are open, so the walk is short.
 func (t *codexRequestTracker) sweepLocked(now time.Time) {
 	for key, request := range t.open {
 		if now.Sub(request.lastAt) < codexRequestAbandonAfter {
 			continue
 		}
-		if request.failures > 0 {
-			t.countLocked(now, func(s *codexRequestStats) { s.Failed++ })
-			log.Printf("codex request %s failed after %d attempts", shortRequestKey(key), request.failures)
-		}
-		t.closeLocked(key, request, now, true)
+		t.countLocked(now, func(s *codexRequestStats) { s.Failed++ })
+		t.scoreLocked(request.decisions, now, true)
+		delete(t.open, key)
+		log.Printf("codex request %s failed after %d attempts", shortRequestKey(key), request.failures)
 	}
 }
 
@@ -369,24 +414,13 @@ func (t *codexRequestTracker) writeMetrics(w io.Writer) {
 	} {
 		fmt.Fprintf(w, "codexpool_codex_requests_total{result=\"%s\"} %d\n", row.result, row.count)
 	}
-	reasons := make([]string, 0, len(total.FailedAttempts))
-	for reason := range total.FailedAttempts {
-		reasons = append(reasons, reason)
-	}
-	sort.Strings(reasons)
-	for _, reason := range reasons {
+	for _, reason := range sortedKeys(total.FailedAttempts) {
 		fmt.Fprintf(w, "codexpool_codex_failed_attempts_total{reason=\"%s\"} %d\n", reason, total.FailedAttempts[reason])
 	}
-	t.mu.Lock()
-	clients := make([]string, 0, len(t.untracked))
-	for client := range t.untracked {
-		clients = append(clients, client)
+	for _, client := range sortedKeys(total.Clients) {
+		fmt.Fprintf(w, "codexpool_codex_client_attempts_total{client=\"%s\",result=\"served\"} %d\n", client, total.Clients[client].Served)
+		fmt.Fprintf(w, "codexpool_codex_client_attempts_total{client=\"%s\",result=\"failed\"} %d\n", client, total.Clients[client].Failed)
 	}
-	sort.Strings(clients)
-	for _, client := range clients {
-		fmt.Fprintf(w, "codexpool_codex_requests_untracked_total{client=\"%s\"} %d\n", client, t.untracked[client])
-	}
-	t.mu.Unlock()
 	for _, arm := range t.policy.snapshot() {
 		fmt.Fprintf(w, "codexpool_overload_policy_samples{context=\"%s\",action=\"%s\"} %d\n", arm.Context, arm.Action, arm.Samples)
 		fmt.Fprintf(w, "codexpool_overload_policy_seconds{context=\"%s\",action=\"%s\"} %.3f\n", arm.Context, arm.Action, arm.MeanSeconds)

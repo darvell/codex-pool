@@ -45,17 +45,17 @@ func TestCodexRequestServedAfterRetryAcrossHTTPAttempts(t *testing.T) {
 	}
 }
 
-// A request the client stops retrying counts as failed once it goes quiet,
-// and its overload decision scores as the slowest outcome.
+// A turn_id request the client stops retrying counts as failed once it goes
+// quiet, and its overload decision scores as the slowest outcome.
 func TestCodexRequestAbandonedAfterSilence(t *testing.T) {
 	requests := newCodexRequestTracker()
 	requests.policy.random = func() float64 { return 1 }
-	action := requests.decide("turn-1", overloadContextWebsocket)
-	requests.failed("turn-1", "no_account")
+	attempt := requests.begin("codex_cli_rs", []byte(`{"client_metadata":{"turn_id":"turn-1"}}`), nil)
+	action := requests.decide(attempt, overloadContextWebsocket)
+	requests.failed(attempt, "no_account")
 
 	requests.mu.Lock()
 	requests.open["turn-1"].lastAt = time.Now().Add(-codexRequestAbandonAfter)
-	requests.open["turn-1"].decisions[0].At = time.Now().Add(-codexRequestAbandonAfter)
 	requests.mu.Unlock()
 
 	if day := requests.lastDay(); day.Failed != 1 {
