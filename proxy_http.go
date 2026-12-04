@@ -618,6 +618,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	cyberAccessRetry := false
 	requiredPlan := requiredPlanForRequest(accountType, r, requestedModel)
 	requestedTier := serviceTierFromJSON(bodyBytes)
+	nativeCodex := accountType == AccountTypeCodex && translateDir == TranslateNone && isCodexResponsesPath(r.URL.Path)
 	var tracked *codexAttempt
 	if accountType == AccountTypeCodex && isCodexResponsesPath(r.URL.Path) {
 		tracked = h.requestTracker().begin(codexClientName(r.Header), bodyBytes, r.Header, conversationID)
@@ -639,7 +640,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 
 	const maxCooldownWait = 10 * time.Second
 	const preferredImageCodexAccountID = "neon"
-	const maxServerOverloadRetries = 6
 	serverOverloadRetries := 0
 	sameAccountOverloads := map[string]int{}
 	var overloadRetryAccount *Account
@@ -648,7 +648,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	// A first shed retries on the same account or moves, as the overload
 	// policy decides. A repeat shed always moves and cools the account down.
 	retryOverload := func(acc *Account, header http.Header, body []byte) bool {
-		if serverOverloadRetries >= maxServerOverloadRetries {
+		if serverOverloadRetries >= maxOverloadRetries {
 			return false
 		}
 		serverOverloadRetries++
@@ -664,7 +664,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		if firstShed && !accountOverloaded(acc) && h.requestTracker().decide(tracked, overloadContextHTTP) == overloadRetrySame {
 			delay := serverOverloadRetryDelay(header, body, 1)
 			if h.cfg.debug.Load() {
-				log.Printf("[%s] upstream overloaded on account %s; retrying same account in %s (%d/%d)", reqID, acc.ID, delay, serverOverloadRetries, maxServerOverloadRetries)
+				log.Printf("[%s] upstream overloaded on account %s; retrying same account in %s (%d/%d)", reqID, acc.ID, delay, serverOverloadRetries, maxOverloadRetries)
 			}
 			overloadRetryAccount = acc
 			return waitOverload(delay)
@@ -672,14 +672,14 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		if h.pool.candidateForTier(conversationID, exclude, accountType, requiredPlan, originIP, requestedModel, requestedTier) != nil {
 			applyServerOverloadCooldown(acc)
 			if h.cfg.debug.Load() {
-				log.Printf("[%s] upstream overloaded on account %s; failing over (%d/%d)", reqID, acc.ID, serverOverloadRetries, maxServerOverloadRetries)
+				log.Printf("[%s] upstream overloaded on account %s; failing over (%d/%d)", reqID, acc.ID, serverOverloadRetries, maxOverloadRetries)
 			}
 			return true
 		}
 		exclude = map[string]bool{}
 		delay := serverOverloadRetryDelay(header, body, serverOverloadRetries)
 		if h.cfg.debug.Load() {
-			log.Printf("[%s] upstream overloaded with no alternate account; retrying in %s (%d/%d)", reqID, delay, serverOverloadRetries, maxServerOverloadRetries)
+			log.Printf("[%s] upstream overloaded with no alternate account; retrying in %s (%d/%d)", reqID, delay, serverOverloadRetries, maxOverloadRetries)
 		}
 		return waitOverload(delay)
 	}
@@ -952,8 +952,12 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 						return
 					}
 				}
-				if h.cfg.debug.Load() && serverOverloaded {
-					log.Printf("[%s] upstream overload retry budget exhausted", reqID)
+				if serverOverloaded && nativeCodex {
+					clearShedRetryHeaders(w.Header())
+					w.Header().Set("Content-Type", "application/json")
+					lastStatus = http.StatusServiceUnavailable
+					prelude.writeError(w, lastStatus, mustJSON(map[string]any{"error": codexOverloadDetail(errBody)}))
+					return
 				}
 				if h.cfg.debug.Load() {
 					log.Printf("[%s] attempt %d/%d account=%s status=%d class=%s refreshFailed=%v",
@@ -986,10 +990,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		acc.mu.Lock()
 		acc.BackoffLevel = 0
 		acc.mu.Unlock()
-		if resp.StatusCode < http.StatusBadRequest {
-			acc.observeHealth(healthSuccess, firstResponseLatency)
-		}
-
 		provider.ParseUsageHeaders(acc, resp.Header)
 		h.logRateLimitResponseHeaders(reqID, acc.Type, resp.Header)
 
@@ -1000,15 +1000,42 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		headerSecondaryPct := acc.Usage.SecondaryUsedPercent
 		acc.mu.Unlock()
 
+		flusher, _ := w.(http.Flusher)
+		respContentType := resp.Header.Get("Content-Type")
+		isSSE := provider.DetectsSSE(r.URL.Path, respContentType)
+		var idleReader *idleTimeoutReader
+		var streamShed bool
+		if nativeCodex && isSSE && resp.StatusCode == http.StatusOK && !clientWantsNonStreaming && !prelude.started() {
+			if h.cfg.streamIdleTimeout > 0 {
+				idleReader = newIdleTimeoutReader(resp.Body, h.cfg.streamIdleTimeout, cancel)
+				resp.Body = idleReader
+			}
+			var shed []byte
+			resp.Body, shed = stageCodexSSE(resp.Body)
+			if shed != nil {
+				streamShed = true
+				acc.observeHealth(healthFailure, 0)
+				if serverOverloadRetries < maxOverloadRetries {
+					resp.Body.Close()
+					if !retryOverload(acc, resp.Header, shed) {
+						return
+					}
+					if attempt >= attempts {
+						attempts++
+					}
+					continue
+				}
+				clearShedRetryHeaders(resp.Header)
+			}
+		}
+		if !streamShed && resp.StatusCode < http.StatusBadRequest {
+			acc.observeHealth(healthSuccess, firstResponseLatency)
+		}
 		if !prelude.started() {
 			copyHeader(w.Header(), resp.Header)
 			removeHopByHopHeaders(w.Header())
 			h.replaceUsageHeaders(w.Header())
 		}
-
-		flusher, _ := w.(http.Flusher)
-		respContentType := resp.Header.Get("Content-Type")
-		isSSE := provider.DetectsSSE(r.URL.Path, respContentType)
 		// When translating to Responses API, the path-based SSE detection may
 		// incorrectly flag non-SSE error responses (plain JSON 4xx/5xx) as SSE.
 		// Check the actual content-type on error responses to avoid feeding
@@ -1032,6 +1059,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			return
 		}
 		if isSSE && !prelude.started() {
+			if nativeCodex {
+				w.Header().Del("Content-Length")
+			}
 			applyStreamingResponseHeaders(w.Header())
 		}
 		if h.cfg.debug.Load() {
@@ -1063,6 +1093,8 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			if bufWriter.overloaded {
 				acc.observeHealth(healthFailure, 0)
 				lastErr = fmt.Errorf("upstream overloaded in stream on account %s", acc.ID)
+				streamShed = true
+				clearShedRetryHeaders(w.Header())
 				h.recent.add(lastErr.Error())
 				if retryOverload(acc, resp.Header, nil) {
 					if attempt >= attempts {
@@ -1078,9 +1110,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			w.WriteHeader(resp.StatusCode)
 			result := bufWriter.Result()
 			if bufWriter.status == "failed" {
-				// Failures reach the client as HTTP 200 bodies; record the upstream
-				// reason so a reported failure can be traced after the fact.
+				// Log the upstream failure before normalizing the client copy.
 				log.Printf("[%s] responses failed account=%s model=%s overloaded=%v error=%s", reqID, acc.ID, requestedModel, bufWriter.overloaded, safeText(mustJSON(bufWriter.failure)))
+				result, _ = capacityShedForClient(result)
 			}
 			w.Write(result)
 		} else if clientWantsNonStreaming && isSSE && translateDir == TranslateClaudeToResponses {
@@ -1496,7 +1528,20 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					writer = &sseInterceptWriter{w: writer, onEvent: suppressor.onEvent}
 				}
 				if accountType == AccountTypeCodex {
-					writer = &hostedMCPResponseFilterWriter{w: writer}
+					filter := &hostedMCPResponseFilterWriter{w: writer}
+					if nativeCodex {
+						filter.transform = func(kind string, data []byte) ([]byte, bool) {
+							if !isCodexErrorEvent(kind, data) {
+								return data, false
+							}
+							out, changed := capacityShedForClient(data)
+							if changed {
+								streamShed = true
+							}
+							return out, changed
+						}
+					}
+					writer = filter
 				}
 				if isMistralType(accountType) {
 					writer = &mistralSSEWriter{w: writer}
@@ -1504,8 +1549,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				writer = newUsageStream(writer, usageCallback, func(usage RequestUsage) { h.recordUsage(acc, usage) })
 			}
 
-			var idleReader *idleTimeoutReader
-			if isSSE && h.cfg.streamIdleTimeout > 0 {
+			if idleReader == nil && isSSE && h.cfg.streamIdleTimeout > 0 {
 				idleReader = newIdleTimeoutReader(resp.Body, h.cfg.streamIdleTimeout, cancel)
 				resp.Body = idleReader
 			}
@@ -1569,6 +1613,10 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			}
 		}
 
+		if streamShed {
+			h.requestTracker().failed(tracked, "http_stream_overload")
+			return
+		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			if conversationID == "" {
 				if sampleBuf != nil && sampleBuf.Len() > 0 {

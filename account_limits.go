@@ -108,6 +108,11 @@ func isPermanentRefreshTokenError(err error) bool {
 // when every other candidate is unavailable.
 const serverOverloadCooldown = 2 * time.Minute
 
+const (
+	maxOverloadRetries    = 6
+	maxOverloadRetryDelay = 8 * time.Second
+)
+
 func applyServerOverloadCooldown(account *Account) {
 	if account == nil {
 		return
@@ -126,22 +131,19 @@ func applyServerOverloadCooldown(account *Account) {
 // doubles from 500ms. Either way the wait stays under maxDelay so one shed
 // cannot park a request for minutes.
 func serverOverloadRetryDelay(h http.Header, body []byte, retry int) time.Duration {
-	const (
-		baseDelay = 500 * time.Millisecond
-		maxDelay  = 8 * time.Second
-	)
+	const baseDelay = 500 * time.Millisecond
 	if retry < 1 {
 		retry = 1
 	}
 	if delay, ok := overloadRetryHint(h, body); ok {
-		if delay > maxDelay {
-			return maxDelay
+		if delay > maxOverloadRetryDelay {
+			return maxOverloadRetryDelay
 		}
 		return delay
 	}
 	delay := baseDelay << uint(retry-1)
-	if delay > maxDelay || delay <= 0 {
-		return maxDelay
+	if delay > maxOverloadRetryDelay || delay <= 0 {
+		return maxOverloadRetryDelay
 	}
 	return delay
 }

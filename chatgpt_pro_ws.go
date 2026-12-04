@@ -234,7 +234,11 @@ func (b *chatGPTProWS) Handle(frame []byte) (bool, error) {
 			err := w.finish()
 			cancel()
 			if errors.Is(err, errProOverloaded) && b.ctx.Err() == nil {
-				continue
+				if overloadAttempt <= maxOverloadRetries {
+					continue
+				}
+				_ = proWSError(b.ctx, write, http.StatusServiceUnavailable, codexOverloadDetail(w.body))
+				return
 			}
 			if err != nil && b.ctx.Err() == nil {
 				_ = proWSError(b.ctx, write, http.StatusBadGateway, map[string]any{"message": err.Error()})
@@ -362,7 +366,7 @@ func (w *proWSResponse) event() error {
 	if json.Unmarshal(data, &event) != nil || event.Type == "" {
 		return errors.New("Invalid Pro Responses event")
 	}
-	if err := w.write(w.ctx, data); err != nil {
+	if err := w.write(w.ctx, capacityShedWSFrame(data)); err != nil {
 		return err
 	}
 	if isTerminalCodexWebSocketEvent(data) || event.Type == "error" {
@@ -391,7 +395,7 @@ func (w *proWSResponse) finish() error {
 	if status < http.StatusBadRequest {
 		return errors.New("Pro Responses adapter returned no event stream")
 	}
-	if isServerOverloadedError(w.body) {
+	if status != http.StatusTooManyRequests && isServerOverloadedError(w.body) {
 		return errProOverloaded
 	}
 	var result map[string]json.RawMessage

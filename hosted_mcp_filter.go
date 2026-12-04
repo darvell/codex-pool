@@ -177,10 +177,11 @@ func filterHostedMCPNonStreamingResponseLimit(resp *http.Response, maxBytes int6
 const hostedMCPMaxSSEEventBytes = 512 * 1024 * 1024
 
 type hostedMCPResponseFilterWriter struct {
-	w      io.Writer
-	buf    []byte
-	framer sseFramer
-	err    error
+	w         io.Writer
+	buf       []byte
+	framer    sseFramer
+	err       error
+	transform func(string, []byte) ([]byte, bool)
 }
 
 func (fw *hostedMCPResponseFilterWriter) Write(p []byte) (int, error) {
@@ -203,6 +204,11 @@ func (fw *hostedMCPResponseFilterWriter) Write(p []byte) (int, error) {
 		filtered, drop, changed := filterHostedMCPResponseJSON(bytes.TrimSpace(data))
 		if drop {
 			continue
+		}
+		if fw.transform != nil {
+			var rewritten bool
+			filtered, rewritten = fw.transform(eventName, filtered)
+			changed = changed || rewritten
 		}
 		if changed {
 			if eventName != "" {

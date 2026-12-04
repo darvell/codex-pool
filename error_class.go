@@ -228,6 +228,108 @@ func isCapacityShedMessage(message string) bool {
 	return false
 }
 
+const capacityShedClientCode = "server_error"
+
+func capacityShedForClient(payload []byte) ([]byte, bool) {
+	if !bytes.Contains(payload, []byte(`"error"`)) {
+		return payload, false
+	}
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(payload, &envelope) != nil {
+		return payload, false
+	}
+	changed := rewriteCapacityError(envelope)
+	var response map[string]json.RawMessage
+	if json.Unmarshal(envelope["response"], &response) == nil && rewriteCapacityError(response) {
+		envelope["response"] = mustJSON(response)
+		changed = true
+	}
+	if !changed {
+		return payload, false
+	}
+	stripShedDelay(envelope)
+	return mustJSON(envelope), true
+}
+
+func capacityShedWSFrame(data []byte) []byte {
+	kind := codexEventType(data)
+	if kind != "error" && kind != "response.failed" {
+		return data
+	}
+	frame, changed := capacityShedForClient(data)
+	if !changed || kind != "error" {
+		return frame
+	}
+	// Older Codex clients need an explicit status to handle a bare WS error.
+	var event map[string]json.RawMessage
+	if json.Unmarshal(frame, &event) != nil {
+		return frame
+	}
+	delete(event, "status_code")
+	event["status"] = mustJSON(http.StatusServiceUnavailable)
+	return mustJSON(event)
+}
+
+func rewriteCapacityError(parent map[string]json.RawMessage) bool {
+	var detail map[string]json.RawMessage
+	if json.Unmarshal(parent["error"], &detail) != nil || detail == nil {
+		return false
+	}
+	code := strings.ToLower(strings.TrimSpace(rawStringValue(detail["code"])))
+	switch code {
+	case "server_is_overloaded", "slow_down":
+	case "", capacityShedClientCode:
+		message := strings.ToLower(rawStringValue(detail["message"]))
+		if !strings.Contains(message, "server is overloaded") &&
+			!strings.Contains(message, "servers are overloaded") &&
+			!strings.Contains(message, "servers are currently overloaded") &&
+			!strings.Contains(message, "selected model is at capacity") {
+			return false
+		}
+	default:
+		return false
+	}
+
+	detail["code"] = mustJSON(capacityShedClientCode)
+	stripShedDelay(detail)
+	parent["error"] = mustJSON(detail)
+	return true
+}
+
+func stripShedDelay(detail map[string]json.RawMessage) {
+	var headers map[string]json.RawMessage
+	if json.Unmarshal(detail["headers"], &headers) == nil {
+		before := len(headers)
+		for key := range headers {
+			switch strings.ToLower(strings.TrimSpace(key)) {
+			case "retry-after", "retry-after-ms", "retry_after", "retry_after_ms":
+				delete(headers, key)
+			}
+		}
+		if len(headers) != before {
+			if len(headers) == 0 {
+				delete(detail, "headers")
+			} else {
+				detail["headers"] = mustJSON(headers)
+			}
+		}
+	}
+	for _, field := range []string{"retry_after", "retry_after_ms", "resets_at", "resets_in_seconds"} {
+		delete(detail, field)
+	}
+}
+
+func codexOverloadDetail(body []byte) map[string]string {
+	message := "Upstream is temporarily overloaded. Please try again."
+	for _, raw := range []json.RawMessage{rawJSONField(body, "error"), body} {
+		if candidate := strings.TrimSpace(rawStringValue(rawJSONField(raw, "message"))); candidate != "" && isCapacityShedMessage(candidate) {
+			message = candidate
+			break
+		}
+	}
+	return map[string]string{"type": "server_error", "code": capacityShedClientCode, "message": message}
+}
+
 // Retryable returns true if this class should be retried on another account.
 func (c ErrorClass) Retryable() bool {
 	switch c {

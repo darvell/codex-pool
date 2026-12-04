@@ -69,6 +69,7 @@ type swapPendingErr struct {
 type overloadPendingErr struct {
 	turn  *codexRelayTurn
 	count int
+	frame []byte
 }
 
 type transportPendingErr struct {
@@ -289,12 +290,13 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 }
 
 type codexRelayTurn struct {
-	request        []byte
-	model          string
-	conversationID string
-	account        *Account
-	responseID     string
-	outputStarted  bool
+	request         []byte
+	model           string
+	conversationID  string
+	account         *Account
+	responseID      string
+	outputStarted   bool
+	overloadRetries int
 
 	// inputItems is the turn's normalized input sequence; hasPrevID records
 	// whether the client anchored this turn to a prior response. The replay
@@ -392,6 +394,9 @@ func (s *codexRelayState) run() (int, error) {
 			if retryErr := s.retryOverloadedTurn(overload); retryErr != nil {
 				if status, done := s.surfaceRelayErr(retryErr); done {
 					return status, retryErr
+				}
+				if s.ctx.Err() == nil {
+					s.writeClientFrame(capacityShedWSFrame(overload.frame))
 				}
 				return 101, retryErr
 			}
@@ -683,13 +688,18 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 	if changed {
 		data = filtered
 	}
-	if turn != nil && isCodexMeaningfulOutput(data) {
-		turn.outputStarted = true
-		if !turn.healthObserved {
-			turn.healthObserved = true
-			s.activeAccount.observeHealth(healthSuccess, time.Since(turn.sentAt))
+	if isCodexMeaningfulOutput(data) {
+		if turn == nil && len(s.turns) == 1 {
+			turn = s.turns[0]
 		}
-		s.serveTurn(turn)
+		if turn != nil {
+			turn.outputStarted = true
+			if !turn.healthObserved {
+				turn.healthObserved = true
+				s.activeAccount.observeHealth(healthSuccess, time.Since(turn.sentAt))
+			}
+			s.serveTurn(turn)
+		}
 	}
 	overloaded := isServerOverloadedError(data)
 	if overloaded {
@@ -699,8 +709,18 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 			turn = s.turns[0]
 		}
 		if turn != nil {
-			return []byte{}, &overloadPendingErr{turn: turn, count: s.recordOverload(s.activeAccount)}
+			count := s.recordOverload(s.activeAccount)
+			if !turn.outputStarted && len(s.turns) == 1 && turn.overloadRetries < maxOverloadRetries {
+				turn.overloadRetries++
+				return []byte{}, &overloadPendingErr{turn: turn, count: count, frame: data}
+			}
+			s.failTurn(turn, "overload")
 		}
+		if s.session != nil {
+			s.session.setActive(s.turnsActive())
+		}
+		s.clearBootstrap()
+		return capacityShedWSFrame(data), nil
 	}
 	if !isCyberPolicyError(data) {
 		if s.bootstrapEnabled && turn != nil && len(s.turns) == 1 && !s.bootstrapReady {
@@ -1210,6 +1230,8 @@ func isCodexMeaningfulOutput(data []byte) bool {
 	switch event.Type {
 	case "response.output_text.delta",
 		"response.output_text.done",
+		"response.output_item.done",
+		"response.custom_tool_call_input.delta",
 		"response.reasoning_summary_text.delta",
 		"response.reasoning_summary_text.done",
 		"response.reasoning_text.delta",
@@ -1278,7 +1300,8 @@ func (s *codexRelayState) recordOverload(account *Account) int {
 // account is shedding, so the turn moves. A first shed is the policy's call.
 // The caller holds turnMu.
 func (s *codexRelayState) overloadAction(pending *overloadPendingErr) overloadAction {
-	if pending.count > 1 || accountOverloaded(s.activeAccount) {
+	hint, _ := overloadRetryHint(nil, pending.frame)
+	if pending.count > 1 || accountOverloaded(s.activeAccount) || hint > maxOverloadRetryDelay {
 		return overloadMove
 	}
 	context := overloadContextWebsocket
@@ -1380,6 +1403,20 @@ func (s *codexRelayState) retryTransportTurn(pending *transportPendingErr) error
 	return s.replaceTurnUpstream(active, pending.turn, "transport")
 }
 
+func (s *codexRelayState) waitOverload(pending *overloadPendingErr) error {
+	delay := websocketOverloadDelay(pending.turn.overloadRetries)
+	if hint, ok := overloadRetryHint(nil, pending.frame); ok && hint <= maxOverloadRetryDelay {
+		delay = hint
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-s.ctx.Done():
+	}
+	return s.ctx.Err()
+}
+
 func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error {
 	if pending == nil || pending.turn == nil {
 		return errors.New("overload retry has no pending turn")
@@ -1388,12 +1425,8 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 	action := s.overloadAction(pending)
 	s.turnMu.Unlock()
 	if action == overloadRetrySame {
-		timer := time.NewTimer(websocketOverloadDelay(pending.count))
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-s.ctx.Done():
-			return s.ctx.Err()
+		if err := s.waitOverload(pending); err != nil {
+			return err
 		}
 	}
 	s.discardOverloadTail()
@@ -1435,6 +1468,18 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 				s.turnMu.Unlock()
 				return fmt.Errorf("cannot retry websocket overload with %d pending responses", pendingCount)
 			}
+		}
+	}
+	if action == overloadMove {
+		s.turnMu.Unlock()
+		if err := s.waitOverload(pending); err != nil {
+			return err
+		}
+		s.discardOverloadTail()
+		s.turnMu.Lock()
+		if len(s.turns) != 1 || s.turns[0] != turn {
+			s.turnMu.Unlock()
+			return errors.New("pending turn changed during overload recovery")
 		}
 	}
 	turn.responseID = ""
