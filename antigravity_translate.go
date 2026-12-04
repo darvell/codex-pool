@@ -219,6 +219,9 @@ func prepareAntigravityRequest(path string, body []byte, requestedModel, project
 	if err != nil {
 		return antigravityPreparedRequest{}, err
 	}
+	if conversationID == "" {
+		conversationID = antigravitySessionID(gemini)
+	}
 	normalizeAntigravityNeonRequest(upstreamModel, gemini)
 	delete(gemini, "stream")
 	delete(gemini, "model")
@@ -232,12 +235,12 @@ func prepareAntigravityRequest(path string, body []byte, requestedModel, project
 	if strings.Contains(strings.ToLower(upstreamModel), "image") {
 		requestType = "image_gen"
 	}
+	if requestType == "agent" && operation == "streamGenerateContent" {
+		setAntigravityToolMode(gemini)
+	}
 	requestID := "agent-" + uuid.NewString()
 	if requestType == "image_gen" {
 		requestID = fmt.Sprintf("image_gen/%d/%s/12", time.Now().UnixMilli(), uuid.NewString())
-	}
-	if conversationID == "" {
-		conversationID = antigravitySessionID(gemini)
 	}
 	gemini["sessionId"] = conversationID
 	envelope := map[string]any{
@@ -264,7 +267,7 @@ func antigravitySessionID(request map[string]any) string {
 			}
 			parts, _ := entry["parts"].([]any)
 			for _, part := range parts {
-				if text, _ := part.(map[string]any)["text"].(string); text != "" {
+				if text := stringValue(mapValue(part)["text"]); text != "" {
 					seed = text
 					break
 				}
@@ -286,6 +289,23 @@ func antigravitySessionID(request map[string]any) string {
 		value = -value
 	}
 	return strconv.FormatInt(value, 10)
+}
+
+func setAntigravityToolMode(request map[string]any) {
+	toolConfig := mapValue(request["toolConfig"])
+	if toolConfig == nil {
+		toolConfig = map[string]any{}
+		request["toolConfig"] = toolConfig
+	}
+	functionConfig := mapValue(toolConfig["functionCallingConfig"])
+	if functionConfig == nil {
+		functionConfig = map[string]any{}
+		toolConfig["functionCallingConfig"] = functionConfig
+	}
+	switch stringValue(functionConfig["mode"]) {
+	case "", "AUTO", "MODE_UNSPECIFIED":
+		functionConfig["mode"] = "VALIDATED"
+	}
 }
 
 func cloneAnyMap(input map[string]any) map[string]any {

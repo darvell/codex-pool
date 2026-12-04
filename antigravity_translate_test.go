@@ -3,8 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func decodeMap(t *testing.T, raw []byte) map[string]any {
@@ -234,7 +240,7 @@ func TestBuildAntigravityResponsesDropsBuiltInToolsBesideFunctions(t *testing.T)
 	if _, ok := toolConfig["functionCallingConfig"].(map[string]any); !ok {
 		t.Fatalf("function calling config missing: %#v", toolConfig)
 	}
-	if toolConfig["functionCallingConfig"].(map[string]any)["mode"] != "AUTO" {
+	if toolConfig["functionCallingConfig"].(map[string]any)["mode"] != "VALIDATED" {
 		t.Fatalf("mixed tool mode = %#v", toolConfig)
 	}
 }
@@ -519,5 +525,80 @@ func TestPrepareAntigravityOtherModelKeepsSystemInstruction(t *testing.T) {
 	inner := decodeMap(t, prepared.Body)["request"].(map[string]any)
 	if inner["systemInstruction"] == nil {
 		t.Fatal("non-Neon prompt changed")
+	}
+}
+
+func TestAntigravityToolFreeRequestUsesSSE(t *testing.T) {
+	type upstreamRequest struct {
+		path, query string
+		body        []byte
+	}
+	requests := make(chan upstreamRequest, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read upstream request: %v", err)
+		}
+		select {
+		case requests <- upstreamRequest{path: r.URL.Path, query: r.URL.Query().Get("alt"), body: body}:
+		default:
+			t.Error("unexpected extra upstream request")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, antigravitySuccessSSE)
+	}))
+	defer upstream.Close()
+	account := &Account{Type: AccountTypeAntigravity, ID: "a", AccessToken: "test-token", ProjectID: "test-project"}
+	h, model := testAntigravityHandler(t, upstream.Client().Transport, account)
+	provider := h.registry.ForType(AccountTypeAntigravity).(*AntigravityProvider)
+	provider.dailyBase, _ = url.Parse(upstream.URL)
+	request, body := antigravityProxyRequest(model)
+	recorder := httptest.NewRecorder()
+	if !h.handleAntigravityProxy(recorder, request, body, "antigravity/"+model, "", "user", "origin", "", "request") || recorder.Code != http.StatusOK {
+		t.Fatalf("proxy returned %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `"text":"ok"`) {
+		t.Fatalf("missing buffered response: %s", recorder.Body.String())
+	}
+	select {
+	case sent := <-requests:
+		if sent.path != "/v1internal:streamGenerateContent" || sent.query != "sse" {
+			t.Fatalf("upstream operation = %s, alt = %q", sent.path, sent.query)
+		}
+		envelope := decodeMap(t, sent.body)
+		id, hasPrefix := strings.CutPrefix(stringValue(envelope["requestId"]), "agent-")
+		if _, err := uuid.Parse(id); envelope["requestType"] != "agent" || !hasPrefix || err != nil {
+			t.Fatalf("invalid agent envelope: %s", sent.body)
+		}
+		inner := mapValue(envelope["request"])
+		config := mapValue(mapValue(inner["toolConfig"])["functionCallingConfig"])
+		if _, hasTools := inner["tools"]; hasTools || config["mode"] != "VALIDATED" {
+			t.Fatalf("tool-free request has wrong tool settings: %s", sent.body)
+		}
+	default:
+		t.Fatal("no upstream request")
+	}
+}
+
+func TestAntigravityNeonSessionUsesFirstUserText(t *testing.T) {
+	registry := neonRegistry()
+	session := func(first, instructions string) string {
+		t.Helper()
+		body, err := json.Marshal(map[string]string{"input": first, "instructions": instructions})
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared, err := prepareAntigravityRequest("/v1/responses", body, "gemini-4-neon-high", "project", "", registry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stringValue(mapValue(decodeMap(t, prepared.Body)["request"])["sessionId"])
+	}
+	first := session("hello", strings.Repeat("Project context. ", 20))
+	if first == "" || first != session("hello", "Be concise.") {
+		t.Fatal("changing the instructions changed the session ID")
+	}
+	if first == session("different opener", strings.Repeat("Project context. ", 20)) {
+		t.Fatal("different user text produced the same session ID")
 	}
 }
