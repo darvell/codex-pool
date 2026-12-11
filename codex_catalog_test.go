@@ -113,7 +113,9 @@ func TestCodexCatalogAudioCompatibility(t *testing.T) {
 	}))
 	const id = "gpt-6.3-astra"
 	h.pool.accounts[0].Models = map[string]DiscoveredModel{
-		id: {ID: id, Modalities: []string{"text", "image", "audio"}},
+		"gpt-6.2-sol":   {ID: "gpt-6.2-sol"},
+		"gpt-6.2-astra": {ID: "gpt-6.2-astra"},
+		id:              {ID: id, Modalities: []string{"text", "image", "audio"}},
 	}
 	for _, tc := range []struct {
 		version string
@@ -134,8 +136,11 @@ func TestCodexCatalogAudioCompatibility(t *testing.T) {
 			if err := json.Unmarshal(rr.Body.Bytes(), &catalog); err != nil {
 				t.Fatal(err)
 			}
-			for _, row := range catalog.Models {
+			for index, row := range catalog.Models {
 				if row.Slug == id {
+					if index != 1 || catalog.Models[0].Slug != "gpt-6.2-sol" {
+						t.Errorf("expected %s directly after Sol, got index %d", id, index)
+					}
 					if !reflect.DeepEqual(row.Modalities, tc.want) {
 						t.Errorf("input_modalities = %v, want %v", row.Modalities, tc.want)
 					}

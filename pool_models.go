@@ -268,13 +268,15 @@ func modelCatalogRank(id string) int {
 	switch strings.ToLower(id) {
 	case "gpt-6.2-sol":
 		return 0
-	case "gpt-6.2-astra":
+	case "gpt-6.3-astra":
 		return 1
+	case "gpt-6.2-astra":
+		return 2
 	default:
 		if strings.HasPrefix(strings.ToLower(id), "gpt-") {
-			return 2
+			return 3
 		}
-		return 3
+		return 4
 	}
 }
 
