@@ -1564,7 +1564,7 @@ func TestCodexCatalogAddsFallbackModels(t *testing.T) {
 	t.Parallel()
 
 	body := []byte(`{"models":[{"slug":"gpt-5.4","display_name":"gpt-5.4","description":"template","context_window":272000,"max_context_window":1000000,"visibility":"list","supported_in_api":true,"supported_reasoning_levels":[{"effort":"high"}]}]}`)
-	out := mergeCodexCatalog(body, poolModelDescriptors())
+	out := mergeCodexCatalog(body, poolModelDescriptors(), "")
 
 	var catalog map[string]any
 	if err := json.Unmarshal(out, &catalog); err != nil {
@@ -1631,7 +1631,7 @@ func TestCodexCatalogRequiredFields(t *testing.T) {
 		var catalog struct {
 			Models []map[string]json.RawMessage `json:"models"`
 		}
-		if err := json.Unmarshal(mergeCodexCatalog([]byte(body), poolModelDescriptors()), &catalog); err != nil {
+		if err := json.Unmarshal(mergeCodexCatalog([]byte(body), poolModelDescriptors(), ""), &catalog); err != nil {
 			t.Fatal(err)
 		}
 		for _, row := range catalog.Models {
@@ -1671,7 +1671,7 @@ func TestCodexCatalogKeepsNativeRows(t *testing.T) {
 	t.Parallel()
 
 	body := []byte(`{"models":[{"slug":"gpt-6-astra","display_name":"gpt-6-astra"}]}`)
-	out := mergeCodexCatalog(body, poolModelDescriptors())
+	out := mergeCodexCatalog(body, poolModelDescriptors(), "")
 
 	var catalog map[string]any
 	if err := json.Unmarshal(out, &catalog); err != nil {

@@ -53,10 +53,14 @@ func serveCodexCatalog(w http.ResponseWriter, r *http.Request, pool *poolState) 
 		_, discovered := pool.discoveredCanonicalModel(AccountTypeOpencodeGo, model.ID)
 		return !discovered
 	})
-	_, _ = w.Write(mergeCodexServiceTiers(mergeCodexCatalog(body, models), pool))
+	_, _ = w.Write(mergeCodexServiceTiers(mergeCodexCatalog(body, models, version), pool))
 }
 
-func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor) []byte {
+// Codex added Audio to the InputModality enum in 0.145.0. Older clients
+// reject the entire catalog if a row contains the unknown variant.
+const codexAudioCatalogVersion = "v0.145.0"
+
+func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVersion string) []byte {
 	if len(body) > 2 && body[0] == 0x1f && body[1] == 0x8b {
 		reader, err := gzip.NewReader(bytes.NewReader(body))
 		if err != nil {
@@ -135,6 +139,9 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor) []byte {
 			modalities := []string{"text"}
 			if slices.Contains(model.Modalities, "image") {
 				modalities = append(modalities, "image")
+			}
+			if semver.Compare(clientVersion, codexAudioCatalogVersion) >= 0 && slices.Contains(model.Modalities, "audio") {
+				modalities = append(modalities, "audio")
 			}
 			entry["input_modalities"] = modalities
 		}

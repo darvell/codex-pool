@@ -105,3 +105,44 @@ func TestPublicModelCatalogs(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexCatalogAudioCompatibility(t *testing.T) {
+	h := preflightHandler(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		t.Fatalf("catalog request reached upstream: %s", req.URL.Path)
+		return nil, nil
+	}))
+	const id = "gpt-6.3-astra"
+	h.pool.accounts[0].Models = map[string]DiscoveredModel{
+		id: {ID: id, Modalities: []string{"text", "image", "audio"}},
+	}
+	for _, tc := range []struct {
+		version string
+		want    []string
+	}{
+		{"0.144.0", []string{"text", "image"}},
+		{"0.145.0", []string{"text", "image", "audio"}},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/backend-api/codex/models?client_version="+tc.version, nil))
+			var catalog struct {
+				Models []struct {
+					Slug       string
+					Modalities []string `json:"input_modalities"`
+				}
+			}
+			if err := json.Unmarshal(rr.Body.Bytes(), &catalog); err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range catalog.Models {
+				if row.Slug == id {
+					if !reflect.DeepEqual(row.Modalities, tc.want) {
+						t.Errorf("input_modalities = %v, want %v", row.Modalities, tc.want)
+					}
+					return
+				}
+			}
+			t.Fatalf("missing %s", id)
+		})
+	}
+}
