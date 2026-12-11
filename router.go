@@ -324,6 +324,10 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch normalizeNoopPath(r.URL.Path) {
 		case "/models", "/v1/models":
+			if r.URL.Query().Has("client_version") {
+				serveCodexCatalog(w, r, h.pool)
+				return
+			}
 			serveUnifiedOpenAIModels(w, h.pool)
 			return
 		}

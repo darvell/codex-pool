@@ -45,7 +45,7 @@ func serveCodexCatalog(w http.ResponseWriter, r *http.Request, pool *poolState) 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-cache")
-	models := poolModelDescriptors(pool)
+	models := pickerModels(pool)
 	models = slices.DeleteFunc(models, func(model poolModelDescriptor) bool {
 		if model.Provider != string(AccountTypeOpencodeGo) || pool == nil {
 			return false
@@ -89,6 +89,11 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 			continue
 		}
 		seen[key] = row
+		if key == astraSlug {
+			row["visibility"] = "list"
+			row["supported_in_api"] = true
+			row["slug"] = astraSlug
+		}
 		if !isGPT5CatalogModel(key) {
 			models = append(models, row)
 		}
@@ -110,7 +115,7 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 			continue
 		}
 		entry := codexPickerEntry(model.ID, model.Name, model.ContextWindow)
-		if model.Provider == string(AccountTypeCodex) {
+		if model.Provider == string(AccountTypeCodex) && key != astraSlug {
 			source := template
 			base, ok := defaultModelAliases[key]
 			if ok && seen[strings.ToLower(base)] != nil {
@@ -149,6 +154,17 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 			setCodexReasoning(entry, model.reasoningLevels, model.defaultReasoningLevel)
 		}
 		seen[key] = entry
+		if key == astraSlug {
+			entry["display_name"] = "GPT-6.3 Astra"
+			entry["prefer_websockets"] = true
+			if model.ContextWindow == 0 {
+				entry["context_window"] = 272000
+			}
+			setCodexReasoning(entry, []string{"low", "medium", "high", "xhigh", "max"}, "medium")
+			if semver.Compare(clientVersion, codexAudioCatalogVersion) >= 0 {
+				entry["input_modalities"] = []string{"text", "image", "audio"}
+			}
+		}
 		models = append(models, entry)
 	}
 	sort.SliceStable(models, func(i, j int) bool {

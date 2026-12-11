@@ -73,7 +73,7 @@ func TestPublicModelCatalogs(t *testing.T) {
 			for _, row := range catalog.Data {
 				ids = append(ids, row.ID)
 			}
-			if len(ids) < 2 || !reflect.DeepEqual(ids[:2], []string{"gpt-6.2-sol", "gpt-6.2-astra"}) {
+			if len(ids) < 3 || !reflect.DeepEqual(ids[:3], []string{"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"}) {
 				t.Fatalf("unexpected order: %v", ids)
 			}
 			seen := make(map[string]bool)
@@ -106,6 +106,47 @@ func TestPublicModelCatalogs(t *testing.T) {
 	}
 }
 
+func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
+	h := preflightHandler(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("catalog tried to fetch upstream")
+		return nil, nil
+	}))
+	account := h.pool.accounts[0]
+	account.Models = nil
+	for _, path := range []string{"/v1/models", "/models", "/codex/models", "/api/codex/models", "/backend-api/codex/models"} {
+		for _, native := range []bool{false, true} {
+			account.codexCatalog = nil
+			if native {
+				account.codexCatalog = &nativeCodexCatalog{version: "0.177.1", rows: json.RawMessage(`[{"slug":"gpt-6.3-astra","visibility":"hide","supported_in_api":false,"use_responses_lite":true},{"slug":"gpt-6.3-astra"}]`)}
+			}
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path+"?client_version=0.177.1", nil))
+			var result struct {
+				Models []struct {
+					Slug, Visibility string
+					Supported        bool `json:"supported_in_api"`
+					Lite             bool `json:"use_responses_lite"`
+				}
+			}
+			if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for i, row := range result.Models {
+				if row.Slug != "gpt-6.3-astra" {
+					continue
+				}
+				count++
+				if i > 1 || row.Visibility != "list" || !row.Supported || row.Lite != native {
+					t.Errorf("%s: unexpected row %d: %+v", path, i, row)
+				}
+			}
+			if count != 1 {
+				t.Errorf("%s: got %d Astra rows", path, count)
+			}
+		}
+	}
+}
 func TestCodexCatalogAudioCompatibility(t *testing.T) {
 	h := preflightHandler(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		t.Fatalf("catalog request reached upstream: %s", req.URL.Path)

@@ -285,8 +285,22 @@ func isGPT5CatalogModel(id string) bool {
 	return id == "gpt-5" || strings.HasPrefix(id, "gpt-5.") || strings.HasPrefix(id, "gpt-5-")
 }
 
+const astraSlug = "gpt-6.3-astra"
+
+// Discovery can be empty at startup. Keep Astra selectable without inventing
+// account availability or borrowing a different model's native instructions.
+func pickerModels(pool *poolState) []poolModelDescriptor {
+	models := poolModelDescriptors(pool)
+	for _, model := range models {
+		if strings.EqualFold(model.ID, astraSlug) {
+			return models
+		}
+	}
+	return append(models, poolModelDescriptor{ID: astraSlug, Provider: string(AccountTypeCodex)})
+}
+
 func serveUnifiedOpenAIModels(w http.ResponseWriter, pool *poolState) {
-	descriptors := poolModelDescriptors(pool)
+	descriptors := pickerModels(pool)
 	sort.SliceStable(descriptors, func(i, j int) bool {
 		return modelCatalogRank(descriptors[i].ID) < modelCatalogRank(descriptors[j].ID)
 	})
