@@ -185,6 +185,18 @@ func TestCapCodexEffortInBodyNoOpCases(t *testing.T) {
 	}
 }
 
+func TestCodexAutoEffort(t *testing.T) {
+	for _, tc := range []struct{ body, limit, want string }{
+		{`{"reasoning":{"effort":"auto","summary":"auto"},"tool_choice":"auto"}`, "", `{"reasoning":{"effort":"medium","summary":"auto"},"tool_choice":"auto"}`},
+		{`{"response":{"reasoning":{"effort":"auto"}},"type":"response.create"}`, "", `{"response":{"reasoning":{"effort":"medium"}},"type":"response.create"}`},
+		{`{"reasoning":{"effort":"auto"}}`, "low", `{"reasoning":{"effort":"low"}}`},
+	} {
+		out, previous, changed := capCodexEffortInBody([]byte(tc.body), tc.limit)
+		if !changed || previous != "auto" || string(out) != tc.want {
+			t.Errorf("%s: got %s, previous %q, changed %v", tc.body, out, previous, changed)
+		}
+	}
+}
 func TestCapCodexEffortNilSafety(t *testing.T) {
 	var cap *effortCap
 	if got := cap.limitFor("user", "ip"); got != "" {

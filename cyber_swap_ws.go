@@ -1204,14 +1204,13 @@ func applyEffortCapToJSONFrame(h *proxyHandler, reqID, userID, clientIP string, 
 		return data
 	}
 	limit := h.effortCap.limitFor(userID, clientIP)
-	if limit == "" {
-		return data
-	}
 	capped, previous, changed := capCodexEffortInBody(data, limit)
 	if !changed {
 		return data
 	}
-	log.Printf("[%s] ws effort cap: %s -> %s (user=%s ip=%s)", reqID, previous, limit, userID, clientIP)
+	if previous != "auto" {
+		log.Printf("[%s] ws effort cap: %s -> %s (user=%s ip=%s)", reqID, previous, limit, userID, clientIP)
+	}
 	return capped
 }
 

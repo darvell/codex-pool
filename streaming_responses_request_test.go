@@ -318,6 +318,24 @@ func TestResponsesPooledSuffixAndEffortCap(t *testing.T) {
 	}
 }
 
+func TestStreamAutoEffort(t *testing.T) {
+	src := `{"model":"gpt-6.3-astra","input":[],"reasoning":{"effort":"auto","summary":"auto"}}`
+	got, err := streamResponsesRequest(strings.NewReader(src), 1<<20, responsesStreamOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer got.Close()
+	var req struct {
+		Reasoning struct{ Effort, Summary string }
+	}
+	if err := json.NewDecoder(got.File).Decode(&req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Reasoning.Effort != "medium" || req.Reasoning.Summary != "auto" {
+		t.Fatalf("unexpected reasoning: %+v", req.Reasoning)
+	}
+}
+
 func TestResponsesLexicalAdmissionBounds(t *testing.T) {
 	var fields strings.Builder
 	fields.WriteString(`{"model":"gpt-5.6"`)

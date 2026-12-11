@@ -104,40 +104,35 @@ func (c *effortCap) limitFor(userID, clientIP string) string {
 	return best
 }
 
-// capCodexEffortValue clamps obj["reasoning"]["effort"] to limit. It reports
-// the effort that was replaced so callers can log the override, and whether
-// the object changed.
-func capCodexEffortValue(obj map[string]any, limit string) (previous string, changed bool) {
-	if obj == nil || limit == "" {
-		return "", false
-	}
-	ceiling, ok := codexEffortRank[limit]
-	if !ok {
-		return "", false
-	}
-	reasoning, _ := obj["reasoning"].(map[string]any)
-	if reasoning == nil {
-		return "", false
-	}
+// Resolve auto before enforcing the ceiling so a low cap still takes effect.
+func resolveCodexEffort(reasoning map[string]any, limit string) (string, bool) {
 	current, _ := reasoning["effort"].(string)
 	current = strings.ToLower(strings.TrimSpace(current))
-	if current == "" {
+	effort := current
+	if effort == "auto" {
+		effort = "medium"
+	}
+	limit = strings.ToLower(strings.TrimSpace(limit))
+	if ceiling, ok := codexEffortRank[limit]; ok && codexEffortRank[effort] > ceiling {
+		effort = limit
+	}
+	if effort == current {
 		return "", false
 	}
-	rank, known := codexEffortRank[current]
-	if !known || rank <= ceiling {
-		return "", false
-	}
-	reasoning["effort"] = limit
-	obj["reasoning"] = reasoning
+	reasoning["effort"] = effort
 	return current, true
+}
+
+func capCodexEffortValue(obj map[string]any, limit string) (string, bool) {
+	reasoning, _ := obj["reasoning"].(map[string]any)
+	return resolveCodexEffort(reasoning, limit)
 }
 
 // capCodexEffortInBody clamps reasoning effort in a flat Responses body or a
 // nested websocket "response.create" envelope. The body is returned unchanged
 // when no cap applies, so non-matching traffic pays no re-encoding cost.
 func capCodexEffortInBody(body []byte, limit string) (out []byte, previous string, changed bool) {
-	if len(body) == 0 || limit == "" {
+	if len(body) == 0 {
 		return body, "", false
 	}
 	// Avoid decoding large agent transcripts that carry no effort field.

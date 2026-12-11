@@ -531,6 +531,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			} else {
 				changed = stripHostedMCPFromResponsesRequest(upstreamObject)
 			}
+			if _, updated := capCodexEffortValue(upstreamObject, h.effortCap.limitFor(userID, originIP)); updated {
+				changed = true
+			}
 			// Retain the original envelope for revalidation on each account attempt.
 			r = r.WithContext(context.WithValue(r.Context(), contextFrameKey{}, upstreamObject))
 			if changed {

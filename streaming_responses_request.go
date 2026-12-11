@@ -617,15 +617,7 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 				reasoning["effort"] = suffixEffort
 				reasoningValue = reasoning
 			}
-			if reasoning != nil && opts.effortLimit != "" {
-				current, _ := reasoning["effort"].(string)
-				ceiling, ceilingOK := codexEffortRank[strings.ToLower(strings.TrimSpace(opts.effortLimit))]
-				rank, rankOK := codexEffortRank[strings.ToLower(strings.TrimSpace(current))]
-				if ceilingOK && rankOK && rank > ceiling {
-					reasoning["effort"] = strings.ToLower(strings.TrimSpace(opts.effortLimit))
-				}
-				reasoningValue = reasoning
-			}
+			resolveCodexEffort(reasoning, opts.effortLimit)
 			encoded, marshalErr := json.Marshal(reasoningValue)
 			if marshalErr != nil {
 				return nil, marshalErr
