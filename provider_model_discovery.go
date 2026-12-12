@@ -19,17 +19,18 @@ const (
 )
 
 type DiscoveredModel struct {
-	ID              string             `json:"id"`
-	DisplayName     string             `json:"display_name,omitempty"`
-	Description     string             `json:"description,omitempty"`
-	ContextWindow   int                `json:"context_window,omitempty"`
-	MaxOutputTokens int                `json:"max_output_tokens,omitempty"`
-	Reasoning       bool               `json:"reasoning,omitempty"`
-	Tools           bool               `json:"tools,omitempty"`
-	CompletionChat  bool               `json:"completion_chat,omitempty"`
-	WebSearch       bool               `json:"web_search,omitempty"`
-	Modalities      []string           `json:"modalities,omitempty"`
-	ServiceTiers    []modelServiceTier `json:"service_tiers,omitempty"`
+	ID               string             `json:"id"`
+	DisplayName      string             `json:"display_name,omitempty"`
+	Description      string             `json:"description,omitempty"`
+	ContextWindow    int                `json:"context_window,omitempty"`
+	MaxContextWindow int                `json:"max_context_window,omitempty"`
+	MaxOutputTokens  int                `json:"max_output_tokens,omitempty"`
+	Reasoning        bool               `json:"reasoning,omitempty"`
+	Tools            bool               `json:"tools,omitempty"`
+	CompletionChat   bool               `json:"completion_chat,omitempty"`
+	WebSearch        bool               `json:"web_search,omitempty"`
+	Modalities       []string           `json:"modalities,omitempty"`
+	ServiceTiers     []modelServiceTier `json:"service_tiers,omitempty"`
 }
 
 type providerModelSnapshot struct {
@@ -65,6 +66,7 @@ func parseProviderModels(body []byte) (map[string]DiscoveredModel, error) {
 		decodeFirstString(row, &model.DisplayName, "display_name", "name")
 		decodeFirstString(row, &model.Description, "description")
 		decodeFirstInt(row, &model.ContextWindow, "context_window", "context_length", "max_context_length", "inputTokenLimit", "max_input_tokens")
+		decodeFirstInt(row, &model.MaxContextWindow, "max_context_window")
 		decodeFirstInt(row, &model.MaxOutputTokens, "max_output_tokens", "outputTokenLimit", "max_tokens")
 		decodeFirstBool(row, &model.Reasoning, "supports_reasoning", "supports_thinking", "supports_reasoning_effort", "reasoning")
 		if !model.Reasoning {

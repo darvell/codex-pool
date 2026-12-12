@@ -20,6 +20,7 @@ type poolModelDescriptor struct {
 	Name                  string                              `json:"name,omitempty"`
 	Protocol              string                              `json:"protocol"`
 	ContextWindow         int                                 `json:"contextWindow,omitempty"`
+	MaxContextWindow      int                                 `json:"max_context_window,omitempty"`
 	Description           string                              `json:"description,omitempty"`
 	Provider              string                              `json:"provider,omitempty"`
 	UpstreamID            string                              `json:"upstream_id,omitempty"`
@@ -296,7 +297,7 @@ func pickerModels(pool *poolState) []poolModelDescriptor {
 			return models
 		}
 	}
-	return append(models, poolModelDescriptor{ID: astraSlug, Provider: string(AccountTypeCodex)})
+	return append(models, projectModel(AccountTypeCodex, astraSlug, astraSlug, DiscoveredModel{}))
 }
 
 func serveUnifiedOpenAIModels(w http.ResponseWriter, pool *poolState) {

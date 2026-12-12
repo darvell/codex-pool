@@ -126,6 +126,8 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 					Slug, Visibility string
 					Supported        bool `json:"supported_in_api"`
 					Lite             bool `json:"use_responses_lite"`
+					Context          int  `json:"context_window"`
+					MaxContext       int  `json:"max_context_window"`
 				}
 			}
 			if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil {
@@ -137,6 +139,9 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 					continue
 				}
 				count++
+				if row.Context != 272000 || row.MaxContext != 872000 {
+					t.Errorf("%s native=%t: Astra context=%d max=%d", path, native, row.Context, row.MaxContext)
+				}
 				if i > 1 || row.Visibility != "list" || !row.Supported || row.Lite != native {
 					t.Errorf("%s: unexpected row %d: %+v", path, i, row)
 				}
@@ -145,6 +150,41 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 				t.Errorf("%s: got %d Astra rows", path, count)
 			}
 		}
+	}
+}
+
+func TestCodexCatalogDiscoveredWindows(t *testing.T) {
+	models, err := parseProviderModels([]byte(`{"models":[
+		{"slug":"gpt-6.3-astra","context_window":272000,"max_context_window":922000},
+		{"slug":"gpt-6.2-sol","context_window":500000,"max_context_window":872000}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := newPoolState([]*Account{{Type: AccountTypeCodex, Models: models}}, false)
+	rr := httptest.NewRecorder()
+	serveCodexCatalog(rr, httptest.NewRequest(http.MethodGet, "/codex/models", nil), pool)
+	var catalog struct {
+		Models []struct {
+			Slug       string
+			Context    int `json:"context_window"`
+			MaxContext int `json:"max_context_window"`
+		}
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][2]int{"gpt-6.3-astra": {272000, 922000}, "gpt-6.2-sol": {500000, 872000}}
+	for _, row := range catalog.Models {
+		if limits, ok := want[row.Slug]; ok {
+			if got := [2]int{row.Context, row.MaxContext}; got != limits {
+				t.Errorf("%s context and maximum = %v, want %v", row.Slug, got, limits)
+			}
+			delete(want, row.Slug)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing models: %v", want)
 	}
 }
 func TestCodexCatalogAudioCompatibility(t *testing.T) {

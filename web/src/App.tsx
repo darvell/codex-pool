@@ -121,6 +121,7 @@ const PROVIDERS: Record<Provider, { label: string; color: string; dither: Dither
   opencode_go: { label: "OpenCode Go", color: "#ffd23f", dither: "gold", glyph: "⬢" },
   mistral: { label: "Mistral API", color: "#fa5b30", dither: "orange", glyph: "✥" },
   mistral_vibe: { label: "Mistral Vibe", color: "#fa5b30", dither: "orange", glyph: "✥" },
+  subq: { label: "SubQ", color: "#80d6ac", dither: "green", glyph: "◇" },
 };
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -2607,13 +2608,14 @@ function Models({ models }: { models: ModelDescriptor[] }) {
 				<div className="model-row model-head" role="row"><span>ROUTING ID / ALIASES</span><span>PROVIDER</span><span>STATUS</span><span>PROTOCOLS</span><span>CONTEXT</span><span>OUTPUT</span><span>ACCOUNTS</span></div>
 				{filtered.map((model) => {
 					const reset = model.next_reset_at ? new Date(model.next_reset_at) : null;
+					const context = model.max_context_window || model.contextWindow;
 					const hasReset = Boolean(reset && !Number.isNaN(reset.valueOf()) && reset.getUTCFullYear() > 2000);
 					return <div className="model-row" role="row" key={`${model.provider}:${model.id}`} style={{ "--provider": PROVIDERS[model.provider].color } as CSSProperties}>
 						<span className="model-route"><button onClick={() => copyID(model.id)}>{copied === model.id ? "COPIED" : model.id}</button><small>{model.name && model.name !== model.id ? model.name : "canonical"}{model.aliases?.length ? ` · ${model.aliases.join(" · ")}` : ""}</small></span>
 						<span className="model-provider">{PROVIDERS[model.provider].label}</span>
 						<span className={classNames("model-status", model.available_now ? "available" : "unavailable")}>{model.available_now ? "AVAILABLE" : hasReset && reset ? `RESET ${reset.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "UNAVAILABLE"}{model.stale ? " / STALE" : ""}</span>
 						<span>{(model.protocols?.length ? model.protocols : [model.protocol]).join(" / ")}</span>
-						<span>{model.contextWindow ? formatTokens(model.contextWindow) : "n/a"}</span>
+						<span title={model.contextWindow && context !== model.contextWindow ? `Default: ${formatTokens(model.contextWindow)}` : undefined}>{context ? formatTokens(context) : "n/a"}</span>
 						<span>{model.max_output_tokens ? formatTokens(model.max_output_tokens) : "n/a"}</span>
 						<span>{model.available_accounts ?? 0}/{model.supporting_accounts ?? 0}</span>
 					</div>;

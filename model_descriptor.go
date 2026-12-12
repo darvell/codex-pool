@@ -20,6 +20,15 @@ func modelProtocol(provider AccountType, id string) string {
 
 func projectModel(provider AccountType, publicID, upstreamID string, model DiscoveredModel) poolModelDescriptor {
 	protocol := modelProtocol(provider, publicID)
+	if provider == AccountTypeCodex && strings.EqualFold(publicID, astraSlug) {
+		// Codex reports a smaller default than the maximum available to long sessions.
+		if model.ContextWindow == 0 {
+			model.ContextWindow = 272000
+		}
+		if model.MaxContextWindow == 0 {
+			model.MaxContextWindow = 872000
+		}
+	}
 	description := model.Description
 	if isMistralType(provider) {
 		adapter := "Mistral Chat Completions through the codex-pool Messages adapter"
@@ -36,8 +45,9 @@ func projectModel(provider AccountType, publicID, upstreamID string, model Disco
 	return poolModelDescriptor{
 		ID: publicID, Name: model.DisplayName, Description: description,
 		Protocol: protocol, Protocols: []string{protocol}, Provider: string(provider), UpstreamID: upstreamID,
-		ContextWindow: model.ContextWindow, MaxOutputTokens: model.MaxOutputTokens,
-		Modalities: append([]string(nil), model.Modalities...), Capabilities: capabilities,
+		ContextWindow: model.ContextWindow, MaxContextWindow: model.MaxContextWindow,
+		MaxOutputTokens: model.MaxOutputTokens,
+		Modalities:      append([]string(nil), model.Modalities...), Capabilities: capabilities,
 		NativeTools: nativeWebSearchTools(provider, model.WebSearch),
 	}
 }

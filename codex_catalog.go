@@ -111,6 +111,14 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 	})
 	for _, model := range descriptors {
 		key := strings.ToLower(model.ID)
+		if row := seen[key]; key == astraSlug && row != nil {
+			if row["context_window"] == nil {
+				row["context_window"] = model.ContextWindow
+			}
+			if row["max_context_window"] == nil {
+				row["max_context_window"] = model.MaxContextWindow
+			}
+		}
 		if seen[key] != nil || isGPT5CatalogModel(key) || !isCodexPickerModel(model) {
 			continue
 		}
@@ -133,9 +141,14 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 		}
 		if model.ContextWindow > 0 {
 			entry["context_window"] = model.ContextWindow
-			entry["max_context_window"] = model.ContextWindow
 		} else {
 			delete(entry, "context_window")
+		}
+		if model.MaxContextWindow > 0 {
+			entry["max_context_window"] = model.MaxContextWindow
+		} else if model.ContextWindow > 0 {
+			entry["max_context_window"] = model.ContextWindow
+		} else {
 			delete(entry, "max_context_window")
 		}
 		entry["supported_in_api"] = true
@@ -157,9 +170,6 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 		if key == astraSlug {
 			entry["display_name"] = "GPT-6.3 Astra"
 			entry["prefer_websockets"] = true
-			if model.ContextWindow == 0 {
-				entry["context_window"] = 272000
-			}
 			setCodexReasoning(entry, []string{"low", "medium", "high", "xhigh", "max"}, "medium")
 			if semver.Compare(clientVersion, codexAudioCatalogVersion) >= 0 {
 				entry["input_modalities"] = []string{"text", "image", "audio"}

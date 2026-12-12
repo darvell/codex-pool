@@ -1,4 +1,4 @@
-export type Provider = "codex" | "claude" | "gemini" | "antigravity" | "kimi" | "minimax" | "zai" | "xiaomi" | "grok" | "adverserial" | "opencode_go" | "mistral" | "mistral_vibe";
+export type Provider = "codex" | "claude" | "gemini" | "antigravity" | "kimi" | "minimax" | "zai" | "xiaomi" | "grok" | "adverserial" | "opencode_go" | "mistral" | "mistral_vibe" | "subq";
 
 export interface QuotaWasteWindow {
   key: string;
@@ -274,6 +274,7 @@ export interface ModelDescriptor {
   name?: string;
   protocol: string;
   contextWindow?: number;
+  max_context_window?: number;
   description?: string;
   provider: Provider;
   upstream_id?: string;

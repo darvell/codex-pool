@@ -584,6 +584,9 @@
           "contextWindow": {
             "type": "integer"
           },
+          "max_context_window": {
+            "type": "integer"
+          },
           "max_output_tokens": {
             "type": "integer"
           },
