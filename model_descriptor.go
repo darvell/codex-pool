@@ -21,13 +21,10 @@ func modelProtocol(provider AccountType, id string) string {
 func projectModel(provider AccountType, publicID, upstreamID string, model DiscoveredModel) poolModelDescriptor {
 	protocol := modelProtocol(provider, publicID)
 	if provider == AccountTypeCodex && strings.EqualFold(publicID, astraSlug) {
-		// Codex reports a smaller default than the maximum available to long sessions.
-		if model.ContextWindow == 0 {
-			model.ContextWindow = 272000
+		if model.MaxContextWindow <= 0 {
+			model.MaxContextWindow = astraDefaultContext
 		}
-		if model.MaxContextWindow == 0 {
-			model.MaxContextWindow = 872000
-		}
+		model.ContextWindow = min(astraDefaultContext, model.MaxContextWindow)
 	}
 	description := model.Description
 	if isMistralType(provider) {

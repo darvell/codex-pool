@@ -286,7 +286,11 @@ func isGPT5CatalogModel(id string) bool {
 	return id == "gpt-5" || strings.HasPrefix(id, "gpt-5.") || strings.HasPrefix(id, "gpt-5-")
 }
 
-const astraSlug = "gpt-6.3-astra"
+const (
+	astraSlug           = "gpt-6.3-astra"
+	astraName           = "GPT-6.3 Astra"
+	astraDefaultContext = 872000
+)
 
 // Discovery can be empty at startup. Keep Astra selectable without inventing
 // account availability or borrowing a different model's native instructions.

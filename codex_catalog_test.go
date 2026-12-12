@@ -117,7 +117,7 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 		for _, native := range []bool{false, true} {
 			account.codexCatalog = nil
 			if native {
-				account.codexCatalog = &nativeCodexCatalog{version: "0.177.1", rows: json.RawMessage(`[{"slug":"gpt-6.3-astra","visibility":"hide","supported_in_api":false,"use_responses_lite":true},{"slug":"gpt-6.3-astra"}]`)}
+				account.codexCatalog = &nativeCodexCatalog{version: "0.177.1", rows: json.RawMessage(`[{"slug":"gpt-6.3-astra","visibility":"hide","supported_in_api":false,"use_responses_lite":true,"context_window":272000},{"slug":"gpt-6.3-astra"}]`)}
 			}
 			rr := httptest.NewRecorder()
 			h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path+"?client_version=0.177.1", nil))
@@ -139,7 +139,7 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 					continue
 				}
 				count++
-				if row.Context != 272000 || row.MaxContext != 872000 {
+				if row.Context != 872000 || row.MaxContext != 872000 {
 					t.Errorf("%s native=%t: Astra context=%d max=%d", path, native, row.Context, row.MaxContext)
 				}
 				if i > 1 || row.Visibility != "list" || !row.Supported || row.Lite != native {
@@ -174,7 +174,7 @@ func TestCodexCatalogDiscoveredWindows(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &catalog); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]int{"gpt-6.3-astra": {272000, 922000}, "gpt-6.2-sol": {500000, 872000}}
+	want := map[string][2]int{"gpt-6.3-astra": {872000, 922000}, "gpt-6.2-sol": {500000, 872000}}
 	for _, row := range catalog.Models {
 		if limits, ok := want[row.Slug]; ok {
 			if got := [2]int{row.Context, row.MaxContext}; got != limits {
@@ -186,6 +186,57 @@ func TestCodexCatalogDiscoveredWindows(t *testing.T) {
 	if len(want) != 0 {
 		t.Fatalf("missing models: %v", want)
 	}
+}
+
+func TestPoolAstraDefault(t *testing.T) {
+	t.Setenv("POOL_JWT_SECRET", "catalog-test")
+	for _, tc := range []struct{ limit, want int }{
+		{872000, 872000},
+		{0, 872000},
+		{500000, 500000},
+	} {
+		account := &Account{Type: AccountTypeCodex, Models: map[string]DiscoveredModel{
+			astraSlug: {ID: astraSlug, ContextWindow: 272000, MaxContextWindow: tc.limit},
+		}}
+		h := &proxyHandler{cfg: &config{}, pool: newPoolState([]*Account{account}, false)}
+		req := httptest.NewRequest(http.MethodGet, "/api/pool/models", nil)
+		req.Header.Set("Authorization", "Bearer "+generateClaudePoolToken("catalog-test", "catalog-user"))
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		var catalog struct{ Models []poolModelDescriptor }
+		if err := json.Unmarshal(rr.Body.Bytes(), &catalog); err != nil || rr.Code != http.StatusOK {
+			t.Fatalf("catalog status=%d, decode error=%v", rr.Code, err)
+		}
+		var got int
+		for _, model := range catalog.Models {
+			if model.ID == astraSlug {
+				got = model.ContextWindow
+			}
+		}
+		if got != tc.want {
+			t.Errorf("Astra maximum %d: contextWindow=%d, want %d", tc.limit, got, tc.want)
+		}
+	}
+}
+
+func TestCuteAstraBeforeRefresh(t *testing.T) {
+	body, err := generateCuteCodeSettingsJSON("https://pool.example", "test-key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings cuteCodeSettings
+	if err := json.Unmarshal(body, &settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range settings.CustomModels {
+		if model.ID == astraSlug {
+			if model.ContextWindow != 872000 || model.Protocol != "openai" {
+				t.Errorf("Astra context=%d protocol=%s", model.ContextWindow, model.Protocol)
+			}
+			return
+		}
+	}
+	t.Fatal("missing Astra in Cute Code settings")
 }
 func TestCodexCatalogAudioCompatibility(t *testing.T) {
 	h := preflightHandler(roundTripFunc(func(req *http.Request) (*http.Response, error) {

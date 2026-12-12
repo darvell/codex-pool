@@ -112,10 +112,10 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 	for _, model := range descriptors {
 		key := strings.ToLower(model.ID)
 		if row := seen[key]; key == astraSlug && row != nil {
-			if row["context_window"] == nil {
+			if limit, ok := row["max_context_window"].(float64); ok && limit > 0 {
+				row["context_window"] = min(astraDefaultContext, int(limit))
+			} else {
 				row["context_window"] = model.ContextWindow
-			}
-			if row["max_context_window"] == nil {
 				row["max_context_window"] = model.MaxContextWindow
 			}
 		}
@@ -168,7 +168,7 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 		}
 		seen[key] = entry
 		if key == astraSlug {
-			entry["display_name"] = "GPT-6.3 Astra"
+			entry["display_name"] = astraName
 			entry["prefer_websockets"] = true
 			setCodexReasoning(entry, []string{"low", "medium", "high", "xhigh", "max"}, "medium")
 			if semver.Compare(clientVersion, codexAudioCatalogVersion) >= 0 {
