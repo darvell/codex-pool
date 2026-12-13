@@ -269,6 +269,15 @@ retryAccount:
 			}
 		}
 	} else if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
+		if accountType == AccountTypeCodex {
+			prefix, _ := readBodyPrefix(resp.Body, 2048)
+			resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
+			body := bodyForInspection(nil, prefix)
+			if isServerOverloadedError(body) {
+				hint, _ := overloadRetryHint(resp.Header, body)
+				applyOverloadWait(acc, hint)
+			}
+		}
 		acc.mu.Lock()
 		acc.Penalty += 0.3
 		acc.mu.Unlock()
@@ -367,7 +376,7 @@ retryAccount:
 				obj = arr[0]
 			}
 			if accountType == AccountTypeCodex {
-				acc.observeCodexStreamOutcome(attemptStart, obj, data)
+				acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 			}
 			ru := provider.ParseUsage(obj)
 			if ru == nil {

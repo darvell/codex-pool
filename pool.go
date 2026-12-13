@@ -774,7 +774,7 @@ func (p *poolState) candidateByID(id string, accountType AccountType, requiredPl
 	if p.chatGPTReservedLocked(a) || a.Dead || a.Disabled || (accountType != "" && a.Type != accountType) || !planMatchesRequired(a.PlanType, requiredPlan) || !accountAllowsClientIPLocked(a, clientIP) {
 		return nil
 	}
-	if !a.ExpiresAt.IsZero() && a.ExpiresAt.Before(now) {
+	if a.health.recovery.retryAt.After(now) || (!a.ExpiresAt.IsZero() && a.ExpiresAt.Before(now)) {
 		return nil
 	}
 	if primaryUsageBlocksRoutingLocked(a, accountPrimaryUsageLocked(a)) || accountSecondaryUsageLocked(a) >= secondaryHardExcludeThreshold {
@@ -802,7 +802,7 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 			continue
 		}
 		a.mu.Lock()
-		if p.chatGPTReservedLocked(a) || a.Dead || a.Disabled || !a.CyberAccess || (accountType != "" && a.Type != accountType) || !planMatchesRequired(a.PlanType, requiredPlan) || !accountAllowsClientIPLocked(a, clientIP) || a.RateLimitUntil.After(now) {
+		if p.chatGPTReservedLocked(a) || a.Dead || a.Disabled || !a.CyberAccess || (accountType != "" && a.Type != accountType) || !planMatchesRequired(a.PlanType, requiredPlan) || !accountAllowsClientIPLocked(a, clientIP) || accountCoolingDownLocked(a, now) {
 			a.mu.Unlock()
 			continue
 		}
@@ -981,7 +981,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 						log.Printf("unpinning conversation %s from non-pro codex account %s", conversationID, id)
 					}
 				}
-				if ok && !a.RateLimitUntil.IsZero() && a.RateLimitUntil.After(now) {
+				if ok && accountCoolingDownLocked(a, now) {
 					ok = false
 					if p.debug {
 						log.Printf("unpinning conversation %s from rate-limited account %s (until %s)",
@@ -1074,7 +1074,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			a.mu.Unlock()
 			continue
 		}
-		if !a.RateLimitUntil.IsZero() && a.RateLimitUntil.After(now) {
+		if accountCoolingDownLocked(a, now) {
 			secondaryUsed := accountSecondaryUsageLocked(a)
 			tier := accountTier(a.Type, a.PlanType)
 			score := scoreAccountLocked(a, now)

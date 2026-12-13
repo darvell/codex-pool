@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	shortShed  = `{"type":"error","error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded.","headers":{"retry-after-ms":"1","x-request-id":"req_123"}}}`
 	shedFrame  = `{"type":"error","headers":{"retry-after":"326"},"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded.","headers":{"retry-after":"326","retry-after-ms":"326000","x-request-id":"req_123"},"resets_in_seconds":326}}`
 	shedFailed = `{"type":"response.failed","response":{"id":"resp_shed","status":"failed","error":{"code":"slow_down","message":"Our servers are currently overloaded.","headers":{"Retry-After":"326"},"retry_after_ms":326000}}}`
 	quotaFrame = `{"type":"error","error":{"code":"rate_limit_exceeded","message":"Retry in 326 seconds.","headers":{"retry-after":"326"},"resets_in_seconds":326}}`
@@ -28,7 +29,7 @@ func TestCodexHTTPStreamOverload(t *testing.T) {
 		failure   string
 		wantCalls int32
 	}{
-		{"preamble can retry", "", shedFrame, 2},
+		{"preamble can retry", "", shortShed, 2},
 		{"partial answer cannot retry", `{"type":"response.output_text.delta","delta":"partial answer"}`, shedFailed, 1},
 		{"quota is unchanged", "", quotaFrame, 1},
 	} {
@@ -99,7 +100,7 @@ func TestCodexWSOverloadAfterOutput(t *testing.T) {
 			case 2:
 				frames = []string{`{"type":"response.completed","response":{"id":"resp_next"}}`}
 			default:
-				frames = []string{strings.Replace(shedFrame, `"retry-after":"326","retry-after-ms":"326000"`, `"retry-after-ms":"1"`, 1)}
+				frames = []string{shortShed}
 			}
 			for _, frame := range frames {
 				if err := conn.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
@@ -144,7 +145,15 @@ func TestCodexWSOverloadAfterOutput(t *testing.T) {
 	if !accountCooling(acc) {
 		t.Fatal("partial output followed by overload did not cool the account")
 	}
+	if acc.upstreamWait() < 325*time.Second {
+		t.Fatal("lost upstream wait")
+	}
+	send()
+	if blocked := read(); string(rawJSONField(blocked, "status")) != "503" || requests.Load() != 1 {
+		t.Fatalf("socket bypassed wait: %s", blocked)
+	}
 	acc.mu.Lock()
+	acc.health.recovery.retryAt = time.Now().Add(-time.Second)
 	acc.OverloadUntil = time.Now().Add(-time.Second)
 	acc.mu.Unlock()
 	if string(rawJSONField(errorFrame, "status")) != "503" {

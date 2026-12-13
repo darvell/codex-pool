@@ -654,8 +654,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	// A first shed retries on the same account or moves, as the overload
 	// policy decides. A repeat shed always moves and cools the account down.
 	retryOverload := func(acc *Account, header http.Header, body []byte) bool {
+		hint, _ := overloadRetryHint(header, body)
 		if serverOverloadRetries >= maxOverloadRetries {
-			applyServerOverloadCooldown(acc)
+			applyOverloadWait(acc, hint)
 			return false
 		}
 		serverOverloadRetries++
@@ -668,7 +669,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		}
 		firstShed := sameAccountOverloads[acc.ID] == 0
 		sameAccountOverloads[acc.ID]++
-		hint, _ := overloadRetryHint(header, body)
 		if firstShed && hint <= maxOverloadRetryDelay && !acc.recoveringOverload() && h.requestTracker().decide(tracked, overloadContextHTTP) == overloadRetrySame {
 			delay := serverOverloadRetryDelay(header, body, 1)
 			if h.cfg.debug.Load() {
@@ -677,7 +677,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			retryAccount = acc
 			return waitOverload(delay)
 		}
-		applyServerOverloadCooldown(acc)
+		applyOverloadWait(acc, hint)
 		if next := h.pool.candidateForTier(conversationID, exclude, accountType, requiredPlan, originIP, requestedModel, requestedTier); next != nil {
 			// Selection consumes a weighted slot. Dispatch that account rather
 			// than picking twice unless the retry needs extra eligibility checks.
@@ -688,6 +688,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				log.Printf("[%s] upstream overloaded on account %s; failing over (%d/%d)", reqID, acc.ID, serverOverloadRetries, maxOverloadRetries)
 			}
 			return true
+		}
+		if acc.upstreamWait() > maxOverloadRetryDelay {
+			return false
 		}
 		exclude = map[string]bool{}
 		delay := serverOverloadRetryDelay(header, body, serverOverloadRetries)
@@ -1037,6 +1040,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				if serverOverloadRetries < maxOverloadRetries {
 					resp.Body.Close()
 					if !retryOverload(acc, resp.Header, shed) {
+						if ctx.Err() == nil {
+							prelude.writeError(w, http.StatusServiceUnavailable, mustJSON(map[string]any{"error": codexOverloadDetail(shed)}))
+						}
 						return
 					}
 					if attempt >= attempts {
@@ -1118,7 +1124,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				streamShed = true
 				clearShedRetryHeaders(w.Header())
 				h.recent.add(lastErr.Error())
-				if retryOverload(acc, resp.Header, nil) {
+				if retryOverload(acc, resp.Header, mustJSON(map[string]any{"error": bufWriter.failure})) {
 					if attempt >= attempts {
 						attempts++
 					}
@@ -1154,7 +1160,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				var obj map[string]any
 				if json.Unmarshal(data, &obj) == nil {
 					if accountType == AccountTypeCodex {
-						acc.observeCodexStreamOutcome(attemptStart, obj, data)
+						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
 					if ru := provider.ParseUsage(obj); ru != nil {
 						if ru.PrimaryUsedPct == 0 && headerPrimaryPct > 0 {
@@ -1247,7 +1253,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				var obj map[string]any
 				if json.Unmarshal(data, &obj) == nil {
 					if accountType == AccountTypeCodex {
-						acc.observeCodexStreamOutcome(attemptStart, obj, data)
+						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
 					if ru := provider.ParseUsage(obj); ru != nil {
 						if ru.PrimaryUsedPct == 0 && headerPrimaryPct > 0 {
@@ -1306,7 +1312,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				var obj map[string]any
 				if json.Unmarshal(data, &obj) == nil {
 					if accountType == AccountTypeCodex {
-						acc.observeCodexStreamOutcome(attemptStart, obj, data)
+						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
 					if ru := provider.ParseUsage(obj); ru != nil {
 						if ru.PrimaryUsedPct == 0 && headerPrimaryPct > 0 {
@@ -1465,7 +1471,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					obj = arr[0]
 				}
 				if accountType == AccountTypeCodex {
-					acc.observeCodexStreamOutcome(attemptStart, obj, data)
+					acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 				}
 				ru := provider.ParseUsage(obj)
 				if ru == nil {

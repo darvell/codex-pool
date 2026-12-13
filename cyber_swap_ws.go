@@ -741,7 +741,8 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 				turn.overloadRetries++
 				return []byte{}, &overloadPendingErr{turn: turn, count: count, frame: data}
 			}
-			applyServerOverloadCooldown(s.activeAccount)
+			hint, _ := overloadRetryHint(nil, data)
+			applyOverloadWait(s.activeAccount, hint)
 			s.failTurn(turn, "overload")
 		}
 		if s.session != nil {
@@ -872,7 +873,8 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	}
 	s.turns = append(s.turns, turn)
 	tier := serviceTierFromJSON(data)
-	if s.h != nil && s.h.pool != nil && ((s.h.pool.discoveredModelRequiresEntitlement(AccountTypeCodex, model) && !accountSupportsDiscoveredModel(s.activeAccount, model)) || !accountSupportsTier(s.activeAccount, model, tier)) {
+	waiting := s.activeAccount.upstreamWait() > 0
+	if s.h != nil && s.h.pool != nil && (waiting || (s.h.pool.discoveredModelRequiresEntitlement(AccountTypeCodex, model) && !accountSupportsDiscoveredModel(s.activeAccount, model)) || !accountSupportsTier(s.activeAccount, model, tier)) {
 		if len(s.turns) > 1 {
 			s.failTurn(turn, "busy_swap")
 			return nil, fmt.Errorf("cannot change websocket account while responses are pending")
@@ -881,6 +883,10 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		next := s.h.pool.candidateForTier(conversationID, exclude, AccountTypeCodex, s.opts.RequiredPlan, s.opts.ClientIP, model, tier)
 		if next == nil {
 			s.failTurn(turn, "no_account")
+			if waiting {
+				s.writeClientFrame([]byte(`{"type":"error","status":503,"error":{"type":"server_error","code":"server_error","message":"Upstream requested a wait and no other eligible account is available."}}`))
+				return []byte{}, nil
+			}
 			if tierNeedsDiscovery(tier) && s.clientWriter != nil {
 				payload, _ := json.Marshal(map[string]any{
 					"type": "error", "status": http.StatusServiceUnavailable,
@@ -1479,10 +1485,15 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 	}
 	turn := s.turns[0]
 	if action == overloadMove {
-		applyServerOverloadCooldown(s.activeAccount)
+		hint, _ := overloadRetryHint(nil, pending.frame)
+		applyOverloadWait(s.activeAccount, hint)
 		if cand := s.overloadCandidate(turn); cand != nil {
 			s.turnMu.Unlock()
 			return s.replaceTurnUpstream(cand, turn, "overload")
+		}
+		if s.activeAccount.upstreamWait() > maxOverloadRetryDelay {
+			s.turnMu.Unlock()
+			return errors.New("upstream overload wait still active")
 		}
 		// No candidate is available: every other eligible account is
 		// cooling down from overload. Wait out the nearest cooldown and retry

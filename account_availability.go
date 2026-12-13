@@ -37,7 +37,7 @@ func accountCoolingDownLocked(a *Account, now time.Time) bool {
 	if a == nil {
 		return false
 	}
-	return !a.RateLimitUntil.IsZero() && a.RateLimitUntil.After(now)
+	return a.RateLimitUntil.After(now) || a.health.recovery.retryAt.After(now)
 }
 
 func accountOverloadedLocked(a *Account, now time.Time) bool {

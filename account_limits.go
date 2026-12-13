@@ -116,17 +116,38 @@ const (
 // The cooldown is a preference, not a hard block. Count a concurrent wave
 // only once. If a probe sheds again, back off 2, 4, then 8 minutes.
 type overloadRecovery struct {
+	retryAt time.Time // explicit upstream deadline, even for last-resort routing
 	backoff int
 	steps   int // remaining successful turns; 1/8, 1/4, 1/2, then full weight
 }
 
 func applyServerOverloadCooldown(account *Account) {
+	applyOverloadWait(account, 0)
+}
+
+func applyOverloadWait(account *Account, hint time.Duration) {
 	if account == nil {
 		return
 	}
 	account.mu.Lock()
 	defer account.mu.Unlock()
-	account.coolOverloadLocked(time.Now())
+	now := time.Now()
+	account.coolOverloadLocked(now)
+	if until := now.Add(hint); hint > 0 && until.After(account.health.recovery.retryAt) {
+		account.health.recovery.retryAt = until
+		if until.After(account.OverloadUntil) {
+			account.OverloadUntil = until
+		}
+	}
+}
+
+func (a *Account) upstreamWait() time.Duration {
+	if a == nil {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return time.Until(a.health.recovery.retryAt)
 }
 
 func (a *Account) coolOverloadLocked(now time.Time) {
@@ -161,13 +182,14 @@ func (a *Account) completedCodexTurn(started time.Time) {
 
 // Observe upstream terminal events before translation. Successful HTTP
 // headers alone are not evidence: an SSE error can arrive after a 200.
-func (a *Account) observeCodexStreamOutcome(started time.Time, obj map[string]any, data []byte) {
+func (a *Account) observeCodexStreamOutcome(started time.Time, obj map[string]any, data []byte, headers http.Header) {
 	switch obj["type"] {
 	case "response.completed", "response.done":
 		a.completedCodexTurn(started)
 	case "error", "response.failed":
 		if isServerOverloadedError(data) {
-			applyServerOverloadCooldown(a)
+			hint, _ := overloadRetryHint(headers, data)
+			applyOverloadWait(a, hint)
 		}
 	}
 }
@@ -196,38 +218,44 @@ func serverOverloadRetryDelay(h http.Header, body []byte, retry int) time.Durati
 }
 
 func overloadRetryHint(h http.Header, body []byte) (time.Duration, bool) {
-	if delay, ok := parseRetryAfter(h); ok {
-		return delay, true
-	}
-	if delay, ok := parseRetryDuration(h.Get("Retry-After-Ms"), time.Millisecond); ok {
-		return delay, true
-	}
-	var envelope struct {
-		Error struct {
-			Headers map[string]any `json:"headers"`
-		} `json:"error"`
-		Response struct {
-			Error struct {
-				Headers map[string]any `json:"headers"`
-			} `json:"error"`
-		} `json:"response"`
-	}
-	if len(body) == 0 || json.Unmarshal(body, &envelope) != nil {
-		return 0, false
-	}
-	for _, echoed := range []map[string]any{envelope.Error.Headers, envelope.Response.Error.Headers} {
-		if raw, ok := echoed["retry-after"]; ok {
-			if delay, ok := parseRetryDuration(fmt.Sprint(raw), time.Second); ok {
-				return delay, true
-			}
+	// Never let a short proxy header override a longer upstream instruction.
+	longest, _ := parseRetryAfter(h)
+	consider := func(key string, raw any) {
+		var unit time.Duration
+		switch strings.ToLower(strings.ReplaceAll(key, "_", "-")) {
+		case "retry-after", "resets-in-seconds":
+			unit = time.Second
+		case "retry-after-ms":
+			unit = time.Millisecond
+		default:
+			return
 		}
-		if raw, ok := echoed["retry-after-ms"]; ok {
-			if delay, ok := parseRetryDuration(fmt.Sprint(raw), time.Millisecond); ok {
-				return delay, true
-			}
+		val := fmt.Sprint(raw)
+		if delay, ok := parseRetryDuration(val, unit); ok && delay > longest {
+			longest = delay
 		}
 	}
-	return 0, false
+	for key, values := range h {
+		for _, value := range values {
+			consider(key, value)
+		}
+	}
+	var envelope map[string]any
+	if len(body) > 0 && json.Unmarshal(body, &envelope) == nil {
+		detail, _ := envelope["error"].(map[string]any)
+		response, _ := envelope["response"].(map[string]any)
+		failed, _ := response["error"].(map[string]any)
+		for _, event := range []map[string]any{envelope, detail, failed} {
+			headers, _ := event["headers"].(map[string]any)
+			for key, value := range headers {
+				consider(key, value)
+			}
+			for key, value := range event {
+				consider(key, value)
+			}
+		}
+	}
+	return longest, longest > 0
 }
 
 func parseRetryDuration(raw string, unit time.Duration) (time.Duration, bool) {
