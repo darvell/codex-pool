@@ -73,7 +73,7 @@ func TestPublicModelCatalogs(t *testing.T) {
 			for _, row := range catalog.Data {
 				ids = append(ids, row.ID)
 			}
-			if len(ids) < 3 || !reflect.DeepEqual(ids[:3], []string{"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"}) {
+			if len(ids) < 3 || !reflect.DeepEqual(ids[:3], []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"}) {
 				t.Fatalf("unexpected order: %v", ids)
 			}
 			seen := make(map[string]bool)
@@ -146,7 +146,7 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 				if row.Updates == nil || *row.Updates {
 					t.Errorf("%s native=%t: Astra must explicitly disable effort updates", path, native)
 				}
-				if i > 1 || row.Visibility != "list" || !row.Supported || row.Lite != native {
+				if i != 0 || row.Visibility != "list" || !row.Supported || row.Lite != native {
 					t.Errorf("%s: unexpected row %d: %+v", path, i, row)
 				}
 			}
@@ -274,8 +274,8 @@ func TestCodexCatalogAudioCompatibility(t *testing.T) {
 			}
 			for index, row := range catalog.Models {
 				if row.Slug == id {
-					if index != 1 || catalog.Models[0].Slug != "gpt-6.2-sol" {
-						t.Errorf("expected %s directly after Sol, got index %d", id, index)
+					if index != 0 {
+						t.Errorf("expected %s first, got index %d", id, index)
 					}
 					if !reflect.DeepEqual(row.Modalities, tc.want) {
 						t.Errorf("input_modalities = %v, want %v", row.Modalities, tc.want)

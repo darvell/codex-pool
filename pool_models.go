@@ -267,9 +267,9 @@ func servePoolModels(w http.ResponseWriter, pools ...*poolState) {
 
 func modelCatalogRank(id string) int {
 	switch strings.ToLower(id) {
-	case "gpt-6.2-sol":
+	case astraSlug:
 		return 0
-	case "gpt-6.3-astra":
+	case "gpt-6.2-sol":
 		return 1
 	case "gpt-6.2-astra":
 		return 2
