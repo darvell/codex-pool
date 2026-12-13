@@ -42,6 +42,7 @@ const (
 )
 
 type accountHealth struct {
+	recovery   overloadRecovery
 	errorRate  float64
 	latency    float64 // seconds
 	hasLatency bool

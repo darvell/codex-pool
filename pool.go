@@ -49,7 +49,6 @@ const (
 	// whichever account is busiest; upstream queues requests per account under
 	// load, so piling onto one account slows every request routed to it.
 	proMaxRoutingWeight = 3
-	routingLoadScale    = 12
 )
 
 type Account struct {
@@ -496,8 +495,9 @@ type poolState struct {
 	convPin             map[string]string // conversation_id -> account ID
 	debug               bool
 	rr                  uint64
-	tierThreshold       float64 // secondary usage % at which we stop preferring a tier (default 0.50)
-	generation          uint64  // increments on every successful account/registry commit
+	routingCredit       map[string]float64 // fractional Codex assignments owed, protected by mu
+	tierThreshold       float64            // secondary usage % at which we stop preferring a tier (default 0.50)
+	generation          uint64             // increments on every successful account/registry commit
 }
 
 type poolSettings struct {
@@ -525,6 +525,7 @@ func (p *poolState) replace(accs []*Account) {
 	defer p.mu.Unlock()
 	p.accounts = accs
 	p.convPin = map[string]string{}
+	p.routingCredit = nil
 	p.rr = 0
 	p.generation++
 	p.antigravityModels.ReplaceAll(antigravityRegistryStateFromAccounts(accs))
@@ -584,6 +585,7 @@ func (p *poolState) replaceWithAntigravityRegistry(accs []*Account) error {
 		}
 	}
 	p.convPin = preservedPins
+	p.routingCredit = nil
 	p.rr = 0
 	p.generation++
 	p.antigravityModels.ReplaceAll(antigravityRegistryStateFromAccounts(accs))
@@ -825,6 +827,12 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 				priority = deferredProMax
 			}
 		}
+		if a.health.recovery.steps > 0 {
+			score /= float64(int(1) << a.health.recovery.steps)
+			if priority == preferredProMax {
+				priority = ordinaryAccount
+			}
+		}
 		if accountOverloadedLocked(a, now) {
 			priority = overloadedAccount
 		}
@@ -1039,13 +1047,14 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 
 	// Collect eligible accounts with their tier and score
 	type scoredAccount struct {
-		acc          *Account
-		tier         int
-		secondaryPct float64
-		score        float64
-		health       float64
-		proMax       bool
-		overBudget   bool
+		acc           *Account
+		tier          int
+		secondaryPct  float64
+		score         float64
+		health        float64
+		recoverySteps int
+		proMax        bool
+		overBudget    bool
 	}
 	var eligible []scoredAccount
 	var rateLimited []scoredAccount
@@ -1099,6 +1108,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		}
 		tier := accountTier(a.Type, a.PlanType)
 		health := healthFactorLocked(a, now)
+		recoverySteps := a.health.recovery.steps
 		score := scoreAccountLocked(a, now) * health
 		proMax := accountType == AccountTypeCodex && normalizeCodexPlanType(a.PlanType) == codexPlanProMax
 		overBudget := proMax && proMaxOverBudgetLocked(a, now)
@@ -1106,7 +1116,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		a.mu.Unlock()
 		// Prefer less-loaded accounts
 		score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
-		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, health: health, proMax: proMax, overBudget: overBudget}
+		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, health: health, recoverySteps: recoverySteps, proMax: proMax, overBudget: overBudget}
 		if isOverloaded {
 			overloaded = append(overloaded, sa)
 			continue
@@ -1158,12 +1168,50 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			return selected
 		}
 
+		// Smooth weighted rotation: accrue each account's fraction of one
+		// assignment, then charge the winner one. Excluded accounts
+		// earn no credit to spend in a burst when they rejoin.
+		chooseLoadWeighted := func(candidates []*scoredAccount) *Account {
+			if p.routingCredit == nil {
+				p.routingCredit = make(map[string]float64)
+			}
+			weights := make([]float64, len(candidates))
+			var total float64
+			for i, candidate := range candidates {
+				base := ordinaryRoutingWeight
+				if candidate.proMax {
+					base = proMaxRoutingWeight
+				} else if candidate.acc.CyberAccess {
+					base = cyberAccessRoutingWeight
+				}
+				load := max(0, float64(atomic.LoadInt64(&candidate.acc.Inflight)))
+				weights[i] = float64(base) * candidate.health / ((1 + load) * float64(int(1)<<candidate.recoverySteps))
+				total += weights[i]
+			}
+			var winner *Account
+			for i, candidate := range candidates {
+				a := candidate.acc
+				p.routingCredit[a.ID] += weights[i] / total
+				if winner == nil || p.routingCredit[a.ID] > p.routingCredit[winner.ID] || (p.routingCredit[a.ID] == p.routingCredit[winner.ID] && a.ID < winner.ID) {
+					winner = a
+				}
+			}
+			p.routingCredit[winner.ID]--
+			p.rr++
+			return winner
+		}
+
 		choose := func(candidates []*scoredAccount) *Account {
 			selected := best(candidates)
 			if selected == nil {
 				return nil
 			}
 			if accountType == AccountTypeCodex {
+				for _, candidate := range candidates {
+					if candidate.recoverySteps > 0 {
+						return chooseLoadWeighted(candidates)
+					}
+				}
 				minimumCompetitiveScore := selected.score - competitiveRoutingScoreWindow
 				competitive := make([]*scoredAccount, 0, len(candidates))
 				for _, candidate := range candidates {
@@ -1201,45 +1249,20 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			return selected.acc
 		}
 
-		// chooseLoadWeighted rotates through candidates in proportion to their
-		// plan weight divided by current load. Rotation uses the shared counter,
-		// so over consecutive selections each account receives its exact share.
-		chooseLoadWeighted := func(candidates []*scoredAccount) *Account {
-			sort.Slice(candidates, func(i, j int) bool {
-				return candidates[i].acc.ID < candidates[j].acc.ID
-			})
-			weights := make([]int, len(candidates))
-			total := 0
-			for i, candidate := range candidates {
-				base := ordinaryRoutingWeight
-				if candidate.proMax {
-					base = proMaxRoutingWeight
-				} else if candidate.acc.CyberAccess {
-					base = cyberAccessRoutingWeight
-				}
-				load := atomic.LoadInt64(&candidate.acc.Inflight)
-				if load < 0 {
-					load = 0
-				}
-				weight := int(float64(base*routingLoadScale) * candidate.health / float64(1+load))
-				if weight < 1 {
-					weight = 1
-				}
-				weights[i] = weight
-				total += weight
-			}
-			slot := int(p.rr % uint64(total))
-			p.rr++
-			for i, weight := range weights {
-				if slot < weight {
-					return candidates[i].acc
-				}
-				slot -= weight
-			}
-			return candidates[len(candidates)-1].acc
-		}
-
 		if len(proMaxAny) > 0 {
+			// Hand a paced conversation to another healthy Pro Max before
+			// considering other plans. Never force traffic onto a probe.
+			if pacedPin != nil {
+				var healthy []*scoredAccount
+				for _, candidate := range proMaxAny {
+					if candidate.recoverySteps == 0 {
+						healthy = append(healthy, candidate)
+					}
+				}
+				if len(healthy) > 0 {
+					return chooseLoadWeighted(healthy)
+				}
+			}
 			return chooseLoadWeighted(tier1Any)
 		}
 

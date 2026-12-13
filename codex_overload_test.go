@@ -141,6 +141,12 @@ func TestCodexWSOverloadAfterOutput(t *testing.T) {
 	}
 	errorFrame := read()
 	assertRetryableShed(t, errorFrame)
+	if !accountCooling(acc) {
+		t.Fatal("partial output followed by overload did not cool the account")
+	}
+	acc.mu.Lock()
+	acc.OverloadUntil = time.Now().Add(-time.Second)
+	acc.mu.Unlock()
 	if string(rawJSONField(errorFrame, "status")) != "503" {
 		t.Fatalf("bare WebSocket error has no retryable status: %s", errorFrame)
 	}
@@ -153,6 +159,12 @@ func TestCodexWSOverloadAfterOutput(t *testing.T) {
 	send()
 	if next := read(); !bytes.Contains(next, []byte("resp_next")) {
 		t.Fatalf("next turn on the same socket failed: %s", next)
+	}
+	acc.mu.Lock()
+	steps := acc.health.recovery.steps
+	acc.mu.Unlock()
+	if steps != 2 {
+		t.Fatalf("successful WebSocket turn left %d recovery steps, want 2", steps)
 	}
 	send()
 	assertRetryableShed(t, read())

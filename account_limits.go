@@ -113,16 +113,63 @@ const (
 	maxOverloadRetryDelay = 8 * time.Second
 )
 
+// The cooldown is a preference, not a hard block. Count a concurrent wave
+// only once. If a probe sheds again, back off 2, 4, then 8 minutes.
+type overloadRecovery struct {
+	backoff int
+	steps   int // remaining successful turns; 1/8, 1/4, 1/2, then full weight
+}
+
 func applyServerOverloadCooldown(account *Account) {
 	if account == nil {
 		return
 	}
-	until := time.Now().Add(serverOverloadCooldown)
 	account.mu.Lock()
-	if account.OverloadUntil.Before(until) {
-		account.OverloadUntil = until
+	defer account.mu.Unlock()
+	account.coolOverloadLocked(time.Now())
+}
+
+func (a *Account) coolOverloadLocked(now time.Time) {
+	if a.OverloadUntil.After(now) {
+		return
 	}
-	account.mu.Unlock()
+	r := &a.health.recovery
+	if r.steps > 0 {
+		r.backoff = min(r.backoff+1, 2)
+	}
+	r.steps = 3
+	a.OverloadUntil = now.Add(serverOverloadCooldown << r.backoff)
+}
+
+// Don't let old in-flight work, a 200 preamble, or an idle timer certify
+// recovery. Only completed turns dispatched after the last cooldown count.
+func (a *Account) completedCodexTurn(started time.Time) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r := &a.health.recovery
+	if r.steps == 0 || started.Before(a.OverloadUntil) {
+		return
+	}
+	r.steps--
+	if r.steps == 0 {
+		r.backoff = 0
+	}
+}
+
+// Observe upstream terminal events before translation. Successful HTTP
+// headers alone are not evidence: an SSE error can arrive after a 200.
+func (a *Account) observeCodexStreamOutcome(started time.Time, obj map[string]any, data []byte) {
+	switch obj["type"] {
+	case "response.completed", "response.done":
+		a.completedCodexTurn(started)
+	case "error", "response.failed":
+		if isServerOverloadedError(data) {
+			applyServerOverloadCooldown(a)
+		}
+	}
 }
 
 // serverOverloadRetryDelay paces a retry after a capacity shed. The

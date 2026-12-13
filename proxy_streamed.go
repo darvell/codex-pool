@@ -346,6 +346,9 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 				}
 				obj = arr[0]
 			}
+			if accountType == AccountTypeCodex {
+				acc.observeCodexStreamOutcome(attemptStart, obj, data)
+			}
 			ru := provider.ParseUsage(obj)
 			if ru == nil {
 				return

@@ -716,6 +716,7 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 				turn.overloadRetries++
 				return []byte{}, &overloadPendingErr{turn: turn, count: count, frame: data}
 			}
+			applyServerOverloadCooldown(s.activeAccount)
 			s.failTurn(turn, "overload")
 		}
 		if s.session != nil {
@@ -960,6 +961,7 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 	for i, turn := range s.turns {
 		if turn == done {
 			if turn.completedOK {
+				turn.account.completedCodexTurn(turn.sentAt)
 				if turn.responseID != "" && turn.astraEffort.selected != "" {
 					if s.astraOverrides == nil {
 						s.astraOverrides = make(map[string]astraEffortOverride)
@@ -1313,7 +1315,7 @@ func (s *codexRelayState) recordOverload(account *Account) int {
 // The caller holds turnMu.
 func (s *codexRelayState) overloadAction(pending *overloadPendingErr) overloadAction {
 	hint, _ := overloadRetryHint(nil, pending.frame)
-	if pending.count > 1 || accountOverloaded(s.activeAccount) || hint > maxOverloadRetryDelay {
+	if pending.count > 1 || s.activeAccount.recoveringOverload() || hint > maxOverloadRetryDelay {
 		return overloadMove
 	}
 	context := overloadContextWebsocket
