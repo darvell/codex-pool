@@ -391,6 +391,7 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 	if maxBytes <= 0 {
 		return nil, errResponsesSpoolTooLarge
 	}
+	staged, _ := r.(*os.File)
 	if opts.ctx != nil {
 		r = &contextReader{ctx: opts.ctx, r: r}
 	}
@@ -407,7 +408,8 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 	store := false
 	stream := false
 	var reasoningRaw, serviceTierRaw json.RawMessage
-	var suffixEffort, suffixTier string
+	var suffixEffort, suffixTier, updatedEffort string
+	var deferredInput io.Reader
 	writeField := func(key string, fn func() error) error {
 		if wrote {
 			if _, x := io.WriteString(bw, ","); x != nil {
@@ -572,8 +574,29 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 		case "input":
 			if opts.passthrough {
 				x = writeField(key, func() error { return lex.copyFilteredArray(bw) })
+			} else if !seenKeys["model"] {
+				// The model decides whether to promote effort updates. Reuse the
+				// staged upload rather than storing a second copy of a large input.
+				if staged != nil {
+					var start int64
+					start, x = staged.Seek(0, io.SeekCurrent)
+					start -= int64(lex.r.Buffered())
+					if x == nil {
+						x = lex.copyValue(io.Discard)
+					}
+					if x == nil {
+						deferredInput = io.NewSectionReader(staged, start, maxBytes)
+					}
+				} else {
+					var f *os.File
+					f, _, x = lex.spoolValueType()
+					if f != nil {
+						defer closeAndRemoveTemp(f)
+						deferredInput = io.NewSectionReader(f, 0, maxBytes)
+					}
+				}
 			} else {
-				x = writeField(key, func() error { return lex.copyResponsesInput(bw) })
+				x = writeField(key, func() error { return lex.copyResponsesInput(bw, res.Model, &updatedEffort) })
 			}
 		case "tool_choice":
 			f, keep, z := lex.spoolValueAndCheckMCP()
@@ -599,7 +622,15 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 		}
 	}
 	if !opts.passthrough {
-		if len(reasoningRaw) > 0 || suffixEffort != "" {
+		if deferredInput != nil {
+			if opts.ctx != nil {
+				deferredInput = &contextReader{ctx: opts.ctx, r: deferredInput}
+			}
+			if e = writeField("input", func() error { return newJSONLex(deferredInput).copyResponsesInput(bw, res.Model, &updatedEffort) }); e != nil {
+				return nil, e
+			}
+		}
+		if len(reasoningRaw) > 0 || suffixEffort != "" || updatedEffort != "" {
 			var reasoningValue any
 			if len(reasoningRaw) > 0 {
 				if e = decodeResponsesControl(reasoningRaw, &reasoningValue); e != nil {
@@ -616,6 +647,13 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 				}
 				reasoning["effort"] = suffixEffort
 				reasoningValue = reasoning
+			}
+			if updatedEffort != "" {
+				if reasoning == nil {
+					reasoning = make(map[string]any)
+					reasoningValue = reasoning
+				}
+				reasoning["effort"] = updatedEffort
 			}
 			resolveCodexEffort(reasoning, opts.effortLimit)
 			encoded, marshalErr := json.Marshal(reasoningValue)
@@ -801,7 +839,10 @@ func (l *jsonLex) copyToolsArray(out io.Writer, prepareSchema bool) error {
 	}
 }
 
-func (l *jsonLex) copyResponsesInput(out io.Writer) error {
+func (l *jsonLex) copyResponsesInput(out io.Writer, model string, effort *string) error {
+	if !strings.EqualFold(model, astraSlug) {
+		effort = nil
+	}
 	b, e := l.nonspace()
 	if e != nil {
 		return e
@@ -825,7 +866,7 @@ func (l *jsonLex) copyResponsesInput(out io.Writer) error {
 	if e = writeByte(out, '['); e != nil {
 		return e
 	}
-	return l.copyFilteredArrayAfterOpen(out)
+	return l.copyFilteredArrayAfterOpen(out, effort)
 }
 func (l *jsonLex) copyFilteredArray(out io.Writer) error {
 	b, e := l.nonspace()
@@ -841,9 +882,9 @@ func (l *jsonLex) copyFilteredArray(out io.Writer) error {
 	if e = writeByte(out, '['); e != nil {
 		return e
 	}
-	return l.copyFilteredArrayAfterOpen(out)
+	return l.copyFilteredArrayAfterOpen(out, nil)
 }
-func (l *jsonLex) copyFilteredArrayAfterOpen(out io.Writer) error {
+func (l *jsonLex) copyFilteredArrayAfterOpen(out io.Writer, effort *string) error {
 	wrote := false
 	first := true
 	for {
@@ -866,9 +907,19 @@ func (l *jsonLex) copyFilteredArrayAfterOpen(out io.Writer) error {
 		if e = l.r.UnreadByte(); e != nil {
 			return e
 		}
-		f, keep, e := l.spoolValueAndCheckMCP()
+		f, typ, e := l.spoolValueType()
 		if e != nil {
 			return e
+		}
+		keep := keepResponsesItem(typ)
+		if effort != nil && typ == "configuration_update" {
+			var item map[string]any
+			if json.NewDecoder(io.NewSectionReader(f, 0, contextRequestLimit)).Decode(&item) == nil {
+				if selected := codexEffortUpdate(item); selected != "" {
+					*effort = selected
+					keep = false
+				}
+			}
 		}
 		if keep {
 			if wrote {
@@ -895,8 +946,12 @@ func (l *jsonLex) copyFilteredArrayAfterOpen(out io.Writer) error {
 }
 func (l *jsonLex) spoolValueAndCheckMCP() (*os.File, bool, error) {
 	f, typ, err := l.spoolValueType()
+	return f, keepResponsesItem(typ), err
+}
+
+func keepResponsesItem(typ string) bool {
 	typ = strings.TrimSpace(typ)
-	return f, typ != hostedMCPToolType && !isHostedMCPItemType(typ), err
+	return typ != hostedMCPToolType && !isHostedMCPItemType(typ)
 }
 
 func (l *jsonLex) spoolValueType() (*os.File, string, error) {

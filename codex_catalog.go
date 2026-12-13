@@ -181,6 +181,11 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 		return modelCatalogRank(models[i]["slug"].(string)) < modelCatalogRank(models[j]["slug"].(string))
 	})
 	for priority, row := range models {
+		// Codex otherwise pins the initial effort and appends updates to input.
+		// Astra can reject Persistent (disabled) there on every future replay.
+		if row["slug"] == astraSlug {
+			row["supports_reasoning_effort_updates"] = false
+		}
 		row["priority"] = priority
 	}
 	catalog["models"], _ = json.Marshal(models)

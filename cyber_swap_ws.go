@@ -306,6 +306,7 @@ type codexRelayTurn struct {
 	hasPrevID   bool
 	collector   codexToolReplayCollector
 	completedOK bool
+	astraEffort astraEffortOverride
 
 	// sentAt marks when the request last went upstream, so the first reply
 	// yields the account's time to first response.
@@ -361,6 +362,7 @@ type codexRelayState struct {
 	activeConversationID string
 	clientName           string
 	recordedResponses    map[string]struct{}
+	astraOverrides       map[string]astraEffortOverride
 	clientClosing        bool
 	upstreamClosing      bool
 
@@ -802,6 +804,10 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 			}
 		}
 	}
+	data, override, err := s.prepareAstraEffort(data)
+	if err != nil {
+		return nil, err
+	}
 	data = applyEffortCapToJSONFrame(s.h, s.opts.ReqID, s.opts.UserID, s.opts.ClientIP, data)
 	filtered, changed, err := filterHostedMCPRequestJSON(data)
 	if err != nil {
@@ -833,6 +839,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		conversationID: conversationID,
 		account:        s.activeAccount,
 		inputItems:     extractInputItems(data),
+		astraEffort:    override,
 		hasPrevID:      hasPreviousResponseID(data),
 		sentAt:         time.Now(),
 		attempt:        s.h.requestTracker().begin(s.clientName, data, nil, conversationID),
@@ -953,6 +960,12 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 	for i, turn := range s.turns {
 		if turn == done {
 			if turn.completedOK {
+				if turn.responseID != "" && turn.astraEffort.selected != "" {
+					if s.astraOverrides == nil {
+						s.astraOverrides = make(map[string]astraEffortOverride)
+					}
+					s.astraOverrides[turn.responseID] = turn.astraEffort
+				}
 				s.recordHistory(turn)
 			}
 			if turn.failReason != "" {

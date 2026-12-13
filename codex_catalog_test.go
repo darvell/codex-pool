@@ -117,17 +117,18 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 		for _, native := range []bool{false, true} {
 			account.codexCatalog = nil
 			if native {
-				account.codexCatalog = &nativeCodexCatalog{version: "0.177.1", rows: json.RawMessage(`[{"slug":"gpt-6.3-astra","visibility":"hide","supported_in_api":false,"use_responses_lite":true,"context_window":272000},{"slug":"gpt-6.3-astra"}]`)}
+				account.codexCatalog = &nativeCodexCatalog{version: "0.177.1", rows: json.RawMessage(`[{"slug":"gpt-6.3-astra","visibility":"hide","supported_in_api":false,"use_responses_lite":true,"supports_reasoning_effort_updates":true,"context_window":272000},{"slug":"gpt-6.3-astra"}]`)}
 			}
 			rr := httptest.NewRecorder()
 			h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path+"?client_version=0.177.1", nil))
 			var result struct {
 				Models []struct {
 					Slug, Visibility string
-					Supported        bool `json:"supported_in_api"`
-					Lite             bool `json:"use_responses_lite"`
-					Context          int  `json:"context_window"`
-					MaxContext       int  `json:"max_context_window"`
+					Supported        bool  `json:"supported_in_api"`
+					Lite             bool  `json:"use_responses_lite"`
+					Updates          *bool `json:"supports_reasoning_effort_updates"`
+					Context          int   `json:"context_window"`
+					MaxContext       int   `json:"max_context_window"`
 				}
 			}
 			if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil {
@@ -141,6 +142,9 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 				count++
 				if row.Context != 872000 || row.MaxContext != 872000 {
 					t.Errorf("%s native=%t: Astra context=%d max=%d", path, native, row.Context, row.MaxContext)
+				}
+				if row.Updates == nil || *row.Updates {
+					t.Errorf("%s native=%t: Astra must explicitly disable effort updates", path, native)
 				}
 				if i > 1 || row.Visibility != "list" || !row.Supported || row.Lite != native {
 					t.Errorf("%s: unexpected row %d: %+v", path, i, row)
