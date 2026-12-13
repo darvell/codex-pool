@@ -344,6 +344,7 @@ func (h *proxyHandler) proxyPassthroughWebSocket(
 		Debug:                       h.cfg.debug.Load(),
 	}
 	if providerType == AccountTypeCodex {
+		relayOpts.Transport = h.transport
 		relayOpts.TransformUpstreamMessage = func(data []byte) ([]byte, error) {
 			filtered, drop, _ := filterHostedMCPResponseJSON(data)
 			if drop {
@@ -391,6 +392,7 @@ func (h *proxyHandler) proxyPassthroughWebSocket(
 //  2. Accept the client WS upgrade with the negotiated subprotocol.
 //  3. Relay messages bidirectionally until either side closes.
 type webSocketRelayOptions struct {
+	Transport                   http.RoundTripper
 	IdleTimeout                 time.Duration
 	FirstByteTimeout            time.Duration
 	DownstreamHeartbeatInterval time.Duration
@@ -435,7 +437,7 @@ func relayWebSocket(
 
 	wsURL := *upstreamURL
 	dialCtx, disarmDial := beginFirstByteDeadline(ctx, opts.FirstByteTimeout)
-	upstreamConn, upstreamResp, _, err := dialUpstreamWebSocket(dialCtx, &wsURL, upstreamHeaders, clientReq.Header, opts.ReadLimit, opts.CompressionEnabled)
+	upstreamConn, upstreamResp, _, err := dialUpstreamWebSocket(dialCtx, opts.Transport, &wsURL, upstreamHeaders, clientReq.Header, opts.ReadLimit, opts.CompressionEnabled)
 	if disarmDial() || errors.Is(err, errUpstreamFirstByteTimeout) || errors.Is(context.Cause(dialCtx), errUpstreamFirstByteTimeout) {
 		if upstreamConn != nil {
 			upstreamConn.CloseNow()

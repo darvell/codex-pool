@@ -146,25 +146,8 @@ func main() {
 	}
 	antigravityTransport := cloneAntigravityHTTP11Transport(standardTransport)
 
-	// Anthropic traffic defaults to the Node.js 24.x uTLS profile used by Claude
-	// Code. Other providers retain their existing transports.
-	var transport http.RoundTripper = newBunHybridTransport(standardTransport)
-	switch strings.ToLower(os.Getenv("CODEX_TLS_FINGERPRINT")) {
-	case "rustls":
-		transport = newRustlsHybridTransport(standardTransport)
-		log.Printf("codex rustls/uTLS hybrid transport enabled")
-	case "off", "go", "standard":
-		transport = standardTransport
-		log.Printf("standard Go TLS transport enabled")
-	case "bun":
-		transport = newBunHybridTransport(standardTransport)
-		log.Printf("Node.js/uTLS hybrid transport enabled (Anthropic traffic only)")
-	case "bun-all":
-		transport = createBunTransport()
-		log.Printf("Node.js/uTLS transport enabled (all traffic)")
-	default:
-		log.Printf("Node.js/uTLS hybrid transport enabled by default (Anthropic traffic only)")
-	}
+	mode := strings.ToLower(strings.TrimSpace(os.Getenv("CODEX_TLS_FINGERPRINT")))
+	transport := providerTransport(mode, cfg, standardTransport)
 
 	if anthropicProxy := os.Getenv("CODEX_ANTHROPIC_PROXY_URL"); anthropicProxy != "" {
 		proxyURL, err := url.Parse(anthropicProxy)
@@ -196,6 +179,10 @@ func main() {
 		MaxIdleConnsPerHost:   10,
 	}
 	_ = http2.ConfigureTransport(refreshTransport)
+	var refresh http.RoundTripper = refreshTransport
+	if useCodexRustls(mode) {
+		refresh = newRustlsHybridTransport(refreshTransport, &rustlsDialer{}, cfg.refreshBase, mustParse(CodexOAuthTokenURL))
+	}
 	if cfg.refreshProxyURL != "" {
 		log.Printf("ignoring refresh_proxy_url; token refreshes always use direct server egress")
 	}
@@ -273,7 +260,7 @@ func main() {
 		cfg:                  cfg,
 		transport:            newUpstreamTransport(transport, cfg.maxInMemoryBodyBytes),
 		antigravityTransport: newUpstreamTransport(antigravityTransport, cfg.maxInMemoryBodyBytes),
-		refreshTransport:     refreshTransport,
+		refreshTransport:     refresh,
 		pool:                 pool,
 		poolUsers:            poolUsers,
 		passport:             passport,

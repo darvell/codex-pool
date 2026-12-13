@@ -40,7 +40,7 @@ func TestAuditWebSocketHandshakeStatus(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }))
 	defer upstream.Close()
 	base, _ := url.Parse(upstream.URL)
-	_, resp, _, err := dialUpstreamWebSocket(context.Background(), base, nil, nil, 1024, false)
+	_, resp, _, err := dialUpstreamWebSocket(context.Background(), nil, base, nil, nil, 1024, false)
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close()
 	}

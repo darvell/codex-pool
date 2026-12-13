@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
-	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
@@ -150,69 +148,9 @@ func (d *bunDialer) DialTLSContext(ctx context.Context, network, addr string) (n
 		addr = net.JoinHostPort(host, port)
 	}
 
-	var rawConn net.Conn
-
-	if d.proxyURL != nil {
-		// Connect through HTTP CONNECT proxy
-		proxyAddr := d.proxyURL.Host
-		if d.proxyURL.Port() == "" {
-			port := "80"
-			if d.proxyURL.Scheme == "https" {
-				port = "443"
-			}
-			proxyAddr = net.JoinHostPort(d.proxyURL.Hostname(), port)
-		}
-		proxyConn, err := d.dialer.DialContext(ctx, "tcp", proxyAddr)
-		if err != nil {
-			return nil, fmt.Errorf("dial proxy: %w", err)
-		}
-		if d.proxyURL.Scheme == "https" {
-			tlsProxyConn := tls.Client(proxyConn, &tls.Config{
-				ServerName: d.proxyURL.Hostname(),
-				MinVersion: tls.VersionTLS12,
-			})
-			if err := tlsProxyConn.HandshakeContext(ctx); err != nil {
-				proxyConn.Close()
-				return nil, fmt.Errorf("TLS handshake with proxy: %w", err)
-			}
-			proxyConn = tlsProxyConn
-		}
-
-		// Send CONNECT request
-		connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", addr, addr)
-		if d.proxyURL.User != nil {
-			auth := d.proxyURL.User.Username()
-			if pass, ok := d.proxyURL.User.Password(); ok {
-				auth += ":" + pass
-			}
-			connectReq += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(auth)) + "\r\n"
-		}
-		connectReq += "\r\n"
-
-		if _, err := proxyConn.Write([]byte(connectReq)); err != nil {
-			proxyConn.Close()
-			return nil, fmt.Errorf("write CONNECT: %w", err)
-		}
-
-		// Read CONNECT response
-		br := bufio.NewReader(proxyConn)
-		resp, err := http.ReadResponse(br, nil)
-		if err != nil {
-			proxyConn.Close()
-			return nil, fmt.Errorf("read CONNECT response: %w", err)
-		}
-		if resp.StatusCode != 200 {
-			proxyConn.Close()
-			return nil, fmt.Errorf("CONNECT failed: %s", resp.Status)
-		}
-
-		rawConn = proxyConn
-	} else {
-		// Direct connection
-		rawConn, err = d.dialer.DialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
+	rawConn, err := dialUpstreamTCP(ctx, d.dialer, d.proxyURL, network, addr)
+	if err != nil {
+		return nil, err
 	}
 
 	// Do TLS handshake with Bun fingerprint

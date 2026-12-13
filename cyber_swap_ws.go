@@ -127,7 +127,7 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 	dialCtx, disarmDial := beginFirstByteDeadline(ctx, opts.FirstByteTimeout)
 	initialHeaders := cloneHeader(opts.InitialUpstreamHeaders)
 	scopeCodexDeviceHeaders(initialHeaders, opts.InitialAccount, opts.UserID)
-	upstreamConn, upstreamResp, subprotocols, err := dialUpstreamWebSocket(dialCtx, opts.InitialOutURL, initialHeaders, clientReq.Header, opts.ReadLimit, opts.CompressionEnabled)
+	upstreamConn, upstreamResp, subprotocols, err := dialUpstreamWebSocket(dialCtx, h.transport, opts.InitialOutURL, initialHeaders, clientReq.Header, opts.ReadLimit, opts.CompressionEnabled)
 	if disarmDial() || errors.Is(err, errUpstreamFirstByteTimeout) || errors.Is(context.Cause(dialCtx), errUpstreamFirstByteTimeout) {
 		if upstreamConn != nil {
 			upstreamConn.CloseNow()
@@ -1885,7 +1885,7 @@ func (h *proxyHandler) dialSwappedUpstream(
 	scopeCodexDeviceHeaders(tmpReq.Header, acc, opts.UserID)
 
 	dialCtx, disarm := beginFirstByteDeadline(ctx, opts.FirstByteTimeout)
-	conn, resp, _, err := dialUpstreamWebSocketWithSubprotocols(dialCtx, opts.InitialOutURL, tmpReq.Header, subprotocols, opts.ReadLimit, opts.CompressionEnabled)
+	conn, resp, _, err := dialUpstreamWebSocketWithSubprotocols(dialCtx, h.transport, opts.InitialOutURL, tmpReq.Header, subprotocols, opts.ReadLimit, opts.CompressionEnabled)
 	if disarm() || errors.Is(err, errUpstreamFirstByteTimeout) || errors.Is(context.Cause(dialCtx), errUpstreamFirstByteTimeout) {
 		if conn != nil {
 			conn.CloseNow()
@@ -1903,6 +1903,7 @@ func (h *proxyHandler) dialSwappedUpstream(
 // client request, and applies the configured read limit.
 func dialUpstreamWebSocket(
 	ctx context.Context,
+	transport http.RoundTripper,
 	upstreamURL *url.URL,
 	upstreamHeaders http.Header,
 	clientHeaders http.Header,
@@ -1910,12 +1911,13 @@ func dialUpstreamWebSocket(
 	compressionEnabled bool,
 ) (*websocket.Conn, *http.Response, []string, error) {
 	subprotocols := extractWebSocketSubprotocols(clientHeaders)
-	conn, resp, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, upstreamURL, upstreamHeaders, subprotocols, readLimit, compressionEnabled)
+	conn, resp, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, transport, upstreamURL, upstreamHeaders, subprotocols, readLimit, compressionEnabled)
 	return conn, resp, subprotocols, err
 }
 
 func dialUpstreamWebSocketWithSubprotocols(
 	ctx context.Context,
+	transport http.RoundTripper,
 	upstreamURL *url.URL,
 	upstreamHeaders http.Header,
 	subprotocols []string,
@@ -1945,6 +1947,10 @@ func dialUpstreamWebSocketWithSubprotocols(
 	dialOpts := &websocket.DialOptions{
 		HTTPHeader:   dialHeaders,
 		Subprotocols: subprotocols,
+	}
+	// Plain ws has no TLS profile and may use an independent HTTP bridge.
+	if wsURL.Scheme == "wss" && transport != nil {
+		dialOpts.HTTPClient = &http.Client{Transport: transport}
 	}
 	if compressionEnabled {
 		dialOpts.CompressionMode = websocket.CompressionNoContextTakeover

@@ -675,7 +675,7 @@ func TestReplaceTurnUpstreamRefusesDeltaWithoutHistory(t *testing.T) {
 	provider.SetAuthHeaders(authReq, account)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, upURL, authReq.Header, nil, 1<<20, false)
+	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, h.transport, upURL, authReq.Header, nil, 1<<20, false)
 	if err != nil {
 		t.Fatalf("dial initial upstream: %v", err)
 	}
@@ -746,7 +746,7 @@ func TestReplaceTurnUpstreamReplaysHistoryOnSameAccount(t *testing.T) {
 	provider.SetAuthHeaders(authReq, account)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, upURL, authReq.Header, nil, 1<<20, false)
+	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, h.transport, upURL, authReq.Header, nil, 1<<20, false)
 	if err != nil {
 		t.Fatalf("dial initial upstream: %v", err)
 	}
@@ -847,7 +847,7 @@ func TestReplaceTurnUpstreamRefusesContextToolDeltaEvenWithHistory(t *testing.T)
 	provider.SetAuthHeaders(authReq, account)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, upURL, authReq.Header, nil, 1<<20, false)
+	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, h.transport, upURL, authReq.Header, nil, 1<<20, false)
 	if err != nil {
 		t.Fatalf("dial initial upstream: %v", err)
 	}
@@ -923,7 +923,7 @@ func TestReplaceTurnUpstreamForwardsContextBodyWithoutPreviousID(t *testing.T) {
 	provider.SetAuthHeaders(authReq, account)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, upURL, authReq.Header, nil, 1<<20, false)
+	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, h.transport, upURL, authReq.Header, nil, 1<<20, false)
 	if err != nil {
 		t.Fatalf("dial initial upstream: %v", err)
 	}
@@ -1001,7 +1001,7 @@ func TestDoSwapRefusesContextToolDelta(t *testing.T) {
 	provider.SetAuthHeaders(authReq, from)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, upURL, authReq.Header, nil, 1<<20, false)
+	initialConn, _, _, err := dialUpstreamWebSocketWithSubprotocols(ctx, h.transport, upURL, authReq.Header, nil, 1<<20, false)
 	if err != nil {
 		t.Fatalf("dial initial upstream: %v", err)
 	}

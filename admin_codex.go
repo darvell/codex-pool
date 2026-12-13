@@ -208,7 +208,7 @@ func (h *proxyHandler) handleCodexExchange(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Exchange code for tokens
-	tokens, err := codexExchangeCode(code, verifier)
+	tokens, err := codexExchangeCode(h.refreshTransport, code, verifier)
 	if err != nil {
 		log.Printf("Codex token exchange failed: %v", err)
 		respondJSONError(w, http.StatusInternalServerError, "token exchange failed: "+err.Error())
@@ -241,7 +241,7 @@ func (h *proxyHandler) handleCodexExchange(w http.ResponseWriter, r *http.Reques
 }
 
 // codexExchangeCode exchanges an authorization code for tokens
-func codexExchangeCode(code, verifier string) (*CodexTokenResponse, error) {
+func codexExchangeCode(transport http.RoundTripper, code, verifier string) (*CodexTokenResponse, error) {
 	data := url.Values{}
 	data.Set("grant_type", "authorization_code")
 	data.Set("client_id", CodexOAuthClientID)
@@ -257,7 +257,7 @@ func codexExchangeCode(code, verifier string) (*CodexTokenResponse, error) {
 	req.Header.Set("Accept", "application/json")
 	applyCodexClientIdentity(req.Header)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := transport.RoundTrip(req)
 	if err != nil {
 		return nil, err
 	}

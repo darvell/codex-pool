@@ -163,6 +163,21 @@ Relays that are not Codex Responses still rebuild a covering transcript from his
 
 Environment variable `PROXY_MAX_INMEM_BODY_BYTES` controls the ordinary replay buffer ceiling. Default is 16777216 (16 MiB). Large `/v1/responses` requests use bounded temporary files instead: `PROXY_MAX_WIRE_BODY_BYTES` limits compressed/on-wire bytes and `PROXY_MAX_SPOOL_BODY_BYTES` independently limits decoded JSON (both default to 1073741824, 1 GiB); transformed output has 1 MiB of fixed headroom. `PROXY_RESPONSES_BODY_TIMEOUT_SECONDS` bounds upload/decompression time (default 120 seconds). Zstd decoding uses one worker and a 64 MiB maximum window, so frames requiring larger windows are rejected as resource admission even when their decoded byte count would fit. Disk-backed pooled Responses currently require `stream=true`; every decoded request that fits the RAM ceiling returns to the existing buffered retry/aggregation path. `/v1/responses/compact` retains its dedicated buffered validation path. Oversized model routes needing provider-specific whole-object transforms are rejected rather than forwarded in the wrong shape. See [Oversized Responses HTTP replay](docs/responses-replay.md) for architecture, limits, deployment guidance, and production uncertainties.
 
+### Codex upstream TLS
+
+The default and `CODEX_TLS_FINGERPRINT=rustls` use a Go uTLS ClientHello modeled on rustls, not a Rust runtime. Codex Responses, compaction, usage, and Realtime use an HTTP/2 pool with idle probes. Only a pre-request ALPN mismatch selects HTTP/1.1. WebSockets use a separate HTTP/1.1 Upgrade connection without ALPN, including passthrough and reconnects. OAuth exchange and refresh use the profile over direct egress, never `CODEX_PROXY_URL`. Anthropic keeps its Node.js profile. `CODEX_TLS_FINGERPRINT=bun` restores the previous Anthropic-only default; `standard` disables both profiles. Changes take effect at startup.
+
+Fresh connections measured on `https://kittens.sh/api/all` against rustls 0.23.46 (aws-lc-rs 1.18.1) and reqwest 0.12.28, matching the versions in Codex CLI 0.173.0:
+
+| ClientHello | JA4 (both clients) | Bytes |
+| --- | --- | ---: |
+| HTTP (`h2`, `http/1.1`) | `t13d1011h2_61a7ad8aa9b6_0d308c48d2a3` | 1480 |
+| WebSocket TLS (no ALPN) | `t13d101000_61a7ad8aa9b6_0d308c48d2a3` | 1462 |
+
+Extension order varies, so JA3 is not stable. These are fresh TLS handshakes, not resumed sessions or a claim of matching HTTP/2 framing. The Go HTTP/2 client retains its own flow-control windows, header limits and pseudo-header order.
+
+`go test -run '^TestRustls' .` checks the wire profile and streaming locally. For a credential-free external fingerprint comparison set `CODEX_RUSTLS_PROBE_KITTENS=1` and run `go test -count=1 -run '^TestRustlsLiveFingerprint$' .`. To exercise two real Codex turns, set `CODEX_RUSTLS_PROBE_ACCOUNT` to an active upstream account JSON file and run `go test -count=1 -run '^TestRustlsLiveCodex$' .`. The latter uses the catalog default or `CODEX_RUSTLS_PROBE_MODEL` and does not refresh credentials.
+
 ### Operator API
 
 Operators can issue digest-only, expiring read-only or read + write automation keys from the Signal Room's **Operator API** view. A cold client starts at authenticated `GET /api/operator/v1`, then follows links to the OpenAPI contract, effective permissions, every dashboard data source, bounded request accounting, the canonical model manifest, and a credential-free Pi configuration. Operator keys are separate from model credentials and never authorize inference, credential downloads, role elevation, or key management.

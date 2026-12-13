@@ -407,7 +407,7 @@ func TestProLiveRoundTrip(t *testing.T) {
 	f.h.registry = &ProviderRegistry{byType: map[AccountType]Provider{AccountTypeCodex: provider}}
 	transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second}
 	defer transport.CloseIdleConnections()
-	liveTransport := newRustlsHybridTransport(transport)
+	liveTransport := newRustlsHybridTransport(transport, newRustlsDialer(), base)
 	f.h.transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		resp, err := liveTransport.RoundTrip(r)
 		if err != nil {
