@@ -79,7 +79,7 @@ type Account struct {
 	LastUsed                time.Time
 	health                  accountHealth
 	RateLimitUntil          time.Time
-	OverloadUntil           time.Time
+	routing                 *codexRouting
 	BackoffLevel            int // exponent: cooldown = min(1s * 2^level, 30m)
 	AllowedSourceIPs        []string
 	AccountUUID             string // Anthropic internal account UUID, learned from /api/claude_cli/bootstrap
@@ -479,9 +479,8 @@ type poolState struct {
 	convPin             map[string]string // conversation_id -> account ID
 	debug               bool
 	rr                  uint64
-	routingCredit       map[string]float64 // fractional Codex assignments owed, protected by mu
-	tierThreshold       float64            // secondary usage % at which we stop preferring a tier (default 0.50)
-	generation          uint64             // increments on every successful account/registry commit
+	tierThreshold       float64 // secondary usage % at which we stop preferring a tier (default 0.50)
+	generation          uint64  // increments on every successful account/registry commit
 }
 
 type poolSettings struct {
@@ -509,7 +508,6 @@ func (p *poolState) replace(accs []*Account) {
 	defer p.mu.Unlock()
 	p.accounts = accs
 	p.convPin = map[string]string{}
-	p.routingCredit = nil
 	p.rr = 0
 	p.generation++
 	p.antigravityModels.ReplaceAll(antigravityRegistryStateFromAccounts(accs))
@@ -569,7 +567,6 @@ func (p *poolState) replaceWithAntigravityRegistry(accs []*Account) error {
 		}
 	}
 	p.convPin = preservedPins
-	p.routingCredit = nil
 	p.rr = 0
 	p.generation++
 	p.antigravityModels.ReplaceAll(antigravityRegistryStateFromAccounts(accs))
@@ -758,7 +755,7 @@ func (p *poolState) candidateByID(id string, accountType AccountType, requiredPl
 	if p.chatGPTReservedLocked(a) || a.Dead || a.Disabled || (accountType != "" && a.Type != accountType) || !planMatchesRequired(a.PlanType, requiredPlan) || !accountAllowsClientIPLocked(a, clientIP) {
 		return nil
 	}
-	if a.health.recovery.retryAt.After(now) || (!a.ExpiresAt.IsZero() && a.ExpiresAt.Before(now)) {
+	if a.recoveryLocked().retryAt.After(now) || (!a.ExpiresAt.IsZero() && a.ExpiresAt.Before(now)) {
 		return nil
 	}
 	if primaryUsageBlocksRoutingLocked(a, accountPrimaryUsageLocked(a)) || accountSecondaryUsageLocked(a) >= secondaryHardExcludeThreshold {
@@ -807,8 +804,8 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 		if accountType == AccountTypeCodex && proMaxOverBudgetLocked(a, now) {
 			priority = deferredProMax
 		}
-		if a.health.recovery.steps > 0 {
-			score /= float64(int(1) << a.health.recovery.steps)
+		if steps := a.recoveryLocked().steps; steps > 0 {
+			score /= float64(int(1) << steps)
 		}
 		if accountOverloadedLocked(a, now) {
 			priority = overloadedAccount
@@ -1024,13 +1021,14 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 
 	// Collect eligible accounts with their tier and score
 	type scoredAccount struct {
-		acc           *Account
-		tier          int
-		secondaryPct  float64
-		score         float64
-		health        float64
-		recoverySteps int
-		overBudget    bool
+		acc          *Account
+		tier         int
+		secondaryPct float64
+		score        float64
+		health       float64
+		route        *codexRouting
+		recovery     overloadRecovery
+		overBudget   bool
 	}
 	var eligible []scoredAccount
 	var rateLimited []scoredAccount
@@ -1050,7 +1048,8 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			a.mu.Unlock()
 			continue
 		}
-		if accountCoolingDownLocked(a, now) {
+		recovery := a.recoveryLocked()
+		if a.RateLimitUntil.After(now) || recovery.retryAt.After(now) {
 			secondaryUsed := accountSecondaryUsageLocked(a)
 			tier := accountTier(a.Type, a.PlanType)
 			score := scoreAccountLocked(a, now)
@@ -1084,14 +1083,17 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		}
 		tier := accountTier(a.Type, a.PlanType)
 		health := healthFactorLocked(a, now)
-		recoverySteps := a.health.recovery.steps
+		var route *codexRouting
+		if accountType == AccountTypeCodex {
+			route = a.routingLocked()
+		}
 		score := scoreAccountLocked(a, now) * health
 		overBudget := accountType == AccountTypeCodex && proMaxOverBudgetLocked(a, now)
-		isOverloaded := accountOverloadedLocked(a, now)
+		isOverloaded := recovery.until.After(now)
 		a.mu.Unlock()
 		// Prefer less-loaded accounts
 		score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
-		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, health: health, recoverySteps: recoverySteps, overBudget: overBudget}
+		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, health: health, route: route, recovery: recovery, overBudget: overBudget}
 		if isOverloaded {
 			overloaded = append(overloaded, sa)
 			continue
@@ -1145,27 +1147,39 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		// assignment, then charge the winner one. Excluded accounts
 		// earn no credit to spend in a burst when they rejoin.
 		chooseLoadWeighted := func(candidates []*scoredAccount) *Account {
-			if p.routingCredit == nil {
-				p.routingCredit = make(map[string]float64)
+			// Give one real assignment to the oldest expired cooldown. This
+			// runs only within the eligible tier, after pins and quota checks.
+			var probe *scoredAccount
+			for _, candidate := range candidates {
+				r := candidate.recovery
+				if r.probePending && !r.until.After(now) && (probe == nil || r.until.Before(probe.recovery.until)) {
+					probe = candidate
+				}
 			}
+			if probe != nil && probe.route.takeProbe(now) {
+				log.Printf("codex recovery account=%s event=assigned", probe.acc.ID)
+				probe.route.credit = 0
+				p.rr++
+				return probe.acc
+			}
+
 			weights := make([]float64, len(candidates))
 			var total float64
 			for i, candidate := range candidates {
 				// Plans affect eligibility and pacing, not the share of new work.
 				load := max(0, float64(atomic.LoadInt64(&candidate.acc.Inflight)))
-				weights[i] = candidate.health / ((1 + load) * float64(int(1)<<candidate.recoverySteps))
+				weights[i] = candidate.health / ((1 + load) * float64(int(1)<<candidate.recovery.steps))
 				total += weights[i]
 			}
 			var winner *scoredAccount
 			for i, candidate := range candidates {
-				id := candidate.acc.ID
-				p.routingCredit[id] += weights[i] / total
-				if winner == nil || p.routingCredit[id] > p.routingCredit[winner.acc.ID] ||
-					(p.routingCredit[id] == p.routingCredit[winner.acc.ID] && candidate.score > winner.score) {
+				candidate.route.credit += weights[i] / total
+				if winner == nil || candidate.route.credit > winner.route.credit ||
+					(candidate.route.credit == winner.route.credit && candidate.score > winner.score) {
 					winner = candidate
 				}
 			}
-			p.routingCredit[winner.acc.ID]--
+			winner.route.credit--
 			p.rr++
 			return winner.acc
 		}

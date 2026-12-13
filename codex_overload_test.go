@@ -153,8 +153,10 @@ func TestCodexWSOverloadAfterOutput(t *testing.T) {
 		t.Fatalf("socket bypassed wait: %s", blocked)
 	}
 	acc.mu.Lock()
-	acc.health.recovery.retryAt = time.Now().Add(-time.Second)
-	acc.OverloadUntil = time.Now().Add(-time.Second)
+	acc.routing.mu.Lock()
+	acc.routing.recovery.retryAt = time.Now().Add(-time.Second)
+	acc.routing.recovery.until = time.Now().Add(-time.Second)
+	acc.routing.mu.Unlock()
 	acc.mu.Unlock()
 	if string(rawJSONField(errorFrame, "status")) != "503" {
 		t.Fatalf("bare WebSocket error has no retryable status: %s", errorFrame)
@@ -170,7 +172,7 @@ func TestCodexWSOverloadAfterOutput(t *testing.T) {
 		t.Fatalf("next turn on the same socket failed: %s", next)
 	}
 	acc.mu.Lock()
-	steps := acc.health.recovery.steps
+	steps := acc.recoveryLocked().steps
 	acc.mu.Unlock()
 	if steps != 2 {
 		t.Fatalf("successful WebSocket turn left %d recovery steps, want 2", steps)

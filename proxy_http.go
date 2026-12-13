@@ -794,7 +794,14 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				// A silent upstream is usually one stuck account. One more
 				// deadline on another account still answers well before the
 				// upstream's own proxy timeout would.
-				if !firstByteFailedOver && ctx.Err() == nil && h.pool.candidateForTier(conversationID, exclude, accountType, requiredPlan, originIP, requestedModel, requestedTier) != nil {
+				var alternate *Account
+				if !firstByteFailedOver && ctx.Err() == nil {
+					alternate = h.pool.candidateForTier(conversationID, exclude, accountType, requiredPlan, originIP, requestedModel, requestedTier)
+				}
+				if alternate != nil {
+					if !imageGenerationRequest && !cyberAccessRetry {
+						retryAccount = alternate
+					}
 					firstByteFailedOver = true
 					lastErr = err
 					log.Printf("[%s] account %s sent nothing before the first-byte deadline; failing over", reqID, acc.ID)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -113,12 +114,57 @@ const (
 	maxOverloadRetryDelay = 8 * time.Second
 )
 
-// The cooldown is a preference, not a hard block. Count a concurrent wave
-// only once. If a probe sheds again, back off 2, 4, then 8 minutes.
+// Codex requests may finish after a pool reload. Keep only scheduling state
+// shared between generations of the same seat, never credentials or usage.
+type codexRouting struct {
+	credit   float64    // protected by poolState.mu
+	mu       sync.Mutex // protects recovery across old and new account locks
+	recovery overloadRecovery
+}
+
+// The caller holds Account.mu. Lock order: pool -> account -> routing.
+func (a *Account) routingLocked() *codexRouting {
+	if a.routing == nil {
+		a.routing = &codexRouting{}
+	}
+	return a.routing
+}
+
+func (a *Account) recoveryLocked() overloadRecovery {
+	if a.routing == nil {
+		return overloadRecovery{}
+	}
+	a.routing.mu.Lock()
+	defer a.routing.mu.Unlock()
+	return a.routing.recovery
+}
+
+func (a *Account) clearRecoveryLocked() {
+	if a.routing == nil {
+		return
+	}
+	a.routing.mu.Lock()
+	defer a.routing.mu.Unlock()
+	a.routing.recovery = overloadRecovery{}
+}
+
 type overloadRecovery struct {
-	retryAt time.Time // explicit upstream deadline, even for last-resort routing
-	backoff int
-	steps   int // remaining successful turns; 1/8, 1/4, 1/2, then full weight
+	until        time.Time // local preference, including upstream wait
+	retryAt      time.Time // mandatory upstream deadline, even for last-resort routing
+	backoff      int
+	probePending bool
+	steps        int // remaining successful turns; 1/8, 1/4, 1/2, then full weight
+}
+
+func (route *codexRouting) takeProbe(now time.Time) bool {
+	route.mu.Lock()
+	defer route.mu.Unlock()
+	r := &route.recovery
+	if !r.probePending || r.until.After(now) {
+		return false
+	}
+	r.probePending = false
+	return true
 }
 
 func applyServerOverloadCooldown(account *Account) {
@@ -131,14 +177,7 @@ func applyOverloadWait(account *Account, hint time.Duration) {
 	}
 	account.mu.Lock()
 	defer account.mu.Unlock()
-	now := time.Now()
-	account.coolOverloadLocked(now)
-	if until := now.Add(hint); hint > 0 && until.After(account.health.recovery.retryAt) {
-		account.health.recovery.retryAt = until
-		if until.After(account.OverloadUntil) {
-			account.OverloadUntil = until
-		}
-	}
+	account.coolOverloadLocked(time.Now(), hint)
 }
 
 func (a *Account) upstreamWait() time.Duration {
@@ -147,19 +186,33 @@ func (a *Account) upstreamWait() time.Duration {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return time.Until(a.health.recovery.retryAt)
+	return time.Until(a.recoveryLocked().retryAt)
 }
 
-func (a *Account) coolOverloadLocked(now time.Time) {
-	if a.OverloadUntil.After(now) {
-		return
+func (a *Account) coolOverloadLocked(now time.Time, hint time.Duration) {
+	route := a.routingLocked()
+	route.mu.Lock()
+	defer route.mu.Unlock()
+	r := &route.recovery
+	// Count a concurrent wave once. A failed probe backs off 2, 4, then 8 minutes.
+	previousUntil := r.until
+	if !r.until.After(now) {
+		if r.steps > 0 {
+			r.backoff = min(r.backoff+1, 2)
+		}
+		r.probePending = true
+		r.steps = 3
+		r.until = now.Add(serverOverloadCooldown << r.backoff)
 	}
-	r := &a.health.recovery
-	if r.steps > 0 {
-		r.backoff = min(r.backoff+1, 2)
+	if until := now.Add(hint); hint > 0 && until.After(r.retryAt) {
+		r.retryAt = until
+		if until.After(r.until) {
+			r.until = until
+		}
 	}
-	r.steps = 3
-	a.OverloadUntil = now.Add(serverOverloadCooldown << r.backoff)
+	if r.until.After(previousUntil) {
+		log.Printf("codex recovery account=%s event=cooldown upstream_wait=%s eligible_after=%s", a.ID, hint, r.until.UTC().Format(time.RFC3339Nano))
+	}
 }
 
 // Don't let old in-flight work, a 200 preamble, or an idle timer certify
@@ -170,13 +223,20 @@ func (a *Account) completedCodexTurn(started time.Time) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	r := &a.health.recovery
-	if r.steps == 0 || started.Before(a.OverloadUntil) {
+	if a.routing == nil {
 		return
 	}
+	a.routing.mu.Lock()
+	defer a.routing.mu.Unlock()
+	r := &a.routing.recovery
+	if r.steps == 0 || started.Before(r.until) {
+		return
+	}
+	r.probePending = false
 	r.steps--
+	log.Printf("codex recovery account=%s event=completed steps_remaining=%d", a.ID, r.steps)
 	if r.steps == 0 {
-		r.backoff = 0
+		*r = overloadRecovery{}
 	}
 }
 

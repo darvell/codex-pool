@@ -712,7 +712,7 @@ func overloadSplitAccounts() (*Account, *Account) {
 func accountCooling(account *Account) bool {
 	account.mu.Lock()
 	defer account.mu.Unlock()
-	return account.OverloadUntil.After(time.Now())
+	return account.recoveryLocked().until.After(time.Now())
 }
 
 // trackerPreferring returns a request tracker whose overload policy has

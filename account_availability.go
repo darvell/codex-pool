@@ -37,11 +37,11 @@ func accountCoolingDownLocked(a *Account, now time.Time) bool {
 	if a == nil {
 		return false
 	}
-	return a.RateLimitUntil.After(now) || a.health.recovery.retryAt.After(now)
+	return a.RateLimitUntil.After(now) || a.recoveryLocked().retryAt.After(now)
 }
 
 func accountOverloadedLocked(a *Account, now time.Time) bool {
-	return a != nil && a.OverloadUntil.After(now)
+	return a != nil && a.recoveryLocked().until.After(now)
 }
 
 func (a *Account) recoveringOverload() bool {
@@ -50,7 +50,7 @@ func (a *Account) recoveringOverload() bool {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.health.recovery.steps > 0 || accountOverloadedLocked(a, time.Now())
+	return a.recoveryLocked().steps > 0 || accountOverloadedLocked(a, time.Now())
 }
 
 func accountUsageExhaustedLocked(a *Account) bool {

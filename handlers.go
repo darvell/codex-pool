@@ -187,12 +187,19 @@ func preserveUsageSnapshots(current, loaded []*Account) {
 			continue
 		}
 		previous.mu.Lock()
+		var route *codexRouting
+		if previous.Type == AccountTypeCodex {
+			if previous.AccountID != account.AccountID || previous.ChatGPTUserID != account.ChatGPTUserID {
+				previous.mu.Unlock()
+				continue
+			}
+			route = previous.routingLocked()
+		}
 		usage := previous.Usage
 		resetCredits := append([]RateLimitResetCredit(nil), previous.RateLimitResetCredits...)
 		resetCreditsAvailable := previous.ResetCreditsAvailable
 		resetCreditsRetrievedAt := previous.ResetCreditsRetrievedAt
 		limitedUntil := previous.RateLimitUntil
-		overloadedUntil := previous.OverloadUntil
 		health := previous.health
 		nativeCatalog := previous.codexCatalog
 		penalty := previous.Penalty
@@ -205,9 +212,7 @@ func preserveUsageSnapshots(current, loaded []*Account) {
 		if account.RateLimitUntil.Before(limitedUntil) {
 			account.RateLimitUntil = limitedUntil
 		}
-		if account.OverloadUntil.Before(overloadedUntil) {
-			account.OverloadUntil = overloadedUntil
-		}
+		account.routing = route
 		account.health = health
 		account.codexCatalog = nativeCatalog
 		if penalty > account.Penalty {

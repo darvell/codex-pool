@@ -16,7 +16,7 @@ func TestUpstreamWait(t *testing.T) {
 	start := time.Now()
 	a.observeCodexStreamOutcome(start, map[string]any{"type": "error"}, []byte(observedShed), nil)
 	a.mu.Lock()
-	delay := a.OverloadUntil.Sub(start)
+	delay := a.recoveryLocked().until.Sub(start)
 	a.mu.Unlock()
 	if delay < 310*time.Second {
 		t.Errorf("would return traffic after %v; upstream requested 310s", delay)
