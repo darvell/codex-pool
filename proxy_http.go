@@ -648,7 +648,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	const preferredImageCodexAccountID = "neon"
 	serverOverloadRetries := 0
 	sameAccountOverloads := map[string]int{}
-	var overloadRetryAccount *Account
+	var retryAccount *Account
 	firstByteFailedOver := false
 
 	// A first shed retries on the same account or moves, as the overload
@@ -674,7 +674,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			if h.cfg.debug.Load() {
 				log.Printf("[%s] upstream overloaded on account %s; retrying same account in %s (%d/%d)", reqID, acc.ID, delay, serverOverloadRetries, maxOverloadRetries)
 			}
-			overloadRetryAccount = acc
+			retryAccount = acc
 			return waitOverload(delay)
 		}
 		applyServerOverloadCooldown(acc)
@@ -682,7 +682,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			// Selection consumes a weighted slot. Dispatch that account rather
 			// than picking twice unless the retry needs extra eligibility checks.
 			if !imageGenerationRequest && !cyberAccessRetry {
-				overloadRetryAccount = next
+				retryAccount = next
 			}
 			if h.cfg.debug.Load() {
 				log.Printf("[%s] upstream overloaded on account %s; failing over (%d/%d)", reqID, acc.ID, serverOverloadRetries, maxOverloadRetries)
@@ -700,8 +700,8 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	imageFanoutIndex, _ := strconv.Atoi(r.Header.Get("X-Codex-Pool-Image-Fanout-Index"))
 
 	for attempt := 1; attempt <= attempts; attempt++ {
-		acc := overloadRetryAccount
-		overloadRetryAccount = nil
+		acc := retryAccount
+		retryAccount = nil
 		candidateExclude := h.pool.tierExclusions(exclude, accountType, requestedModel, requestedTier)
 		if imageGenerationRequest {
 			candidateExclude = make(map[string]bool, len(exclude)+h.pool.countByType(accountType))
@@ -837,6 +837,12 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			resp.Body.Close()
 			errBody = bodyForInspection(nil, errBody)
 			errBodyStr := string(errBody)
+			if nativeCodex && resp.StatusCode == http.StatusBadRequest && attempt < attempts && !cyberAccessRetry && !imageGenerationRequest && !hasPreviousResponseID(bodyBytes) && astraPersistentRejected(requestedModel, errBody) {
+				if next := h.pool.candidateForTier(conversationID, exclude, accountType, requiredPlan, originIP, requestedModel, requestedTier); next != nil {
+					retryAccount = next
+					continue
+				}
+			}
 			serverOverloaded := accountType == AccountTypeCodex && isServerOverloadedError(errBody)
 			if serverOverloaded {
 				errClass = ErrorClassTransient

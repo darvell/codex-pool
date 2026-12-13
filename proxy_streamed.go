@@ -61,7 +61,21 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 		ctx, cancel = context.WithCancel(ctx)
 	}
 	defer cancel()
+	if spooled != nil {
+		if err := h.nativeContext.prepareSpool(contextScope(userID), clientIP, spooled); err != nil {
+			writeContextError(w, err)
+			return
+		}
+		if err := validateResponsesSpoolSize(spooled, h.cfg.maxSpoolBodyBytes); err != nil {
+			responsesSpoolError(w, "native context Responses rewrite: ", err)
+			return
+		}
+		r.Body = spooled.File
+		r.ContentLength = spooled.Size
+		r.Header.Del("Content-Length")
+	}
 
+retryAccount:
 	refreshFailed := false
 	if !h.cfg.disableRefresh && h.needsRefresh(acc) {
 		if err := h.refreshAccount(ctx, acc); err != nil {
@@ -78,17 +92,6 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 
 	authAccount := acc
 	if spooled != nil {
-		if err := h.nativeContext.prepareSpool(contextScope(userID), clientIP, spooled); err != nil {
-			writeContextError(w, err)
-			return
-		}
-		if err := validateResponsesSpoolSize(spooled, h.cfg.maxSpoolBodyBytes); err != nil {
-			responsesSpoolError(w, "native context Responses rewrite: ", err)
-			return
-		}
-		r.Body = spooled.File
-		r.ContentLength = spooled.Size
-		r.Header.Del("Content-Length")
 		authAccount = contextAuthSnapshot(acc)
 		if err := h.nativeContext.recordDispatch(contextScope(userID), spooled.contextMetadata, authAccount, clientIP); err != nil {
 			writeContextError(w, err)
@@ -144,7 +147,7 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 	outReq.Header = cloneHeader(r.Header)
 	removeHopByHopHeaders(outReq.Header)
 	removeConflictingProxyHeaders(outReq.Header)
-	// Single-account path has no retry, but the next request may pin this
+	// The next attempt or request may pin this
 	// session elsewhere; never hand this account a known foreign echo.
 	h.guardCodexTurnStateEcho(userID, extractConversationIDFromHeaders(r.Header), acc, outReq.Header)
 	if r.ContentLength >= 0 {
@@ -209,6 +212,23 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 			http.Error(w, "upstream request failed after authentication recovery", http.StatusBadGateway)
 			return
 		}
+	}
+	if spooled != nil && r.GetBody != nil && resp.StatusCode == http.StatusBadRequest && requestedModel == astraSlug {
+		prefix, readErr := readBodyPrefix(resp.Body, 2048)
+		if readErr == nil && astraPersistentRejected(requestedModel, bodyForInspection(nil, prefix)) {
+			if exclude == nil {
+				exclude = make(map[string]bool)
+			}
+			exclude[acc.ID] = true
+			if next := h.pool.candidateForTier(contextSession, exclude, accountType, requiredPlan, clientIP, requestedModel, requestedTier); next != nil {
+				resp.Body.Close()
+				atomic.AddInt64(&acc.Inflight, -1)
+				acc = next
+				atomic.AddInt64(&acc.Inflight, 1)
+				goto retryAccount
+			}
+		}
+		resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
 	}
 	defer resp.Body.Close()
 
@@ -280,7 +300,7 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 	removeHopByHopHeaders(w.Header())
 	h.replaceUsageHeaders(w.Header())
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		// Single-account path commits here; every exit below writes to the
+		// The selected account commits here; every exit below writes to the
 		// client, so the blob (if any) is confirmedly downstream-held.
 		h.noteCodexTurnState(userID, extractConversationIDFromHeaders(r.Header), acc, resp.Header.Get("x-codex-turn-state"))
 	}

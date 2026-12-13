@@ -290,13 +290,14 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 }
 
 type codexRelayTurn struct {
-	request         []byte
-	model           string
-	conversationID  string
-	account         *Account
-	responseID      string
-	outputStarted   bool
-	overloadRetries int
+	request            []byte
+	model              string
+	conversationID     string
+	account            *Account
+	responseID         string
+	outputStarted      bool
+	overloadRetries    int
+	persistentRejected map[string]bool
 
 	// inputItems is the turn's normalized input sequence; hasPrevID records
 	// whether the client anchored this turn to a prior response. The replay
@@ -387,6 +388,17 @@ func (s *codexRelayState) run() (int, error) {
 				if status, done := s.surfaceRelayErr(retryErr); done {
 					return status, retryErr
 				}
+				return 101, retryErr
+			}
+			continue
+		}
+		var persistent *persistentRetry
+		if errors.As(err, &persistent) {
+			if retryErr := s.replaceTurnUpstream(persistent.next, persistent.turn, "astra_persistent"); retryErr != nil {
+				if status, done := s.surfaceRelayErr(retryErr); done {
+					return status, retryErr
+				}
+				s.writeClientFrame(persistent.frame)
 				return 101, retryErr
 			}
 			continue
@@ -702,6 +714,19 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 			}
 			s.serveTurn(turn)
 		}
+	}
+	// Bare validation errors precede response.created and have no response ID.
+	if len(s.turns) == 1 && !s.turns[0].outputStarted && s.activeAccount != nil && s.contextEnabled() && codexEventType(data) == "error" && astraPersistentRejected(s.turns[0].model, data) {
+		turn = s.turns[0]
+		if turn.persistentRejected == nil {
+			turn.persistentRejected = make(map[string]bool)
+		}
+		turn.persistentRejected[s.activeAccount.ID] = true
+		if next := s.h.pool.candidateForTier(turn.conversationID, turn.persistentRejected, AccountTypeCodex, s.opts.RequiredPlan, s.opts.ClientIP, turn.model, serviceTierFromJSON(turn.request)); next != nil {
+			return []byte{}, &persistentRetry{turn: turn, next: next, frame: data}
+		}
+		s.failTurn(turn, "persistent_unavailable")
+		return data, nil
 	}
 	overloaded := isServerOverloadedError(data)
 	if overloaded {
