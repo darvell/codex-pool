@@ -48,23 +48,36 @@ func TestProMaxDailyHandoff(t *testing.T) {
 					if tc.remaining != 0 {
 						max.Usage.SecondaryResetAt = time.Now().Add(tc.remaining)
 					}
+					// Keep peers equally utilized to isolate the daily pacing boundary.
+					pro.Usage = max.Usage
 					p := newPoolState([]*Account{max, pro}, false)
-					var got *Account
-					switch route {
-					case "pinned":
-						p.pin("conversation", max.ID)
-						got = p.candidate("conversation", nil, AccountTypeCodex, "pro", "")
-					case "cyber":
-						got = p.candidateWithCyberAccess(nil, AccountTypeCodex, "pro", "")
-					default:
-						got = p.candidate("", nil, AccountTypeCodex, "pro", "")
+					var selected int
+					for range 2 {
+						var got *Account
+						switch route {
+						case "pinned":
+							p.pin("conversation", max.ID)
+							got = p.candidate("conversation", nil, AccountTypeCodex, "pro", "")
+						case "cyber":
+							got = p.candidateWithCyberAccess(nil, AccountTypeCodex, "pro", "")
+						default:
+							got = p.candidate("", nil, AccountTypeCodex, "pro", "")
+						}
+						if got == max {
+							selected++
+						} else if got != pro {
+							t.Fatal("no eligible peer")
+						}
 					}
-					want := pro
+					want := 0
 					if tc.wantMax {
-						want = max
+						want = 2
+						if route == "new" {
+							want = 1
+						}
 					}
-					if got != want {
-						t.Fatalf("selected %p, want %s", got, want.ID)
+					if selected != want {
+						t.Fatalf("Pro Max selected %d/2, want %d/2", selected, want)
 					}
 				})
 			}
@@ -91,14 +104,18 @@ func TestProMaxPacingRecovery(t *testing.T) {
 	}
 	pro.RateLimitUntil = time.Time{}
 	max.Usage.SecondaryResetAt = time.Now().Add(5*24*time.Hour + time.Hour)
-	if got := p.candidate("", nil, AccountTypeCodex, "pro", ""); got != max {
-		t.Fatalf("next quota day selected %p, want Pro Max", got)
+	checkShare := func() {
+		t.Helper()
+		first := p.candidate("", nil, AccountTypeCodex, "pro", "")
+		second := p.candidate("", nil, AccountTypeCodex, "pro", "")
+		if first == nil || second == nil || first == second {
+			t.Fatal("both accounts should be serving again")
+		}
 	}
+	checkShare()
 	max.Usage.SecondaryUsedPercent = 0
 	max.Usage.SecondaryResetAt = time.Now().Add(7 * 24 * time.Hour)
-	if got := p.candidate("", nil, AccountTypeCodex, "pro", ""); got != max {
-		t.Fatalf("weekly reset selected %p, want Pro Max", got)
-	}
+	checkShare()
 }
 
 func TestProMaxPacingEligibility(t *testing.T) {
@@ -136,12 +153,15 @@ func TestProMaxPacingAcrossAccounts(t *testing.T) {
 	pro := &Account{ID: "pro", Type: AccountTypeCodex, PlanType: "pro", CyberAccess: true}
 	p := newPoolState([]*Account{deferred, preferred, pro}, false)
 	p.pin("conversation", deferred.ID)
+	counts := map[*Account]int{}
 	for range 12 {
-		if got := p.candidate("conversation", nil, AccountTypeCodex, "pro", ""); got != preferred {
-			t.Fatalf("selected %p, want under-budget Pro Max", got)
+		got := p.candidate("conversation", nil, AccountTypeCodex, "pro", "")
+		counts[got]++
+		if got := p.candidateWithCyberAccess(nil, AccountTypeCodex, "pro", ""); got != pro {
+			t.Fatalf("expected higher-headroom Pro on restricted fallback, got %v", got)
 		}
-		if got := p.candidateWithCyberAccess(nil, AccountTypeCodex, "pro", ""); got != preferred {
-			t.Fatalf("cyber selected %p, want under-budget Pro Max", got)
-		}
+	}
+	if counts[preferred] != 6 || counts[pro] != 6 || counts[deferred] != 0 {
+		t.Fatalf("paced handoff: preferred=%d pro=%d deferred=%d", counts[preferred], counts[pro], counts[deferred])
 	}
 }

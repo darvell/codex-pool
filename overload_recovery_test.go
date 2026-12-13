@@ -38,8 +38,8 @@ func recoverySamples(t *testing.T, p *poolState, max *Account) (int, int) {
 func TestRecoveryBurst(t *testing.T) {
 	p, a, _ := recoveryPool()
 	n, run := recoverySamples(t, p, a)
-	if n != 180 || run > 4 {
-		t.Fatalf("healthy Pro Max got %d of 240, longest streak %d; want 3:1 without batches", n, run)
+	if n != 120 || run > 1 {
+		t.Fatalf("healthy Pro Max got %d of 240, longest streak %d; want 1:1 without batches", n, run)
 	}
 }
 
@@ -98,7 +98,7 @@ func TestRecoveryRamp(t *testing.T) {
 	for step := 0; step <= 3; step++ {
 		n, run := recoverySamples(t, p, a)
 		t.Logf("completed=%d Pro Max=%d/240 longest=%d", step, n, run)
-		if n <= old || (step == 3 && n != 180) {
+		if n <= old || (step == 3 && n != 120) {
 			t.Fatalf("weight did not ramp: %d to %d", old, n)
 		}
 		old = n

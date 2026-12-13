@@ -33,22 +33,6 @@ const (
 	AccountTypeOpencodeGo  AccountType = "opencode_go"
 	AccountTypeMistral     AccountType = "mistral"
 	AccountTypeMistralVibe AccountType = "mistral_vibe"
-
-	// For ordinary Codex traffic, cyber-approved accounts receive twice the
-	// routing weight of non-cyber accounts when their quota health is
-	// competitive. Explicit cyber-policy retries use candidateWithCyberAccess
-	// and remain cyber-only.
-	cyberAccessRoutingWeight      = 2
-	ordinaryRoutingWeight         = 1
-	competitiveRoutingScoreWindow = 0.15
-
-	// When a Pro Max account is available, new Codex conversations are spread
-	// across all Pro-access accounts with Pro Max weighted above the rest, so it
-	// takes the larger share without absorbing every request. Each weight is
-	// divided by the account's in-flight count, which shifts new work away from
-	// whichever account is busiest; upstream queues requests per account under
-	// load, so piling onto one account slows every request routed to it.
-	proMaxRoutingWeight = 3
 )
 
 type Account struct {
@@ -794,7 +778,6 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 		overloadedAccount = iota
 		deferredProMax
 		ordinaryAccount
-		preferredProMax
 	)
 	bestPriority := overloadedAccount
 	for _, a := range p.accounts {
@@ -821,17 +804,11 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 		}
 		score := scoreAccountLocked(a, now)
 		priority := ordinaryAccount
-		if accountType == AccountTypeCodex && normalizeCodexPlanType(a.PlanType) == codexPlanProMax {
-			priority = preferredProMax
-			if proMaxOverBudgetLocked(a, now) {
-				priority = deferredProMax
-			}
+		if accountType == AccountTypeCodex && proMaxOverBudgetLocked(a, now) {
+			priority = deferredProMax
 		}
 		if a.health.recovery.steps > 0 {
 			score /= float64(int(1) << a.health.recovery.steps)
-			if priority == preferredProMax {
-				priority = ordinaryAccount
-			}
 		}
 		if accountOverloadedLocked(a, now) {
 			priority = overloadedAccount
@@ -1053,7 +1030,6 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		score         float64
 		health        float64
 		recoverySteps int
-		proMax        bool
 		overBudget    bool
 	}
 	var eligible []scoredAccount
@@ -1110,13 +1086,12 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		health := healthFactorLocked(a, now)
 		recoverySteps := a.health.recovery.steps
 		score := scoreAccountLocked(a, now) * health
-		proMax := accountType == AccountTypeCodex && normalizeCodexPlanType(a.PlanType) == codexPlanProMax
-		overBudget := proMax && proMaxOverBudgetLocked(a, now)
+		overBudget := accountType == AccountTypeCodex && proMaxOverBudgetLocked(a, now)
 		isOverloaded := accountOverloadedLocked(a, now)
 		a.mu.Unlock()
 		// Prefer less-loaded accounts
 		score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
-		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, health: health, recoverySteps: recoverySteps, proMax: proMax, overBudget: overBudget}
+		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, health: health, recoverySteps: recoverySteps, overBudget: overBudget}
 		if isOverloaded {
 			overloaded = append(overloaded, sa)
 			continue
@@ -1126,7 +1101,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 
 	selectCandidate := func(accounts []scoredAccount) *Account {
 		threshold := p.tierThreshold
-		var proMaxAny, proMaxDeferred []*scoredAccount
+		var proMaxDeferred []*scoredAccount
 		var tier1Below, tier1Any []*scoredAccount
 		var tier2Below, tier2Any []*scoredAccount
 		var tier3Below, tier3Any []*scoredAccount
@@ -1136,9 +1111,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 				proMaxDeferred = append(proMaxDeferred, sa)
 				continue
 			}
-			if sa.proMax {
-				proMaxAny = append(proMaxAny, sa)
-			}
+
 			switch sa.tier {
 			case 1:
 				tier1Any = append(tier1Any, sa)
@@ -1178,27 +1151,23 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			weights := make([]float64, len(candidates))
 			var total float64
 			for i, candidate := range candidates {
-				base := ordinaryRoutingWeight
-				if candidate.proMax {
-					base = proMaxRoutingWeight
-				} else if candidate.acc.CyberAccess {
-					base = cyberAccessRoutingWeight
-				}
+				// Plans affect eligibility and pacing, not the share of new work.
 				load := max(0, float64(atomic.LoadInt64(&candidate.acc.Inflight)))
-				weights[i] = float64(base) * candidate.health / ((1 + load) * float64(int(1)<<candidate.recoverySteps))
+				weights[i] = candidate.health / ((1 + load) * float64(int(1)<<candidate.recoverySteps))
 				total += weights[i]
 			}
-			var winner *Account
+			var winner *scoredAccount
 			for i, candidate := range candidates {
-				a := candidate.acc
-				p.routingCredit[a.ID] += weights[i] / total
-				if winner == nil || p.routingCredit[a.ID] > p.routingCredit[winner.ID] || (p.routingCredit[a.ID] == p.routingCredit[winner.ID] && a.ID < winner.ID) {
-					winner = a
+				id := candidate.acc.ID
+				p.routingCredit[id] += weights[i] / total
+				if winner == nil || p.routingCredit[id] > p.routingCredit[winner.acc.ID] ||
+					(p.routingCredit[id] == p.routingCredit[winner.acc.ID] && candidate.score > winner.score) {
+					winner = candidate
 				}
 			}
-			p.routingCredit[winner.ID]--
+			p.routingCredit[winner.acc.ID]--
 			p.rr++
-			return winner
+			return winner.acc
 		}
 
 		choose := func(candidates []*scoredAccount) *Account {
@@ -1207,63 +1176,10 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 				return nil
 			}
 			if accountType == AccountTypeCodex {
-				for _, candidate := range candidates {
-					if candidate.recoverySteps > 0 {
-						return chooseLoadWeighted(candidates)
-					}
-				}
-				minimumCompetitiveScore := selected.score - competitiveRoutingScoreWindow
-				competitive := make([]*scoredAccount, 0, len(candidates))
-				for _, candidate := range candidates {
-					if candidate.score >= minimumCompetitiveScore {
-						competitive = append(competitive, candidate)
-					}
-				}
-				sort.Slice(competitive, func(i, j int) bool {
-					return competitive[i].acc.ID < competitive[j].acc.ID
-				})
-				totalWeight := 0
-				for _, candidate := range competitive {
-					if candidate.acc.CyberAccess {
-						totalWeight += cyberAccessRoutingWeight
-					} else {
-						totalWeight += ordinaryRoutingWeight
-					}
-				}
-				if totalWeight > 0 {
-					slot := int(p.rr % uint64(totalWeight))
-					for _, candidate := range competitive {
-						weight := ordinaryRoutingWeight
-						if candidate.acc.CyberAccess {
-							weight = cyberAccessRoutingWeight
-						}
-						if slot < weight {
-							selected = candidate
-							break
-						}
-						slot -= weight
-					}
-				}
+				return chooseLoadWeighted(candidates)
 			}
 			p.rr++
 			return selected.acc
-		}
-
-		if len(proMaxAny) > 0 {
-			// Hand a paced conversation to another healthy Pro Max before
-			// considering other plans. Never force traffic onto a probe.
-			if pacedPin != nil {
-				var healthy []*scoredAccount
-				for _, candidate := range proMaxAny {
-					if candidate.recoverySteps == 0 {
-						healthy = append(healthy, candidate)
-					}
-				}
-				if len(healthy) > 0 {
-					return chooseLoadWeighted(healthy)
-				}
-			}
-			return chooseLoadWeighted(tier1Any)
 		}
 
 		// Try Tier 1 accounts below threshold.
@@ -1662,9 +1578,7 @@ func scoreTooltipFromBreakdownLocked(a *Account, now time.Time, breakdown scoreB
 	if breakdown.CreditBonus > 1.0 {
 		lines = append(lines, fmt.Sprintf("Credits multiplier: x%.2f", breakdown.CreditBonus))
 	}
-	if a.CyberAccess {
-		lines = append(lines, "Cyber routing weight: 2x when quota health is competitive.")
-	}
+
 	if accountCoolingDownLocked(a, now) {
 		lines = append(lines, "Cooldown is separate from score; this account is currently cooling down.")
 	}

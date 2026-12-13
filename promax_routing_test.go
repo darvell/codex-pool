@@ -93,11 +93,23 @@ func TestProMaxWebSocketRouting(t *testing.T) {
 	}
 }
 
-func TestProMaxGetsLargerLoadAwareShare(t *testing.T) {
+func TestMixedPlanFairShare(t *testing.T) {
+	accounts := []*Account{{ID: "one", Type: AccountTypeCodex, PlanType: "promax"}, {ID: "two", Type: AccountTypeCodex, PlanType: "pro"}, {ID: "three", Type: AccountTypeCodex, PlanType: "prolite"}, {ID: "four", Type: AccountTypeCodex, PlanType: "self_serve_business_prolite", CyberAccess: true}}
+	p := newPoolState(accounts, false)
+	counts := map[*Account]int{}
+	for range 240 {
+		counts[p.candidateForModel("", nil, AccountTypeCodex, "pro", "", astraSlug)]++
+	}
+	for _, a := range accounts {
+		if counts[a] != 60 {
+			t.Fatalf("%s got %d/240, want 60", a.PlanType, counts[a])
+		}
+	}
+}
+
+func TestProMaxGetsEqualLoadAwareShare(t *testing.T) {
 	pro := &Account{ID: "pro", Type: AccountTypeCodex, PlanType: "pro"}
-	max := &Account{ID: "max", Type: AccountTypeCodex, PlanType: "promax",
-		Usage: UsageSnapshot{SecondaryUsedPercent: 0.7, SecondaryWindowMinutes: codexWeeklyWindowMinutes,
-			SecondaryResetAt: time.Now().Add(time.Hour)}}
+	max := &Account{ID: "max", Type: AccountTypeCodex, PlanType: "promax"}
 	p := newPoolState([]*Account{pro, max}, false)
 
 	count := func() (int, int) {
@@ -113,9 +125,8 @@ func TestProMaxGetsLargerLoadAwareShare(t *testing.T) {
 		return maxN, proN
 	}
 
-	// Equally loaded: Pro Max takes the larger share, but not every request.
-	if maxN, proN := count(); maxN <= proN || proN == 0 {
-		t.Fatalf("idle split max=%d pro=%d, want Pro Max ahead with Pro still served", maxN, proN)
+	if maxN, proN := count(); maxN != 20 || proN != 20 {
+		t.Fatalf("idle split max=%d pro=%d, want 20 each", maxN, proN)
 	}
 
 	// A busy Pro Max sheds new work to the idle account.
@@ -125,14 +136,14 @@ func TestProMaxGetsLargerLoadAwareShare(t *testing.T) {
 	}
 }
 
-func TestProMaxPreferredForCyberFailover(t *testing.T) {
+func TestProMaxDoesNotOverrideHealthForCyberFailover(t *testing.T) {
 	pro := &Account{ID: "pro", Type: AccountTypeCodex, PlanType: "pro", CyberAccess: true}
 	max := &Account{ID: "max", Type: AccountTypeCodex, PlanType: "promax", CyberAccess: true,
 		Usage: UsageSnapshot{SecondaryUsedPercent: 0.7, SecondaryWindowMinutes: codexWeeklyWindowMinutes,
 			SecondaryResetAt: time.Now().Add(time.Hour)}}
 	p := newPoolState([]*Account{pro, max}, false)
-	if got := p.candidateWithCyberAccess(nil, AccountTypeCodex, "pro", ""); got != max {
-		t.Fatalf("cyber-access failover selected %v, want Pro Max", got)
+	if got := p.candidateWithCyberAccess(nil, AccountTypeCodex, "pro", ""); got != pro {
+		t.Fatalf("expected healthier eligible account; got %v", got)
 	}
 }
 

@@ -272,7 +272,7 @@ func TestCandidateWithCyberAccessOnlyReturnsMarkedAccounts(t *testing.T) {
 	}
 }
 
-func TestCandidateSoftlyPrefersCyberAccessForOrdinaryTraffic(t *testing.T) {
+func TestCandidateRotatesAcrossCapabilitiesForOrdinaryTraffic(t *testing.T) {
 	ordinary := &Account{
 		ID: "ordinary", Type: AccountTypeCodex, PlanType: "pro",
 		Usage: UsageSnapshot{SecondaryUsedPercent: 0.10},
@@ -283,12 +283,14 @@ func TestCandidateSoftlyPrefersCyberAccessForOrdinaryTraffic(t *testing.T) {
 	}
 	pool := newPoolState([]*Account{ordinary, cyber}, false)
 
-	if got := pool.candidate("", nil, AccountTypeCodex, "", ""); got != cyber {
-		t.Fatalf("candidate = %v, want cyber account when quota health is competitive", got)
+	first := pool.candidate("", nil, AccountTypeCodex, "", "")
+	second := pool.candidate("", nil, AccountTypeCodex, "", "")
+	if first == nil || second == nil || first == second {
+		t.Fatal("expected both healthy accounts to serve ordinary traffic")
 	}
 }
 
-func TestCandidateWeightsOrdinaryTrafficWithoutStarvingNonCyberAccounts(t *testing.T) {
+func TestCandidateSharesOrdinaryTrafficEvenly(t *testing.T) {
 	accounts := []*Account{
 		{ID: "cyber-a", Type: AccountTypeCodex, PlanType: "pro", CyberAccess: true, Usage: UsageSnapshot{SecondaryUsedPercent: 0.10}},
 		{ID: "cyber-b", Type: AccountTypeCodex, PlanType: "pro", CyberAccess: true, Usage: UsageSnapshot{SecondaryUsedPercent: 0.10}},
@@ -305,14 +307,9 @@ func TestCandidateWeightsOrdinaryTrafficWithoutStarvingNonCyberAccounts(t *testi
 		counts[candidate.ID]++
 	}
 
-	for _, id := range []string{"cyber-a", "cyber-b"} {
-		if counts[id] != 20 {
-			t.Fatalf("%s selections = %d, want 20", id, counts[id])
-		}
-	}
-	for _, id := range []string{"ordinary-a", "ordinary-b"} {
-		if counts[id] != 10 {
-			t.Fatalf("%s selections = %d, want 10", id, counts[id])
+	for _, a := range accounts {
+		if counts[a.ID] != 15 {
+			t.Fatalf("%s selections = %d, want 15", a.ID, counts[a.ID])
 		}
 	}
 }
