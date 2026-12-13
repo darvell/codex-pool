@@ -148,7 +148,10 @@ func TestRustlsLiveFingerprint(t *testing.T) {
 				t.Fatalf("unexpected %s %d", resp.Proto, resp.StatusCode)
 			}
 			var report struct {
-				JA4 string
+				JA4   string
+				HTTP2 struct {
+					Fingerprint string `json:"akamai_fingerprint"`
+				}
 				TLS struct{ Raw struct{ Length int } }
 			}
 			if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&report); err != nil {
@@ -157,7 +160,10 @@ func TestRustlsLiveFingerprint(t *testing.T) {
 			if report.JA4 != tc.ja4 || report.TLS.Raw.Length != tc.size {
 				t.Fatalf("got JA4 %s (%d bytes); want %s (%d bytes)", report.JA4, report.TLS.Raw.Length, tc.ja4, tc.size)
 			}
-			t.Logf("%s %s (%d bytes)", resp.Proto, report.JA4, report.TLS.Raw.Length)
+			if tc.proto == 2 && report.HTTP2.Fingerprint != codexHTTP2Fingerprint {
+				t.Fatalf("got HTTP/2 %q, want %q", report.HTTP2.Fingerprint, codexHTTP2Fingerprint)
+			}
+			t.Logf("%s %s (%d bytes) HTTP/2=%q", resp.Proto, report.JA4, report.TLS.Raw.Length, report.HTTP2.Fingerprint)
 		})
 	}
 }

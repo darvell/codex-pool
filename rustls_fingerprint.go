@@ -15,7 +15,6 @@ import (
 	"time"
 
 	utls "github.com/refraction-networking/utls"
-	"golang.org/x/net/http2"
 )
 
 // Codex CLI 0.173.0's rustls WebSocket ClientHello shuffles extensions and
@@ -161,19 +160,14 @@ func (d *rustlsDialer) dial(ctx context.Context, network, addr string, h2 bool) 
 type rustlsHybridTransport struct {
 	standard           http.RoundTripper
 	bases              []*url.URL
-	h2                 *http2.Transport
+	h2                 *codexHTTP2Transport
 	h1                 *http.Transport
 	httpReady, wsReady sync.Once
 }
 
 func newRustlsHybridTransport(standard http.RoundTripper, d *rustlsDialer, bases ...*url.URL) *rustlsHybridTransport {
 	return &rustlsHybridTransport{standard: standard, bases: bases,
-		h2: &http2.Transport{
-			DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-				return d.dial(ctx, network, addr, true)
-			},
-			IdleConnTimeout: 90 * time.Second, ReadIdleTimeout: upstreamHTTP2ReadIdleTimeout, PingTimeout: upstreamHTTP2PingTimeout,
-		},
+		h2: newCodexHTTP2Transport(d, bases),
 		h1: &http.Transport{
 			DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				return d.dial(ctx, network, addr, false)

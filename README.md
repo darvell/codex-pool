@@ -174,9 +174,11 @@ Fresh connections measured on `https://kittens.sh/api/all` against rustls 0.23.4
 | HTTP (`h2`, `http/1.1`) | `t13d1011h2_61a7ad8aa9b6_0d308c48d2a3` | 1480 |
 | WebSocket TLS (no ALPN) | `t13d101000_61a7ad8aa9b6_0d308c48d2a3` | 1462 |
 
-Extension order varies, so JA3 is not stable. These are fresh TLS handshakes, not resumed sessions or a claim of matching HTTP/2 framing. The Go HTTP/2 client retains its own flow-control windows, header limits and pseudo-header order.
+The HTTP/2 fingerprint is `2:0;4:2097152;5:16384;6:16384|5177345|0|m,s,a,p`. It matches a loopback Responses POST from Codex CLI 0.173.0 using a test CA and the reqwest reference on kittens.sh. This sets a 2 MiB stream window, 5 MiB connection window, 16 KiB maximum frame and response header list sizes, and pseudo-headers in `:method`, `:scheme`, `:authority`, `:path` order. Only the Codex HTTP/2 pool uses these settings.
 
-`go test -run '^TestRustls' .` checks the wire profile and streaming locally. For a credential-free external fingerprint comparison set `CODEX_RUSTLS_PROBE_KITTENS=1` and run `go test -count=1 -run '^TestRustlsLiveFingerprint$' .`. To exercise two real Codex turns, set `CODEX_RUSTLS_PROBE_ACCOUNT` to an active upstream account JSON file and run `go test -count=1 -run '^TestRustlsLiveCodex$' .`. The latter uses the catalog default or `CODEX_RUSTLS_PROBE_MODEL` and does not refresh credentials.
+These measurements cover fresh TLS handshakes and initial HTTP/2 frames, not resumed sessions, arbitrary header order, or byte-for-byte equivalence. TLS extension order varies, so JA3 is not stable.
+
+`go test -run '^Test(Rustls|CodexHTTP2)' .` checks the wire profile and streaming locally. For a credential-free external fingerprint comparison set `CODEX_RUSTLS_PROBE_KITTENS=1` and run `go test -count=1 -run '^TestRustlsLiveFingerprint$' .`. To exercise two real Codex turns, set `CODEX_RUSTLS_PROBE_ACCOUNT` to an active upstream account JSON file and run `go test -count=1 -run '^TestRustlsLiveCodex$' .`. The latter uses the catalog default or `CODEX_RUSTLS_PROBE_MODEL` and does not refresh credentials.
 
 ### Operator API
 
