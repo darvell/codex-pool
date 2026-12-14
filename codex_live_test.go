@@ -3,9 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCodexRealtimeCallIdentity(t *testing.T) {
@@ -61,5 +66,52 @@ func TestRewriteCodexLiveCall(t *testing.T) {
 	}
 	if delegation, ok := session["delegation"].(map[string]any); !ok || delegation["type"] != "client" {
 		t.Fatalf("session delegation = %#v", session["delegation"])
+	}
+}
+
+func TestProxyChatGPTSkydive(t *testing.T) {
+	t.Setenv("POOL_JWT_SECRET", "test-secret")
+	// This malformed offer exercises ChatGPT's JSON validation without
+	// requiring a live voice session or making assumptions about its schema.
+	const body = `{"offer":42}`
+	const rejection = `{"error":{"code":"invalid_json","message":"Invalid Skydive session request"}}`
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/realtime/sd" {
+			http.Error(w, "wrong upstream path: "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.RawQuery != "client_version=test" || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("changed Skydive request: %s %s %q", r.Method, r.URL, r.Header.Get("Content-Type"))
+		}
+		if r.Header.Get("Authorization") != "Bearer upstream-token" || r.Header.Get("ChatGPT-Account-ID") != "upstream-account" || r.Header.Get("OpenAI-Beta") != "" {
+			t.Error("incorrect upstream authentication or Responses beta header")
+		}
+		if raw, err := io.ReadAll(r.Body); err != nil || string(raw) != body {
+			t.Errorf("request body changed: %q, %v", raw, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, rejection)
+	}))
+	defer upstream.Close()
+
+	responses := mustParse(upstream.URL + "/backend-api/codex")
+	public := mustParse("https://api.openai.com")
+	codex := NewCodexProviderWithRealtime(responses, public, mustParse(upstream.URL+"/backend-api"), nil)
+	h := &proxyHandler{
+		cfg:       &config{requestTimeout: 5 * time.Second, maxAttempts: 2, maxInMemoryBodyBytes: 1024, disableRefresh: true},
+		transport: upstream.Client().Transport,
+		pool:      newPoolState([]*Account{{Type: AccountTypeCodex, ID: "test", AccessToken: "upstream-token", AccountID: "upstream-account"}}, false),
+		registry:  NewProviderRegistry(codex, NewClaudeProvider(public), NewGeminiProvider(public, public)),
+		metrics:   newMetrics(),
+		recent:    newRecentErrors(5),
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/realtime/sd?client_version=test", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+generateClaudePoolToken("test-secret", "voice-user"))
+	r.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest || w.Header().Get("Content-Type") != "application/json" || w.Body.String() != rejection {
+		t.Fatalf("Skydive response = %d %q %q", w.Code, w.Header().Get("Content-Type"), w.Body.String())
 	}
 }

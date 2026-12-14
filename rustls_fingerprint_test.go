@@ -31,6 +31,8 @@ func TestRustlsProviderSelection(t *testing.T) {
 			"https://chatgpt.com/backend-api/codex/responses/compact": true,
 			"https://chatgpt.com/backend-api/wham/usage":              true,
 			"https://api.openai.com/v1/realtime":                      true,
+			"https://chatgpt.com/realtime/sd":                         true,
+			"https://chatgpt.com/realtime/sd-other":                   false,
 			"https://chatgpt.com/backend-api/conversation":            false,
 			"https://chatgpt.com/backend-api/codex-other":             false,
 			"https://chatgpt.com.invalid/backend-api/codex/responses": false,

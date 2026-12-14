@@ -373,7 +373,14 @@ func codexUsageWindowFromHeaders(headers http.Header, slot string) *codexUsageWi
 	return window
 }
 
+const codexSkydivePath = "/realtime/sd"
+
 func (p *CodexProvider) UpstreamURL(path string) *url.URL {
+	if normalizeNoopPath(path) == codexSkydivePath {
+		// Skydive lives at the ChatGPT origin root, not under /backend-api/codex
+		// or on the public Realtime API host.
+		return p.responsesBase.ResolveReference(&url.URL{Path: "/"})
+	}
 	if contextRoute(path) {
 		return p.responsesBase
 	}
@@ -395,7 +402,7 @@ func (p *CodexProvider) UpstreamURL(path string) *url.URL {
 // transports so ordinary /v1 requests retain their existing ChatGPT routing.
 func isCodexRealtimePath(path string) bool {
 	path = normalizeNoopPath(path)
-	return path == "/v1/realtime" ||
+	return path == codexSkydivePath || path == "/v1/realtime" ||
 		strings.HasPrefix(path, "/v1/realtime/") ||
 		isCodexLivePath(path)
 }
@@ -419,7 +426,8 @@ func isCodexLivePath(path string) bool {
 }
 
 func (p *CodexProvider) MatchesPath(path string) bool {
-	return strings.HasPrefix(path, "/v1/") ||
+	return normalizeNoopPath(path) == codexSkydivePath ||
+		strings.HasPrefix(path, "/v1/") ||
 		strings.HasPrefix(path, "/responses") ||
 		strings.HasPrefix(path, "/ws") ||
 		strings.HasPrefix(path, "/backend-api/") ||
@@ -431,6 +439,9 @@ func (p *CodexProvider) NormalizePath(path string) string {
 		return nativeContextPath(path)
 	}
 	normalized := normalizeNoopPath(path)
+	if normalized == codexSkydivePath {
+		return codexSkydivePath
+	}
 	if normalized == "/live" {
 		return "/v1/live"
 	}

@@ -111,7 +111,8 @@ func providerTransport(mode string, cfg *config, standard http.RoundTripper) htt
 	log.Print("codex rustls/uTLS enabled (HTTP/2, WebSocket, direct OAuth); Anthropic Node.js/uTLS enabled")
 	wham := *cfg.whamBase
 	wham.Path = singleJoin(wham.Path, "/wham")
-	return newRustlsHybridTransport(anthropic, newRustlsDialer(), cfg.responsesBase, cfg.realtimeBase, &wham)
+	skydive := cfg.responsesBase.ResolveReference(&url.URL{Path: codexSkydivePath})
+	return newRustlsHybridTransport(anthropic, newRustlsDialer(), cfg.responsesBase, cfg.realtimeBase, &wham, skydive)
 }
 
 var errRustlsHTTP1 = errors.New("rustls: peer did not negotiate h2")
