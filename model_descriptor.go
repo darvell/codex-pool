@@ -22,9 +22,11 @@ func projectModel(provider AccountType, publicID, upstreamID string, model Disco
 	protocol := modelProtocol(provider, publicID)
 	if provider == AccountTypeCodex && strings.EqualFold(publicID, astraSlug) {
 		if model.MaxContextWindow <= 0 {
-			model.MaxContextWindow = astraDefaultContext
+			model.MaxContextWindow = int(max(872000, float64(model.ContextWindow)))
 		}
-		model.ContextWindow = min(astraDefaultContext, model.MaxContextWindow)
+		if model.ContextWindow <= 0 {
+			model.ContextWindow = min(272000, model.MaxContextWindow)
+		}
 	}
 	description := model.Description
 	if isMistralType(provider) {

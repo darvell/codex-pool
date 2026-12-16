@@ -287,9 +287,8 @@ func isGPT5CatalogModel(id string) bool {
 }
 
 const (
-	astraSlug           = "gpt-6.3-astra"
-	astraName           = "GPT-6.3 Astra"
-	astraDefaultContext = 872000
+	astraSlug = "gpt-6.3-astra"
+	astraName = "GPT-6.3 Astra"
 )
 
 // Discovery can be empty at startup. Keep Astra selectable without inventing

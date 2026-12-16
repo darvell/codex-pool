@@ -112,11 +112,14 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 	for _, model := range descriptors {
 		key := strings.ToLower(model.ID)
 		if row := seen[key]; key == astraSlug && row != nil {
-			if limit, ok := row["max_context_window"].(float64); ok && limit > 0 {
-				row["context_window"] = min(astraDefaultContext, int(limit))
-			} else {
-				row["context_window"] = model.ContextWindow
-				row["max_context_window"] = model.MaxContextWindow
+			window, _ := row["context_window"].(float64)
+			limit, _ := row["max_context_window"].(float64)
+			if limit <= 0 {
+				limit = max(float64(model.MaxContextWindow), window)
+				row["max_context_window"] = limit
+			}
+			if window <= 0 {
+				row["context_window"] = min(model.ContextWindow, int(limit))
 			}
 		}
 		if seen[key] != nil || isGPT5CatalogModel(key) || !isCodexPickerModel(model) {

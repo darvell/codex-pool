@@ -117,7 +117,7 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 		for _, native := range []bool{false, true} {
 			account.codexCatalog = nil
 			if native {
-				account.codexCatalog = &nativeCodexCatalog{version: "0.177.1", rows: json.RawMessage(`[{"slug":"gpt-6.3-astra","visibility":"hide","supported_in_api":false,"use_responses_lite":true,"supports_reasoning_effort_updates":true,"context_window":272000},{"slug":"gpt-6.3-astra"}]`)}
+				account.codexCatalog = &nativeCodexCatalog{version: "0.177.1", rows: json.RawMessage(`[{"slug":"gpt-6.3-astra","visibility":"hide","supported_in_api":false,"use_responses_lite":true,"supports_reasoning_effort_updates":true,"context_window":400000},{"slug":"gpt-6.3-astra"}]`)}
 			}
 			rr := httptest.NewRecorder()
 			h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path+"?client_version=0.177.1", nil))
@@ -140,7 +140,11 @@ func TestCodexCatalogAlwaysListsAstra(t *testing.T) {
 					continue
 				}
 				count++
-				if row.Context != 872000 || row.MaxContext != 872000 {
+				wantContext := 272000
+				if native {
+					wantContext = 400000
+				}
+				if row.Context != wantContext || row.MaxContext != 872000 {
 					t.Errorf("%s native=%t: Astra context=%d max=%d", path, native, row.Context, row.MaxContext)
 				}
 				if row.Updates == nil || *row.Updates {
@@ -178,7 +182,7 @@ func TestCodexCatalogDiscoveredWindows(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &catalog); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]int{"gpt-6.3-astra": {872000, 922000}, "gpt-6.2-sol": {500000, 872000}}
+	want := map[string][2]int{"gpt-6.3-astra": {272000, 922000}, "gpt-6.2-sol": {500000, 872000}}
 	for _, row := range catalog.Models {
 		if limits, ok := want[row.Slug]; ok {
 			if got := [2]int{row.Context, row.MaxContext}; got != limits {
@@ -195,12 +199,12 @@ func TestCodexCatalogDiscoveredWindows(t *testing.T) {
 func TestPoolAstraDefault(t *testing.T) {
 	t.Setenv("POOL_JWT_SECRET", "catalog-test")
 	for _, tc := range []struct{ limit, want int }{
-		{872000, 872000},
-		{0, 872000},
-		{500000, 500000},
+		{872000, 320000},
+		{0, 320000},
+		{500000, 320000},
 	} {
 		account := &Account{Type: AccountTypeCodex, Models: map[string]DiscoveredModel{
-			astraSlug: {ID: astraSlug, ContextWindow: 272000, MaxContextWindow: tc.limit},
+			astraSlug: {ID: astraSlug, ContextWindow: 320000, MaxContextWindow: tc.limit},
 		}}
 		h := &proxyHandler{cfg: &config{}, pool: newPoolState([]*Account{account}, false)}
 		req := httptest.NewRequest(http.MethodGet, "/api/pool/models", nil)
@@ -234,7 +238,7 @@ func TestCuteAstraBeforeRefresh(t *testing.T) {
 	}
 	for _, model := range settings.CustomModels {
 		if model.ID == astraSlug {
-			if model.ContextWindow != 872000 || model.Protocol != "openai" {
+			if model.ContextWindow != 272000 || model.Protocol != "openai" {
 				t.Errorf("Astra context=%d protocol=%s", model.ContextWindow, model.Protocol)
 			}
 			return
