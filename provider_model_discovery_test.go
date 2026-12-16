@@ -59,9 +59,9 @@ func TestGPT6CatalogUsesLongContextDespiteDiscoveryDefault(t *testing.T) {
 		}
 	}
 	aliases := newModelAliases(nil)
-	for _, id := range []string{"gpt-6.1-sol", "gpt-6-luna"} {
+	for id, target := range map[string]string{"gpt-6.1-sol": "gpt-6.2-sol", "gpt-6-luna": "gpt-6-luna"} {
 		variant := id + "[1m]"
-		if resolved, ok := aliases.resolve(variant); !ok || resolved != id {
+		if resolved, ok := aliases.resolve(variant); !ok || resolved != target {
 			t.Fatalf("%s resolves to %q, aliased=%v", variant, resolved, ok)
 		}
 		if got := pool.candidateForModel("", nil, AccountTypeCodex, "", "", variant); got == nil {

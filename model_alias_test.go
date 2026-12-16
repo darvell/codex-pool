@@ -23,7 +23,7 @@ func TestDefaultModelAliasGPT56ToSol(t *testing.T) {
 		t.Fatalf("resolve(gpt-6-sol) = (%q, %v), want (gpt-6.2-sol, true)", got, ok)
 	}
 	// Real variant names pass through.
-	for _, model := range []string{"gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"} {
+	for _, model := range []string{"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"} {
 		got, ok = aliases.resolve(model)
 		if ok || got != model {
 			t.Fatalf("resolve(%q) = (%q, %v), want passthrough", model, got, ok)
@@ -32,7 +32,8 @@ func TestDefaultModelAliasGPT56ToSol(t *testing.T) {
 
 	for model, want := range map[string]string{
 		"gpt-6-sol[1m]":     "gpt-6.2-sol",
-		"gpt-6.1-sol[1m]":   "gpt-6.1-sol",
+		"gpt-6.1-sol":       "gpt-6.2-sol",
+		"gpt-6.1-sol[1m]":   "gpt-6.2-sol",
 		"gpt-5.6-sol[1m]":   "gpt-5.6-sol",
 		"gpt-5.6-terra[1m]": "gpt-5.6-terra",
 		"gpt-5.6-luna[1m]":  "gpt-5.6-luna",
@@ -94,7 +95,8 @@ func TestGPT6LongProfilesRewriteRequests(t *testing.T) {
 	for input, want := range map[string]string{
 		"gpt-6-sol":       "gpt-6.2-sol",
 		"gpt-6-sol[1m]":   "gpt-6.2-sol",
-		"gpt-6.1-sol[1m]": "gpt-6.1-sol",
+		"gpt-6.1-sol":     "gpt-6.2-sol",
+		"gpt-6.1-sol[1m]": "gpt-6.2-sol",
 		"gpt-6-luna[1m]":  "gpt-6-luna",
 	} {
 		body := []byte(`{"model":"` + input + `","input":"hi"}`)
@@ -105,6 +107,10 @@ func TestGPT6LongProfilesRewriteRequests(t *testing.T) {
 		frame := applyModelAliasToJSONFrame(&proxyHandler{aliases: aliases}, "req", []byte(`{"type":"response.create","model":"`+input+`"}`))
 		if !bytes.Contains(frame, []byte(`"model":"`+want+`"`)) {
 			t.Fatalf("%s WebSocket frame = %s", input, frame)
+		}
+		nested := applyModelAliasToJSONFrame(&proxyHandler{aliases: aliases}, "req", []byte(`{"type":"response.create","response":{"model":"`+input+`","input":[]}}`))
+		if extractCodexWebSocketRequestedModel(nested) != want {
+			t.Fatalf("%s nested frame = %s", input, nested)
 		}
 	}
 }

@@ -9,8 +9,9 @@ import (
 // defaultModelAliases are always registered unless overridden by config.toml
 // [model_aliases]. Keys are matched case-insensitively at resolve time.
 var defaultModelAliases = profileRequestAliases(map[string]string{
-	"gpt-5.6":   "gpt-5.6-sol",
-	"gpt-6-sol": "gpt-6.2-sol",
+	"gpt-5.6":     "gpt-5.6-sol",
+	"gpt-6-sol":   "gpt-6.2-sol",
+	"gpt-6.1-sol": "gpt-6.2-sol",
 })
 
 // modelAliases manages model name aliases. Thread-safe for hot-reload.
@@ -52,6 +53,14 @@ func (m *modelAliases) resolve(model string) (string, bool) {
 	defer m.mu.RUnlock()
 	if target, ok := m.aliases[strings.ToLower(model)]; ok {
 		return target, true
+	}
+	// Resolve legacy Sol before the request path consumes effort/tier suffixes.
+	if strings.HasPrefix(strings.ToLower(model), "gpt-6.1-sol") {
+		withoutBudget, _, _ := parseThinkingSuffix(model)
+		base, _, _ := stripCodexModelSuffixes(withoutBudget)
+		if target, ok := m.aliases[strings.ToLower(base)]; ok {
+			return target + model[len(base):], true
+		}
 	}
 	return model, false
 }

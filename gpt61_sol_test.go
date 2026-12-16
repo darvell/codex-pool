@@ -13,7 +13,7 @@ func TestGPT61SolRegistry(t *testing.T) {
 		t.Fatalf("GPT-6.1-Sol 1M catalog metadata = %+v, present=%v", variant, ok)
 	}
 
-	if resolved, aliased := newModelAliases(nil).resolve("gpt-6.1-sol[1m]"); !aliased || resolved != "gpt-6.1-sol" {
+	if resolved, aliased := newModelAliases(nil).resolve("gpt-6.1-sol[1m]"); !aliased || resolved != "gpt-6.2-sol" {
 		t.Fatalf("GPT-6.1-Sol 1M alias = %q, aliased=%v", resolved, aliased)
 	}
 }

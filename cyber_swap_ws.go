@@ -1218,13 +1218,13 @@ func (s *codexRelayState) recordCompletedUsage(data []byte, turn *codexRelayTurn
 	s.h.recordUsage(account, *ru)
 }
 
-// applyModelAliasToJSONFrame rewrites a top-level JSON "model" field when a
+// applyModelAliasToJSONFrame rewrites flat and nested response.create models when a
 // configured/built-in alias matches (e.g. gpt-5.6 -> gpt-5.6-sol).
 func applyModelAliasToJSONFrame(h *proxyHandler, reqID string, data []byte) []byte {
 	if h == nil || h.aliases == nil || len(data) == 0 {
 		return data
 	}
-	model := extractRequestedModelFromJSON(data)
+	model := extractCodexWebSocketRequestedModel(data)
 	if model == "" {
 		return data
 	}
@@ -1232,7 +1232,7 @@ func applyModelAliasToJSONFrame(h *proxyHandler, reqID string, data []byte) []by
 	if !ok || resolved == model {
 		return data
 	}
-	if rewritten := rewriteModelInBody(data, resolved); rewritten != nil {
+	if rewritten, err := redirectWSModel(data, resolved); err == nil {
 		if h.cfg != nil && h.cfg.debug.Load() {
 			log.Printf("[%s] ws model alias: %s -> %s", reqID, model, resolved)
 		}

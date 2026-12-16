@@ -18,6 +18,10 @@ func TestModelRedirectHTTP(t *testing.T) {
 	}{
 		{"matching", "192.0.2.42", "gpt-5.4", "gpt-5.5", false, false},
 		{"other origin", "192.0.2.43", "gpt-5.4", "gpt-5.4", false, false},
+		{"legacy Sol", "192.0.2.43", "gpt-6.1-sol", "gpt-6.2-sol", false, false},
+		{"legacy Sol long", "192.0.2.43", "gpt-6.1-sol[1m]", "gpt-6.2-sol", true, false},
+		{"legacy Sol effort", "192.0.2.43", "gpt-6.1-sol-high", "gpt-6.2-sol", false, true},
+		{"legacy Sol budget", "192.0.2.43", "gpt-6.1-sol(8192)", "gpt-6.2-sol", true, false},
 		{"chunked", "192.0.2.42", "gpt-5.4", "gpt-5.5", true, false},
 		{"large", "192.0.2.42", "gpt-5.4", "gpt-5.5", false, true},
 	} {
@@ -37,6 +41,7 @@ func TestModelRedirectHTTP(t *testing.T) {
 				return preflightReply(), nil
 			}))
 			h.cfg.maxSpoolBodyBytes = 1 << 20
+			h.aliases = newModelAliases(nil)
 			h.modelRedirects = newModelRedirects(map[string]string{"192.0.2.42": "gpt-5.5"})
 			h.serviceTierOverride = newModelRedirects(map[string]string{"192.0.2.42": "default"})
 			input := "hi"
