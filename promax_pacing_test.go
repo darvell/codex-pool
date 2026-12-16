@@ -154,14 +154,14 @@ func TestProMaxPacingAcrossAccounts(t *testing.T) {
 	p := newPoolState([]*Account{deferred, preferred, pro}, false)
 	p.pin("conversation", deferred.ID)
 	counts := map[*Account]int{}
-	for range 12 {
+	for range 15 {
 		got := p.candidate("conversation", nil, AccountTypeCodex, "pro", "")
 		counts[got]++
 		if got := p.candidateWithCyberAccess(nil, AccountTypeCodex, "pro", ""); got != pro {
 			t.Fatalf("expected higher-headroom Pro on restricted fallback, got %v", got)
 		}
 	}
-	if counts[preferred] != 6 || counts[pro] != 6 || counts[deferred] != 0 {
+	if counts[preferred] != 9 || counts[pro] != 6 || counts[deferred] != 0 {
 		t.Fatalf("paced handoff: preferred=%d pro=%d deferred=%d", counts[preferred], counts[pro], counts[deferred])
 	}
 }

@@ -25,15 +25,18 @@ func reloadRoutingPool(t *testing.T, p *poolState) {
 }
 
 func TestCodexRoutingReloadFairness(t *testing.T) {
-	p, a, _ := recoveryPool()
-	counts := map[string]int{}
-	for range 20 {
-		got := p.candidate("", nil, AccountTypeCodex, "pro", "")
-		counts[got.ID]++
-		reloadRoutingPool(t, p)
-	}
-	if counts[a.ID] != 10 {
-		t.Fatalf("equal peers across reloads: %v", counts)
+	for plan, want := range map[string]int{"pro": 10, "promax": 12} {
+		p, a, _ := recoveryPool()
+		a.PlanType = plan
+		counts := map[string]int{}
+		for range 20 {
+			got := p.candidate("", nil, AccountTypeCodex, "pro", "")
+			counts[got.ID]++
+			reloadRoutingPool(t, p)
+		}
+		if counts[a.ID] != want {
+			t.Fatalf("%s vs pro across reloads: %v, want %d/20 for %s", plan, counts, want, a.ID)
+		}
 	}
 }
 

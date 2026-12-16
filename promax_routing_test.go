@@ -97,17 +97,18 @@ func TestMixedPlanFairShare(t *testing.T) {
 	accounts := []*Account{{ID: "one", Type: AccountTypeCodex, PlanType: "promax"}, {ID: "two", Type: AccountTypeCodex, PlanType: "pro"}, {ID: "three", Type: AccountTypeCodex, PlanType: "prolite"}, {ID: "four", Type: AccountTypeCodex, PlanType: "self_serve_business_prolite", CyberAccess: true}}
 	p := newPoolState(accounts, false)
 	counts := map[*Account]int{}
-	for range 240 {
+	for range 270 {
 		counts[p.candidateForModel("", nil, AccountTypeCodex, "pro", "", astraSlug)]++
 	}
-	for _, a := range accounts {
-		if counts[a] != 60 {
-			t.Fatalf("%s got %d/240, want 60", a.PlanType, counts[a])
+	for i, want := range []int{90, 60, 60, 60} {
+		a := accounts[i]
+		if counts[a] != want {
+			t.Fatalf("%s got %d/270, want %d", a.PlanType, counts[a], want)
 		}
 	}
 }
 
-func TestProMaxGetsEqualLoadAwareShare(t *testing.T) {
+func TestProMaxGetsWeightedLoadAwareShare(t *testing.T) {
 	pro := &Account{ID: "pro", Type: AccountTypeCodex, PlanType: "pro"}
 	max := &Account{ID: "max", Type: AccountTypeCodex, PlanType: "promax"}
 	p := newPoolState([]*Account{pro, max}, false)
@@ -125,8 +126,8 @@ func TestProMaxGetsEqualLoadAwareShare(t *testing.T) {
 		return maxN, proN
 	}
 
-	if maxN, proN := count(); maxN != 20 || proN != 20 {
-		t.Fatalf("idle split max=%d pro=%d, want 20 each", maxN, proN)
+	if maxN, proN := count(); maxN != 24 || proN != 16 {
+		t.Fatalf("idle split max=%d pro=%d, want 24 and 16", maxN, proN)
 	}
 
 	// A busy Pro Max sheds new work to the idle account.

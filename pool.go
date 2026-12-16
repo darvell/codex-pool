@@ -1025,7 +1025,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		tier         int
 		secondaryPct float64
 		score        float64
-		health       float64
+		weight       float64
 		route        *codexRouting
 		recovery     overloadRecovery
 		overBudget   bool
@@ -1088,12 +1088,17 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			route = a.routingLocked()
 		}
 		score := scoreAccountLocked(a, now) * health
+		weight := health
+		if accountType == AccountTypeCodex && normalizeCodexPlanType(a.PlanType) == codexPlanProMax {
+			// Favor Pro Max for new conversations without changing quota pacing or failover scores.
+			weight *= 1.5
+		}
 		overBudget := accountType == AccountTypeCodex && proMaxOverBudgetLocked(a, now)
 		isOverloaded := recovery.until.After(now)
 		a.mu.Unlock()
 		// Prefer less-loaded accounts
 		score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
-		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, health: health, route: route, recovery: recovery, overBudget: overBudget}
+		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, weight: weight, route: route, recovery: recovery, overBudget: overBudget}
 		if isOverloaded {
 			overloaded = append(overloaded, sa)
 			continue
@@ -1166,9 +1171,8 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			weights := make([]float64, len(candidates))
 			var total float64
 			for i, candidate := range candidates {
-				// Plans affect eligibility and pacing, not the share of new work.
 				load := max(0, float64(atomic.LoadInt64(&candidate.acc.Inflight)))
-				weights[i] = candidate.health / ((1 + load) * float64(int(1)<<candidate.recovery.steps))
+				weights[i] = candidate.weight / ((1 + load) * float64(int(1)<<candidate.recovery.steps))
 				total += weights[i]
 			}
 			var winner *scoredAccount
