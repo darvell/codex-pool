@@ -155,3 +155,22 @@ func TestCodexRoutingLateOutcome(t *testing.T) {
 		t.Error("old socket's upstream wait did not reach the current scheduler")
 	}
 }
+
+func TestCodexRoutingReloadPins(t *testing.T) {
+	p, max, pro := recoveryPool()
+	pro.AccountID, pro.ChatGPTUserID = "workspace", "user"
+	max.AccountID, max.ChatGPTUserID = "workspace", "other"
+	p.pin("warm", pro.ID)
+	reloadRoutingPool(t, p)
+	if got := p.candidate("warm", nil, AccountTypeCodex, "pro", ""); got.ID != pro.ID {
+		t.Fatalf("reload moved warm conversation to %s", got.ID)
+	}
+	fresh := []*Account{{ID: pro.ID, Type: AccountTypeCodex, PlanType: "pro", AccountID: "workspace", ChatGPTUserID: "replacement"}}
+	preserveUsageSnapshots(p.allAccounts(), fresh)
+	if err := p.replaceWithAntigravityRegistry(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.convPin["warm"]; ok {
+		t.Fatal("replacement user inherited a conversation pin")
+	}
+}

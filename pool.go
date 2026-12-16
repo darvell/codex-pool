@@ -553,16 +553,32 @@ func (p *poolState) replaceWithAntigravityRegistry(accs []*Account) error {
 	// that may still be serving requests. Old reservations release their old
 	// objects; generation checks prevent their outcomes from mutating current
 	// state or persisting over a reload.
+	oldCodex := make(map[string]string)
+	for _, account := range p.accounts {
+		if account.Type == AccountTypeCodex {
+			account.mu.Lock()
+			oldCodex[account.ID] = chatGPTPhysicalLocked(account)
+			account.mu.Unlock()
+		}
+	}
 	p.accounts = accs
+	stableCodex := make(map[string]bool)
 	preservedPins := make(map[string]string)
 	currentIDs := make(map[string]bool)
 	for _, account := range accs {
 		if account.Type == AccountTypeAntigravity {
 			currentIDs[account.ID] = true
+		} else if account.Type == AccountTypeCodex {
+			account.mu.Lock()
+			identity := chatGPTPhysicalLocked(account)
+			account.mu.Unlock()
+			if identity != "" && identity == oldCodex[account.ID] {
+				stableCodex[account.ID] = true
+			}
 		}
 	}
 	for key, accountID := range p.convPin {
-		if strings.HasPrefix(key, "antigravity:") && currentIDs[accountID] {
+		if (strings.HasPrefix(key, "antigravity:") && currentIDs[accountID]) || stableCodex[accountID] {
 			preservedPins[key] = accountID
 		}
 	}
