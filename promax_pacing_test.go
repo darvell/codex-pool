@@ -165,3 +165,35 @@ func TestProMaxPacingAcrossAccounts(t *testing.T) {
 		t.Fatalf("paced handoff: preferred=%d pro=%d deferred=%d", counts[preferred], counts[pro], counts[deferred])
 	}
 }
+
+func TestProMaxPeerPressure(t *testing.T) {
+	now := time.Now()
+	seat := func(id, plan string, used float64) *Account {
+		return &Account{ID: id, Type: AccountTypeCodex, PlanType: plan,
+			Usage: UsageSnapshot{SecondaryUsedPercent: used, SecondaryResetAt: now.Add(140 * time.Hour)}}
+	}
+	max := seat("max", "promax", .33)
+	busy := seat("busy", "promax", .01)
+	busy.coolOverloadLocked(now, time.Minute)
+	pro := seat("pro", "pro", .46)
+	fresh := seat("fresh", "pro", .13)
+	p := newPoolState([]*Account{max, busy, pro, fresh}, false)
+	counts := map[string]int{}
+	for range 70 {
+		counts[p.candidateForModel("", nil, AccountTypeCodex, "pro", "", astraSlug).ID]++
+	}
+	if counts["max"] != 30 || counts["pro"] != 20 || counts["fresh"] != 20 || counts["busy"] != 0 {
+		t.Fatalf("unexpected split: %v", counts)
+	}
+	for _, a := range []*Account{max, pro, fresh} {
+		p.pin("warm", a.ID)
+		if got := p.candidate("warm", nil, AccountTypeCodex, "pro", ""); got != a {
+			t.Fatalf("lost warm pin on %s", a.ID)
+		}
+	}
+	for range 10 {
+		if got := p.candidate("", map[string]bool{pro.ID: true}, AccountTypeCodex, "pro", ""); got != fresh {
+			t.Fatal("excluded peer changed pacing")
+		}
+	}
+}

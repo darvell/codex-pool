@@ -1108,6 +1108,17 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 
 	selectCandidate := func(accounts []scoredAccount) *Account {
 		threshold := p.tierThreshold
+		// Don't pace a Pro Max out of rotation while a selectable peer
+		// in the same tier has already spent more of its weekly quota.
+		var peerUsage float64
+		if accountType == AccountTypeCodex {
+			for i := range accounts {
+				sa := &accounts[i]
+				if sa.tier == 1 && !sa.overBudget && !sa.recovery.until.After(now) {
+					peerUsage = max(peerUsage, sa.secondaryPct)
+				}
+			}
+		}
 		var proMaxDeferred []*scoredAccount
 		var tier1Below, tier1Any []*scoredAccount
 		var tier2Below, tier2Any []*scoredAccount
@@ -1115,8 +1126,13 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		for i := range accounts {
 			sa := &accounts[i]
 			if sa.overBudget {
-				proMaxDeferred = append(proMaxDeferred, sa)
-				continue
+				if sa.secondaryPct >= peerUsage || sa.recovery.steps > 0 {
+					proMaxDeferred = append(proMaxDeferred, sa)
+					continue
+				}
+				if sa.acc == pacedPin {
+					return pacedPin
+				}
 			}
 
 			switch sa.tier {
