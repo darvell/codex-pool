@@ -4,7 +4,11 @@ let createRoot: typeof import("react-dom/client")["createRoot"];
 import { JSDOM } from "jsdom";
 import { App, AccessGate, isArmedAccountAction, OperatorAPIKeys, poolSurplus, providerDisplay } from "./App";
 import { watchVibeSession } from "./contributions";
-import { viewFromSearch } from "./navigation";
+import { navigationGroups, viewFromSearch } from "./navigation";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Overview } from "./Overview";
+import { account } from "./accountFixture";
+import type { PoolStats } from "./types";
 import { createOperatorAPIToken, loadClientApiKey, loadFailureInsights, loadOperatorAPITokens, operatorBootstrap, replaceOperatorAPIToken, revokeOperatorAPIToken, startVibeLogin, vibeLoginStatus } from "./api";
 import type { VibeLoginSession } from "./types";
 
@@ -117,12 +121,45 @@ describe("guest pass form", () => {
 });
 
 describe("viewFromSearch", () => {
+  it("keeps account links and explicit rankings in Providers, not the pool overview", () => {
+    expect(viewFromSearch("?view=accounts&provider=codex&account=a")).toBe("accounts");
+    expect(viewFromSearch("?view=pulse&provider=codex")).toBe("pulse");
+    expect(viewFromSearch("?view=pulse&provider=codex&panel=models")).toBe("accounts");
+    expect(viewFromSearch("?view=pulse&provider=codex&period=24")).toBe("accounts");
+    const links = (role: "operator" | "guest" | "member") => navigationGroups(role).flatMap(g => g.items);
+    expect(links("operator")).toContainEqual(["accounts", "Providers"]);
+    for (const role of ["member", "guest"] as const) {
+      expect(links(role).some(([id]) => id === "accounts" || id === "pulse")).toBe(false);
+    }
+  });
   it("restores a valid workspace and rejects unknown values", () => {
     expect(viewFromSearch("?view=accounts")).toBe("accounts");
     expect(viewFromSearch("?view=operator-api")).toBe("operator-api");
     expect(viewFromSearch("?view=unknown")).toBe("pulse");
     expect(viewFromSearch("")).toBe("pulse");
   });
+});
+
+it("shows pool totals and all providers together without exposing individual accounts", () => {
+  const stats: PoolStats = {
+    generated_at: "2026-12-01T03:15:00Z", total_accounts: 3, total_pool_users: 1, active_accounts: 2,
+    aggregate: {total_input_tokens: 150, total_output_tokens: 25, total_cached_tokens: 0, total_reasoning_tokens: 0,
+      total_billable_tokens: 175, overall_cache_hit_rate_pct: 0, total_api_cost: 0, total_subscription_cost: 0,
+      total_subscription_monthly: 0, overall_roi: 0},
+    accounts: (["codex", "claude", "kimi"] as const).map(type => account({
+      id: type, type, alias: "Private seat", status: type === "kimi" ? "dead" : "healthy",
+    })),
+    provider_requests: {codex: {"2026-12-01T03": 17}, claude: {"2026-12-01T02": 5}},
+    provider_tokens: {codex: 125, claude: 50}, last_24h_tokens: 175, hourly_tokens: {"2026-12-01T03": 125, "2026-12-01T02": 50},
+  };
+  const html = renderToStaticMarkup(createElement(Overview, { stats, navigate: vi.fn() }));
+  const doc = JSDOM.fragment(html);
+  expect(doc.querySelector(".traffic-totals")?.textContent).toContain("22 requests");
+  const rows = [...doc.querySelectorAll("button.provider-line")];
+  expect(rows.map(row => row.querySelector(".mix-name")?.textContent)).toEqual(["Codex", "Claude", "Kimi"]);
+  expect(rows[2].textContent).toContain("None ready");
+  expect(doc.textContent).not.toContain("Private seat");
+  expect(doc.querySelector("select, .account-table, .runways, .usage-split")).toBeNull();
 });
 
 describe("providerDisplay", () => {

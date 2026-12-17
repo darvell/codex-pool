@@ -57,6 +57,9 @@ func TestDashboardHourlyThroughput(t *testing.T) {
 	if stats.ProviderRequests["codex"][now.Format("2006-01-02T15")] != 1 || len(stats.ProviderRequests["codex"]) != 2 || len(stats.ProviderRequests["claude"]) != 1 {
 		t.Fatal(stats.ProviderRequests)
 	}
+	if stats.ProviderTokens["codex"] != 24 || stats.ProviderTokens["claude"] != 19 {
+		t.Fatal(stats.ProviderTokens)
+	}
 	if len(stats.HourlyTokens) != 2 || stats.HourlyTokens[now.Format("2006-01-02T15")] != 31 || stats.Last24hTokens != 43 {
 		t.Fatalf("hourly %v, total %d", stats.HourlyTokens, stats.Last24hTokens)
 	}

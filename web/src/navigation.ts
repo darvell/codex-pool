@@ -4,7 +4,7 @@ type Role = PassportPrincipal["kind"];
 type Workspace = { label: string; group: Partial<Record<Role, string>>; guestLabel?: string; query?: string };
 const WORKSPACES = {
   pulse: { label: "Overview", group: { operator: "Pool" } },
-  accounts: { label: "Accounts", group: { operator: "Pool" }, query: "accounts" },
+  accounts: { label: "Providers", group: { operator: "Pool" }, query: "accounts" },
   insights: { label: "Insights", group: { operator: "Pool" }, query: "insight" },
   "quota-waste": { label: "Quota waste", group: { operator: "Pool" } },
   console: { label: "Members", group: { operator: "Access" } },
@@ -18,7 +18,12 @@ export type View = keyof typeof WORKSPACES;
 type HistoryMode = "push" | "replace";
 
 export function viewFromSearch(search: string): View {
-  const candidate = new URLSearchParams(search).get("view");
+  const params = new URLSearchParams(search);
+  const candidate = params.get("view");
+  // The old overview saved a provider even on a first visit. Only explicit ranking links need migration.
+  if (candidate === "pulse" && params.has("provider") && (params.get("panel") === "models" || params.has("period"))) {
+    return "accounts";
+  }
   return candidate && Object.hasOwn(WORKSPACES, candidate) ? candidate as View : "pulse";
 }
 

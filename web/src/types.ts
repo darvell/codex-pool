@@ -242,6 +242,7 @@ export interface PoolStats {
   last_24h_tokens: number;
   hourly_tokens?: Record<string, number> | null;
   provider_requests?: Record<string, Record<string, number>> | null;
+  provider_tokens?: Record<string, number> | null;
   accounts: AccountStats[];
   aggregate: {
     total_input_tokens: number;

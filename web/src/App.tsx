@@ -3,10 +3,12 @@ import can from "./assets/can.webp";
 import piMark from "@lobehub/icons-static-svg/icons/pi.svg";
 import { ArrowUpRight, Check, ChevronRight, CodeXml, ShieldCheck } from "lucide-react";
 import { ProviderIcon } from "./ProviderIcon";
-import { Overview } from "./Overview";
+import { Overview, Traffic } from "./Overview";
+import { AccountTimeline } from "./AccountTimeline";
+import { ProviderUsage } from "./ProviderUsage";
 import { QuotaReview } from "./QuotaReview";
 import { Insights } from "./InsightReport";
-import { PROVIDERS, accountNote, canRoute, duration, formatReset, needsAttention, providerDisplay, runway, stateName } from "./runway";
+import { PROVIDERS, accountNote, canRoute, duration, formatReset, groupTraffic, needsAttention, providerDisplay, runway, stateName } from "./runway";
 export { providerDisplay } from "./runway";
 import { AccountContribution } from "./AccountContribution";
 import { apiStyle, recipe, languages, type Language } from "./recipes";
@@ -227,14 +229,14 @@ export function App() {
         />
         <main className="signal-main" id="main-content">
           {error && <div className="signal-error" role="alert"> {error}</div>}
-          {view === "pulse" && (stats ? <Overview stats={stats} navigate={goToView} admins={adminAccounts} /> : <SignalSkeleton />)}
+          {view === "pulse" && (stats ? <Overview stats={stats} navigate={goToView} /> : <SignalSkeleton />)}
           {view === "insights" && <Insights navigate={goToView} stats={stats} signal={signal} failures={failureInsights} failuresError={failureInsightsError} />}
           {view === "quota-waste" && <QuotaReview navigate={goToView} data={quotaWaste} error={quotaWasteError} days={quotaWasteDays} onDaysChange={setQuotaWasteDays} />}
           {view === "mine" && <PassportMine onSetup={()=>goToView("setup")} principal={passport} onPrincipal={setPassport} />}
           {view === "passes" && passport && passport.kind !== "guest" && <Passes />}
           {view === "console" && passport && passport.kind !== "guest" && <PassportConsole principal={passport} />}
           {view === "accounts" && (
-            <Accounts
+            <Providers navigate={goToView}
               stats={stats}
               adminAccounts={adminAccounts}
               operatorToken={operatorToken}
@@ -1575,7 +1577,17 @@ export function isArmedAccountAction(action: ArmedAccountAction, accountID: stri
   return action?.accountID === accountID && action.kind === kind;
 }
 
-function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsChanged }: {
+function providerScope() {
+  const hours = Number(queryValue("period"));
+  return {
+    provider: queryValue("provider") ?? "",
+    panel: queryValue("panel") ?? (hours && !queryValue("account") ? "people" : null),
+    hours: hours === 24 || hours === 720 ? hours : 168,
+  };
+}
+
+function Providers({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsChanged, navigate }: {
+  navigate: (view: View, params?: Record<string, string | null>) => void;
   stats: PoolStats | null;
   adminAccounts: AdminAccount[];
   operatorToken: string;
@@ -1588,7 +1600,8 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
   const [mobileInspector, setMobileInspector] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const [unlocking, setUnlocking] = useState(false);
   const [contributing, setContributing] = useState(() => queryValue("add") === "1");
-  const [providerFilter,setProviderFilter] = useState(() => queryValue("provider") ?? "");
+  const [scope, setScope] = useState(providerScope);
+  const {provider: providerFilter, panel, hours} = scope;
   const closeAdd = () => { setContributing(false); updateURL({add:null}); };
   const [action, setAction] = useState<ArmedAccountAction>(null);
   const [busy, setBusy] = useState(false);
@@ -1614,7 +1627,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
   useEffect(() => {
     const restoreAccountState = () => {
       setSelected(queryValue("account"));
-      setProviderFilter(queryValue("provider") ?? "");
+      setScope(providerScope());
       setContributing(queryValue("add")==="1");
       setAttentionOnly(queryValue("accounts") === "attention");
     };
@@ -1666,6 +1679,27 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
 
   const byPublicID = new Map(operatorToken ? adminAccounts.map(a=>[a.public_id,a]) : []);
   const nameOf = (a:AccountStats) => byPublicID.get(a.id)?.id ?? a.alias ?? a.id;
+  const {groups} = groupTraffic(stats);
+  const active = groups.find(g => g.type === providerFilter);
+  const usage = active && (panel === "people" || panel === "models");
+  const quota = active && panel === "quota";
+  const changeScope = (changes: Partial<typeof scope>, mode: "push" | "replace" = "push") => {
+    const next = {...scope, ...changes};
+    if (!next.provider) next.panel = null;
+    const ranking = next.panel === "people" || next.panel === "models";
+    updateURL({
+      provider: next.provider, panel: next.panel, account: null,
+      period: ranking && next.hours !== 168 ? String(next.hours) : null,
+    }, mode);
+    setScope(next);
+    setSelected(null);
+    if (next.provider !== providerFilter) setQuery("");
+  };
+  const openAccount = (id: string, trigger: HTMLButtonElement) => {
+    accountTriggerRef.current = trigger;
+    updateURL({account: id}, "push");
+    setSelected(id);
+  };
   const normalizedQuery = query.trim().toLowerCase();
   const matching = stats.accounts.filter(a => (!providerFilter || a.type === providerFilter) && (!normalizedQuery ||
     [providerDisplay(a.type).label,a.type,a.plan_type,a.id,nameOf(a),stateName[a.status]].some(value=>value?.toLowerCase().includes(normalizedQuery))));
@@ -1711,7 +1745,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
   return (
     <div className="signal-view accounts-view">
       <div className="view-title account-title">
-        <h1>Accounts</h1>
+        <h1>Providers</h1>
         <div className="account-title-actions">
           <button className="contribute-button" onClick={() => { updateURL({add:"1"},"push"); setContributing(true); }}>+ Add account</button>
           {!operatorToken && <button className="unlock-button" onClick={() => setUnlocking(true)}>Unlock controls</button>}
@@ -1719,15 +1753,42 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
         </div>
       </div>
       {message && <div className={classNames("account-message", message.tone)} role="status" aria-live="polite">{message.text}</div>}
-      <section className="account-filters" aria-label="Filter accounts">
+      <div className="provider-tools">
+        <label className="provider-choice">
+          {active && <ProviderIcon type={active.type}/>}
+          <select className="work-select" aria-label="Provider" value={providerFilter} onChange={e => changeScope({provider: e.target.value})}>
+            <option value="">All providers</option>
+            {providerFilter && !active && <option value={providerFilter}>{providerDisplay(providerFilter).label}</option>}
+            {groups.map(g => <option key={g.type} value={g.type}>{providerDisplay(g.type).label}</option>)}
+          </select>
+        </label>
+        {active && <>
+          <span>{active.ready} of {active.seats.length} ready{active.inflight != null && ` · ${active.inflight} in flight`}</span>
+          <div className="rank-toggle" role="group" aria-label="Provider details">
+            <button aria-pressed={!usage && !quota} onClick={() => changeScope({panel: null})}>Accounts</button>
+            <button aria-pressed={quota} onClick={() => changeScope({panel: "quota"})}>Quota</button>
+            <button aria-pressed={usage} onClick={() => changeScope({panel: "people"})}>Usage</button>
+          </div>
+        </>}
+      </div>
+      {active && usage && <div className="provider-usage desk-top">
+        <Traffic hours={active.hourly} stats={stats} navigate={navigate} provider={active}/>
+        <ProviderUsage key={active.type} provider={active.type} snapshot={stats} hours={hours}
+          setHours={hours => changeScope({hours}, "replace")} showModels={panel === "models"}
+          onToggle={models => changeScope({panel: models ? "models" : "people"}, "replace")}
+          onMember={member => navigate("console", {member, period: String(hours)})}/>
+      </div>}
+      {!usage && !quota && <section className="account-filters" aria-label="Filter accounts">
         <label><span>Search accounts</span><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, plan or ID" /></label>
-        <select className="work-select" aria-label="Provider" value={providerFilter} onChange={e=>{setProviderFilter(e.target.value);updateURL({provider:e.target.value||null},"push")}}><option value="">All providers</option>{[...new Set(stats.accounts.map(a=>a.type))].sort().map(type=><option key={type} value={type}>{providerDisplay(type).label}</option>)}</select>
+
         <div>
           <button className={!attentionOnly ? "active" : ""} aria-pressed={!attentionOnly} onClick={() => { updateURL({ accounts: null }, "push"); setAttentionOnly(false); }}>All <b>{matching.length}</b></button>
           <button className={attentionOnly ? "active" : ""} aria-pressed={attentionOnly} onClick={() => { updateURL({ accounts: "attention" }, "push"); setAttentionOnly(true); }}>Needs attention <b>{attentionCount}</b></button>
         </div>
-      </section>
+      </section>}
       <div className={classNames("accounts-layout", selected && "inspecting")}>
+        {active && quota && <AccountTimeline group={active} nameOf={nameOf} onOpen={openAccount}/>}
+        {!quota && !usage && (
         <div className="account-table" role="list" aria-label="Provider accounts" aria-hidden={mobileInspector && Boolean(selected) ? true : undefined}>
           <div className="account-row account-head" aria-hidden="true">
             <span>Account / plan</span><span>Routing</span><span>Quota used · resets in</span><span>In flight</span><span>Cache hit</span>
@@ -1740,7 +1801,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
               <button
                 className={classNames("account-row", selectedAccount?.id === rowID && "selected")}
                 key={account.id}
-                onClick={(event) => { accountTriggerRef.current = event.currentTarget; updateURL({ account: rowID }, "push"); setSelected(rowID); }}
+                onClick={event => openAccount(rowID, event.currentTarget)}
                 style={{ "--provider": provider.color } as CSSProperties}
                 aria-label={`Open ${provider.label} ${nameOf(account)} details: ${accountNote(account)}`}
               >
@@ -1752,7 +1813,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
               </button>
             );
           })}
-        </div>
+        </div>)}
         {selected && mobileInspector && <button className="inspector-backdrop" aria-label="Close account details" onClick={closeInspector} />}
         {selected && (
           <aside
@@ -1814,7 +1875,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
           </aside>
         )}
       </div>
-      {contributing && <AccountContribution onClose={closeAdd} onAdded={async () => { await onAccountsChanged(); closeAdd(); }} />}
+      {contributing && <AccountContribution initialProvider={providerFilter} onClose={closeAdd} onAdded={async () => { await onAccountsChanged(); closeAdd(); }} />}
       {unlocking && <OperatorUnlock onClose={() => setUnlocking(false)} onUnlocked={(token, accounts) => { onUnlocked(token, accounts); setUnlocking(false); }} />}
     </div>
   );

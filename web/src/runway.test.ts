@@ -30,6 +30,14 @@ describe("provider demand", () => {
     expect(hourly[23]).toBe(4);
     expect(groups[0].share).toBe(.75);
   });
+  it("keeps missing readings distinct from idle providers and includes traffic after removal", () => {
+    const {groups} = groupTraffic({...pool, accounts: [{...seat, inflight: 0}, {...seat, type: "claude"}],
+      provider_requests: {grok: {"2026-10-06T11": 2}}, provider_tokens: {grok: 300}});
+    expect(groups.find(g => g.type === "grok")).toMatchObject({tokens: 300, ready: 0, inflight: null});
+    expect(groups.find(g => g.type === "codex")).toMatchObject({tokens: 0, inflight: 0});
+    expect(groups.find(g => g.type === "claude")).toMatchObject({inflight: null});
+    expect(groupTraffic(pool).groups[0].tokens).toBeNull();
+  });
   it("distinguishes unavailable history from zero requests", () => {
     expect(groupTraffic(pool).groups[0].count).toBeNull();
     expect(groupTraffic({...pool, provider_requests: {}}).groups[0]).toMatchObject({count: 0, share: null});

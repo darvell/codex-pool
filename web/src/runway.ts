@@ -93,7 +93,11 @@ export function groupTraffic(stats: PoolStats) {
     const seats = stats.accounts.filter(a => a.type === type);
     const hourly = hours.map(h => requests?.[type]?.[h] ?? 0);
     const count = hourly.reduce((n, value) => n + value, 0);
-    return { type, seats, ready: seats.filter(canRoute).length, hourly, count: requests ? count : null, share: total ? count / total : null };
+    const tokens = stats.provider_tokens ? stats.provider_tokens[type] ?? 0 : null;
+    const inflight = seats.length && seats.every(a => a.inflight != null)
+      ? seats.reduce((sum, a) => sum + a.inflight!, 0) : null;
+    return { type, seats, ready: seats.filter(canRoute).length, inflight, tokens, hourly,
+      count: requests ? count : null, share: total ? count / total : null };
   }).sort((a,b) => (b.count ?? 0) - (a.count ?? 0) || b.seats.length - a.seats.length || a.type.localeCompare(b.type));
   return {groups, hourly};
 }

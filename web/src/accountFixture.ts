@@ -1,0 +1,37 @@
+import type { AccountStats } from "./types";
+
+export function account(overrides: Partial<AccountStats>): AccountStats {
+  return {
+    id: "account",
+    type: "codex",
+    plan_type: "pro",
+    status: "healthy",
+    penalty: 0,
+    primary_window_used_pct: 0,
+    secondary_window_used_pct: 0,
+    primary_window_available: false,
+    secondary_window_available: true,
+    primary_reset_minutes: 0,
+    secondary_reset_minutes: 7830,
+    primary_window_minutes: 0,
+    secondary_window_minutes: 10080,
+    primary_pace_ratio: 0,
+    secondary_pace_ratio: 0,
+    total_input_tokens: 0,
+    total_cached_tokens: 0,
+    total_output_tokens: 0,
+    total_reasoning_tokens: 0,
+    total_billable_tokens: 0,
+    cache_hit_rate_pct: 0,
+    score: 1,
+    is_primary: false,
+    subscription_cost_monthly: 0,
+    subscription_spend: 0,
+    subscription_billing_cycles: 0,
+    subscription_label: "",
+    api_cost_estimate: 0,
+    api_cost_last_30d: 0,
+    roi: 0,
+    ...overrides,
+  };
+}

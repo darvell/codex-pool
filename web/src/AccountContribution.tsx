@@ -17,8 +17,9 @@ const CONTRIBUTION_PROVIDERS = [
  ] as const;
 type ContributableProvider = typeof CONTRIBUTION_PROVIDERS[number]["id"];
 
-export function AccountContribution({ onClose, onAdded }: { onClose: () => void; onAdded: () => Promise<void> }) {
-  const [provider, setProvider] = useState<ContributableProvider>("codex");
+export function AccountContribution({ initialProvider, onClose, onAdded }: { initialProvider?: string; onClose: () => void; onAdded: () => Promise<void> }) {
+  const [provider, setProvider] = useState<ContributableProvider>(() =>
+    CONTRIBUTION_PROVIDERS.find(candidate => candidate.id === initialProvider)?.id ?? "codex");
   const [credential, setCredential] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
