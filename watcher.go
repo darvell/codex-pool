@@ -144,7 +144,7 @@ func (pw *poolWatcher) reloadConfig() {
 	// Only reload safe, non-sensitive fields.
 	newDebug := getConfigBool("DEBUG", cfg.Debug, false)
 	pw.handler.cfg.debug.Store(newDebug)
-	newThreshold := getConfigFloat64("TIER_THRESHOLD", cfg.TierThreshold, 0.15)
+	newThreshold := getConfigFloat64("TIER_THRESHOLD", cfg.TierThreshold, 0.50)
 	pw.handler.pool.applySettings(poolSettings{debug: newDebug, tierThreshold: newThreshold})
 
 	// Reload model aliases (built-in defaults + optional config overrides).

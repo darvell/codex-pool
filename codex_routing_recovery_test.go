@@ -25,7 +25,7 @@ func reloadRoutingPool(t *testing.T, p *poolState) {
 }
 
 func TestCodexRoutingReloadFairness(t *testing.T) {
-	for plan, want := range map[string]int{"pro": 10, "promax": 12} {
+	for plan, want := range map[string]int{"pro": 10, "promax": 14} {
 		p, a, _ := recoveryPool()
 		a.PlanType = plan
 		counts := map[string]int{}

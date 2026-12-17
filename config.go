@@ -20,7 +20,7 @@ type ConfigFile struct {
 	GrokBase         string  `toml:"grok_base"`
 	LegacyFriendCode string  `toml:"friend_code"` // transitional account-claim code and first-boot analytics salt seed
 	AdminToken       string  `toml:"admin_token"`
-	TierThreshold    float64 `toml:"tier_threshold"` // Secondary usage % threshold for tier preference (default 0.15)
+	TierThreshold    float64 `toml:"tier_threshold"` // Non-Codex secondary usage threshold (default 0.50)
 
 	ModelAliases           map[string]string `toml:"model_aliases"`
 	ModelRedirectsByOrigin map[string]string `toml:"model_redirects_by_origin"`

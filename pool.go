@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -651,27 +652,29 @@ func accountTier(accType AccountType, planType string) int {
 
 const codexPlanProMax = "promax"
 
-func proMaxOverBudgetLocked(a *Account, now time.Time) bool {
-	if a.Type != AccountTypeCodex || normalizeCodexPlanType(a.PlanType) != codexPlanProMax {
-		return false
+// Relative units of new work. One Max has the weekly allowance of 2.5 Pros
+// or 5 Lites. Respect the tighter window, and spend remaining weekly capacity
+// faster as reset approaches, without a last-minute spike or daily handoff.
+func codexCapacityLocked(a *Account, now time.Time) float64 {
+	units := 1.0
+	switch normalizeCodexPlanType(a.PlanType) {
+	case codexPlanProMax:
+		units = 5
+	case "pro":
+		units = 2
 	}
-
-	const quotaDay = 24 * time.Hour
-	windowMinutes := a.Usage.SecondaryWindowMinutes
-	if windowMinutes <= 0 {
-		windowMinutes = codexWeeklyWindowMinutes
-	}
-	window := time.Duration(windowMinutes) * time.Minute
-	budget := float64(quotaDay) / float64(window)
-	if a.Usage.SecondaryResetAt.After(now) {
-		elapsed := now.Sub(a.Usage.SecondaryResetAt.Add(-window))
-		if elapsed > 0 {
-			// Release one day's allowance at a time, aligned to the upstream
-			// window rather than midnight. Unused allowance carries forward.
-			budget *= float64(elapsed/quotaDay + 1)
+	remaining := 1 - math.Max(accountPrimaryUsageLocked(a), accountSecondaryUsageLocked(a))
+	pace := 1.0
+	if left := a.Usage.SecondaryResetAt.Sub(now); left > 0 {
+		window := time.Duration(a.Usage.SecondaryWindowMinutes) * time.Minute
+		if window <= 0 {
+			window = codexWeeklyWindowMinutes * time.Minute
+		}
+		if left < window {
+			pace = float64(window) / math.Max(float64(left), float64(24*time.Hour))
 		}
 	}
-	return accountSecondaryUsageLocked(a) >= budget
+	return units * remaining * pace / (1 + math.Max(0, a.Penalty))
 }
 
 func isCodexProAccessPlan(planType string) bool {
@@ -741,19 +744,7 @@ func (p *poolState) nearestCooldown(accountType AccountType, exclude map[string]
 	return nearest
 }
 
-// candidate selects the best account using tiered selection, optionally filtering by type.
-// If accountType is empty, all account types are considered.
-//
-// Selection strategy:
-//  1. Conversation pinning (stickiness) — only unpin at hard limits
-//  2. Split eligible accounts into Tier 1 and Tier 2
-//  3. If any Tier 1 account has secondary < tierThreshold → pick best Tier 1 below threshold
-//  4. Else if Tier 1 accounts exist above threshold → still prefer best Tier 1 by score
-//     (only fall to Tier 2 if it has significantly better score)
-//  5. Else pick best Tier 2 by threshold then score
-//  6. Within a tier, use score as tiebreaker (headroom, drain urgency, recency, inflight)
-//  7. If all non-codex candidates are rate-limited, pick the best rate-limited account as fallback
-//     to avoid hard 503 failures during transient exhaustion.
+// candidateByID is the explicit account preference used for image generation.
 func (p *poolState) candidateByID(id string, accountType AccountType, requiredPlan string, clientIP string) *Account {
 	if id == "" {
 		return nil
@@ -789,7 +780,6 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 	bestScore := -1e9
 	const (
 		overloadedAccount = iota
-		deferredProMax
 		ordinaryAccount
 	)
 	bestPriority := overloadedAccount
@@ -817,9 +807,6 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 		}
 		score := scoreAccountLocked(a, now)
 		priority := ordinaryAccount
-		if accountType == AccountTypeCodex && proMaxOverBudgetLocked(a, now) {
-			priority = deferredProMax
-		}
 		if steps := a.recoveryLocked().steps; steps > 0 {
 			score /= float64(int(1) << steps)
 		}
@@ -955,9 +942,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 
 	now := time.Now()
 
-	var pacedPin *Account
-
-	// Keep pins unless at hard limits or a Pro Max daily handoff is due.
+	// Relative headroom changes the share of new work, not the owner of warm work.
 	if conversationID != "" {
 		if id, ok := p.convPin[conversationID]; ok {
 			if exclude != nil && exclude[id] {
@@ -1018,13 +1003,9 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 						log.Printf("unpinning conversation %s from failing or slow account %s", conversationID, id)
 					}
 				}
-				overBudget := accountType == AccountTypeCodex && proMaxOverBudgetLocked(a, now)
 				a.mu.Unlock()
-				if ok && !overBudget {
-					return a
-				}
 				if ok {
-					pacedPin = a
+					return a
 				}
 			}
 		}
@@ -1044,7 +1025,6 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		weight       float64
 		route        *codexRouting
 		recovery     overloadRecovery
-		overBudget   bool
 	}
 	var eligible []scoredAccount
 	var rateLimited []scoredAccount
@@ -1105,16 +1085,14 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		}
 		score := scoreAccountLocked(a, now) * health
 		weight := health
-		if accountType == AccountTypeCodex && normalizeCodexPlanType(a.PlanType) == codexPlanProMax {
-			// Favor Pro Max for new conversations without changing quota pacing or failover scores.
-			weight *= 1.5
+		if accountType == AccountTypeCodex {
+			weight *= codexCapacityLocked(a, now)
 		}
-		overBudget := accountType == AccountTypeCodex && proMaxOverBudgetLocked(a, now)
 		isOverloaded := recovery.until.After(now)
 		a.mu.Unlock()
 		// Prefer less-loaded accounts
 		score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
-		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, weight: weight, route: route, recovery: recovery, overBudget: overBudget}
+		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, weight: weight, route: route, recovery: recovery}
 		if isOverloaded {
 			overloaded = append(overloaded, sa)
 			continue
@@ -1124,33 +1102,11 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 
 	selectCandidate := func(accounts []scoredAccount) *Account {
 		threshold := p.tierThreshold
-		// Don't pace a Pro Max out of rotation while a selectable peer
-		// in the same tier has already spent more of its weekly quota.
-		var peerUsage float64
-		if accountType == AccountTypeCodex {
-			for i := range accounts {
-				sa := &accounts[i]
-				if sa.tier == 1 && !sa.overBudget && !sa.recovery.until.After(now) {
-					peerUsage = max(peerUsage, sa.secondaryPct)
-				}
-			}
-		}
-		var proMaxDeferred []*scoredAccount
 		var tier1Below, tier1Any []*scoredAccount
 		var tier2Below, tier2Any []*scoredAccount
 		var tier3Below, tier3Any []*scoredAccount
 		for i := range accounts {
 			sa := &accounts[i]
-			if sa.overBudget {
-				if sa.secondaryPct >= peerUsage || sa.recovery.steps > 0 {
-					proMaxDeferred = append(proMaxDeferred, sa)
-					continue
-				}
-				if sa.acc == pacedPin {
-					return pacedPin
-				}
-			}
-
 			switch sa.tier {
 			case 1:
 				tier1Any = append(tier1Any, sa)
@@ -1225,11 +1181,16 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			if selected == nil {
 				return nil
 			}
-			if accountType == AccountTypeCodex {
-				return chooseLoadWeighted(candidates)
-			}
 			p.rr++
 			return selected.acc
+		}
+
+		// All eligible Codex peers compete continuously, even across 50% usage.
+		if accountType == AccountTypeCodex {
+			if len(tier1Any) > 0 {
+				return chooseLoadWeighted(tier1Any)
+			}
+			return chooseLoadWeighted(tier2Any)
 		}
 
 		// Try Tier 1 accounts below threshold.
@@ -1244,7 +1205,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			// unless a tier 2 below threshold has significantly better score.
 			bestTier1Any := best(tier1Any)
 			bestTier2Below := best(tier2Below)
-			if accountType != AccountTypeCodex && bestTier2Below != nil && bestTier2Below.score > bestTier1Any.score+0.3 {
+			if bestTier2Below != nil && bestTier2Below.score > bestTier1Any.score+0.3 {
 				return choose(tier2Below)
 			}
 			return choose(tier1Any)
@@ -1262,15 +1223,6 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		}
 		if len(tier3Any) > 0 {
 			return choose(tier3Any)
-		}
-
-		// Pacing changes preference, not availability. Preserve a deferred
-		// pin when no eligible alternative can serve the request.
-		if pacedPin != nil {
-			return pacedPin
-		}
-		if len(proMaxDeferred) > 0 {
-			return choose(proMaxDeferred)
 		}
 
 		// Absolute fallback — use weighted fairness among competitive accounts.
