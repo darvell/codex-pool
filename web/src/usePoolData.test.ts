@@ -145,8 +145,10 @@ describe("pool data refresh", () => {
     });
     await click("Refresh");
     expect(fetcher).toHaveBeenCalledWith("/api/pool/quota-waste?days=30", expect.anything());
+    const original = fetcher.mock.calls[0][1].signal;
     await click("90 days");
     await click("Refresh");
+    expect(original.aborted).toBe(true);
     expect(displayed().quotaDays).toBe(90);
     await act(async () => resolveOld(response({ days: 30 })));
     expect(displayed().quotaDays).toBe(90);

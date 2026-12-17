@@ -95,7 +95,7 @@ export function useAppSession() {
     if (!passport || !allowedViews(passport).includes(view)) return;
     const visibleRefresh = () => { if (!document.hidden) void refresh(true); };
     void refresh();
-    const timer = window.setInterval(visibleRefresh, 30_000);
+    const timer = window.setInterval(visibleRefresh, view === "quota-waste" ? 300_000 : 30_000);
     document.addEventListener("visibilitychange", visibleRefresh);
     return () => {
       window.clearInterval(timer);

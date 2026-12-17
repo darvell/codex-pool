@@ -27,6 +27,13 @@ which exposes those fields through the existing usage machinery. Provider-specif
 rolling/weekly/monthly windows are represented as opaque unless their existing
 snapshot provides an explicit semantic identity. This is conservative by design.
 
+The endpoint streams the entire selected period in chronological order. Coverage
+includes the first and last observation timestamps. Each scheduled window returns
+its confirmed reset count, the mean of all unused upper bounds, and the eight most
+recent bounds with their reset times. Two fresh source readings must bracket the
+scheduled reset within 15 minutes. Older logins remain inspectable as history but
+only logins in the newest observation are eligible for the seat check.
+
 ## Candidates
 
 A candidate removes one paid-seat identity, not one login. Repeated logins are grouped
@@ -41,6 +48,13 @@ identity, capability, source-IP, or history is insufficient evidence rather than
 
 Known subscription rates and historical paid spend belong to economics; this report
 never multiplies quota percentage by a bill or presents an unknown price as zero.
+
+Across a plan the independent scenarios all use the same denominator: the seat
+count minus one. The dashboard shows this once, with linked logins and the number
+of usable readings under each seat. If history is incomplete, the sum of measured
+seat peaks divided by the remaining seats is only a lower bound **in this model**.
+It may rule out a reduction, never approve one. No estimate is offered when the
+newest sample is over 15 minutes old.
 
 ## Lifecycle, retention, backup, and migration
 

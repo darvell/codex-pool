@@ -35,6 +35,24 @@ shown separately. A plan switch within a cycle takes effect at the next cycle
 boundary; an operator can replace any cycle's estimated charge with an actual
 invoice amount.
 
+## Insights → Spend
+
+The 7- and 30-day views use UTC dates including today so far. Weeks start on Monday.
+Daily API cost is the sum of stored list-price estimates. Token burn is input plus
+output, adding cached reads separately only for Claude. It is not billable tokens.
+
+The Spend table spreads each known 30-day charge over the elapsed portion of its
+cycle, splitting at UTC midnight. The billing history counts the **full** cycle
+charge on its start date, so it can include days still ahead. The monthly rate is
+the sum of currently known rates. Recorded payments override plan estimates.
+
+Estimated subsidy = API value matched to priced account-days minus the allocated
+cost of all priced subscriptions, including idle seats. A login must overlap a
+priced cycle on that UTC date. Matching is daily, not per request. A negative result
+means subscriptions cost more than the matching API estimate. Unpriced cycles and
+usage outside known coverage do not inflate the subsidy; no priced seats means the
+comparison is unavailable. Provider and model costs are API equivalents, not bills.
+
 ## Correcting rates and payments
 
 `POST /admin/economics` accepts either an operator write token or the legacy break-glass credential. Send JSON with `kind` (`rate`, `payment`, `history`, or `link`) and the fields that kind needs. For an operator bearer token, `account_id` is the public hashed ID returned by `GET /admin/accounts`; the server resolves it without disclosing the underlying identifier. Browser/internal and break-glass callers use the real account ID. `note` is optional for every kind.

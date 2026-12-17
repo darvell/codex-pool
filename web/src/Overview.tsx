@@ -19,17 +19,19 @@ function share(group: Group) {
   return `${+(group.share * 100).toFixed(1)}%`;
 }
 
-function PoolTraffic({ groups, active, choose, stats, navigate, hours }: {
-  hours: number[]; groups: Group[]; active: Group; choose: (value: string) => void; stats: PoolStats; navigate: Navigate;
-}) {
+function PoolTraffic({ pool, active, stats, navigate }: { pool: number[]; active: Group; stats: PoolStats; navigate: Navigate }) {
   const [cursor, setCursor] = useState<number | null>(null);
+  const [all, setAll] = useState(false);
+  const hours = all ? pool : active.hourly;
   const total = hours.reduce((sum, n) => sum + n, 0);
   const end = new Date(stats.generated_at).setUTCMinutes(0, 0, 0);
   const time = (i: number) => new Date(end - (23 - i) * 3600000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const label = (i: number) => `${time(i)} · ${hours[i].toLocaleString()} requests${i === 23 ? " (partial)" : ""}`;
-  return <aside className="pool-breakdown">
-    <section className="volume tile">
-      <header><h2>Pool traffic</h2><button onClick={() => navigate("insights", {insight:"demand"})}>Last 24h <ArrowUpRight size={14}/></button></header>
+  return <section className="volume tile">
+      <header><div className="rank-toggle">
+        <button aria-pressed={!all} onClick={() => setAll(false)}>{providerDisplay(active.type).label}</button>
+        <button aria-pressed={all} onClick={() => setAll(true)}>Pool</button>
+      </div><button onClick={() => navigate("insights", {insight:"demand", provider: all ? null : active.type})}>Last 24h <ArrowUpRight size={14}/></button></header>
       <strong>{stats.provider_requests ? total.toLocaleString() : "–"}</strong> requests
       {!!total && <div className="volume-chart">
         <Sparkline data={hours} color="blue" variant="dotted" markerIndex={cursor} bloom="low"/>
@@ -42,38 +44,37 @@ function PoolTraffic({ groups, active, choose, stats, navigate, hours }: {
         {cursor !== null && <output>{label(cursor)}</output>}
       </div>}
       <div className="volume-axis">{total ? <><span>{time(0)}</span><span>{time(8)}</span><span>{time(16)}</span><span>Now</span></> : stats.provider_requests ? "No recorded traffic" : "History unavailable"}</div>
-      {stats.hourly_tokens && <footer>{short.format(stats.last_24h_tokens)} tokens <span>Current hour partial</span></footer>}
-    </section>
-    <section className="provider-list tile" aria-label="Choose a provider">
+      <footer>{all ? (stats.hourly_tokens ? `${short.format(stats.last_24h_tokens)} tokens` : "All providers") : active.share !== null ? `${share(active)} of pool` : null}<span>Current hour partial</span></footer>
+  </section>;
+}
+
+type ProviderSelection = { groups: Group[]; active: Group; choose: (value: string) => void };
+
+function Providers({groups, active, choose}: ProviderSelection) {
+  return <section className="provider-list tile" aria-label="Choose a provider">
       <header><h2>Providers</h2><span>Share</span><span>Ready</span></header>
       {groups.map(g => <button key={g.type} aria-pressed={g === active} onClick={() => choose(g.type)}>
         <ProviderIcon type={g.type}/><b>{providerDisplay(g.type).label}</b><span>{share(g)}</span>
         <span className={g.ready ? "" : "down"}>{g.ready}/{g.seats.length}</span>
       </button>)}
-    </section>
-  </aside>;
+    </section>;
 }
 
-function Capacity({ group, groups, choose, navigate }: {group: Group; groups: Group[]; choose: (value: string) => void; navigate: Navigate}) {
-  const provider = group.type;
-  const live = group.seats.every(a => a.inflight !== undefined);
-  const inflight = group.seats.reduce((n, a) => n + (a.inflight ?? 0), 0);
-  return <section className="capacity-art tile">
-    <header><h1><ProviderIcon type={provider}/><span>{providerDisplay(provider).label}</span>
-        <label className="mobile-provider">
-          <select aria-label="Provider" value={provider} onChange={e => choose(e.target.value)}>
-            {groups.map(g => <option key={g.type} value={g.type}>{providerDisplay(g.type).label}</option>)}
-          </select><ChevronDown size={18}/>
-        </label>
-      </h1>
-      <button onClick={() => navigate("accounts", {provider})}>Accounts <ArrowUpRight size={14}/></button>
-    </header>
-    <div className="ready-total"><b>{group.ready}</b><span>/ {group.seats.length}</span> ready
-      {live && group.seats.length > 0 && <small>{inflight} in flight</small>}
-    </div>
-    {group.count !== null && <p>{group.count.toLocaleString()} requests in 24h{group.share !== null && ` · ${share(group)} of pool`}</p>}
-    <div className="nightscape" aria-hidden="true"/>
-  </section>;
+function ProviderHeading({active, groups, choose, navigate}: ProviderSelection & {navigate: Navigate}) {
+  const provider = active.type;
+  const live = active.seats.length > 0 && active.seats.every(a => a.inflight !== undefined);
+  const inflight = active.seats.reduce((n, a) => n + (a.inflight ?? 0), 0);
+  return <header className="provider-heading">
+    <h1><ProviderIcon type={provider}/><span>{providerDisplay(provider).label}</span>
+      <label className="mobile-provider">
+        <select aria-label="Provider" value={provider} onChange={e => choose(e.target.value)}>
+          {groups.map(g => <option key={g.type} value={g.type}>{providerDisplay(g.type).label}</option>)}
+        </select><ChevronDown size={18}/>
+      </label>
+    </h1>
+    <p><b>{active.ready} of {active.seats.length}</b> ready{live && ` · ${inflight} in flight`}</p>
+    <button onClick={() => navigate("accounts", {provider})}>Accounts <ArrowUpRight size={14}/></button>
+  </header>;
 }
 
 function AccountTimeline({ group, admins, navigate }: { group: Group; admins: AdminAccount[]; navigate: Navigate }) {
@@ -161,10 +162,11 @@ export function Overview({ stats, navigate, admins }: {stats: PoolStats; navigat
 
   return <div className="signal-view overview">
     {!active ? <div className="tile empty-pool"><h1>Connect your first account</h1><button onClick={() => navigate("accounts", {add:"1"})}><Plus size={16}/>Add account</button></div> : <>
-      <PoolTraffic hours={hourly} groups={groups} active={active} choose={setChosen} stats={stats} navigate={navigate}/>
+      <Providers groups={groups} active={active} choose={setChosen}/>
       <div className="desk">
+        <ProviderHeading active={active} groups={groups} choose={setChosen} navigate={navigate}/>
         <div className="desk-top">
-          <Capacity group={active} groups={groups} choose={setChosen} navigate={navigate}/>
+          <PoolTraffic pool={hourly} active={active} stats={stats} navigate={navigate}/>
           <ProviderUsage key={provider} provider={provider} snapshot={stats} hours={hours} setHours={setHours} showModels={models} onToggle={setModels} onMember={member => navigate("console", {member, period: String(hours)})}/>
         </div>
         <AccountTimeline group={active} admins={admins} navigate={navigate}/>

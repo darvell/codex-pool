@@ -55,6 +55,7 @@ type ModelDailyUsageEntry struct {
 // AccountDailyCostEntry keeps account attribution so cumulative value charts
 // can compare the current pool's API-equivalent value with matching spend.
 type AccountDailyCostEntry struct {
+	Tokens       int64   `json:"tokens"`
 	Date         string  `json:"date"`
 	AccountID    string  `json:"account_id"`
 	AccountType  string  `json:"account_type"`
@@ -485,9 +486,10 @@ func (s *AnalyticsStore) getModelDailyUsage(days int) ([]ModelDailyUsageEntry, e
 // Callers filter to the current account set before calculating pool ROI.
 func (s *AnalyticsStore) getAllAccountDailyCosts() ([]AccountDailyCostEntry, error) {
 	rows, err := s.db.Query(`
-		SELECT date, account_id, MAX(account_type), SUM(cost_usd), SUM(request_count)
+		SELECT date, account_id, account_type, SUM(cost_usd), SUM(request_count),
+			SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0) + CASE WHEN account_type='claude' THEN COALESCE(cached_tokens,0) ELSE 0 END)
 		FROM daily_costs
-		GROUP BY date, account_id
+		GROUP BY date, account_id, account_type
 		ORDER BY date, account_id`)
 	if err != nil {
 		return nil, err
@@ -497,9 +499,10 @@ func (s *AnalyticsStore) getAllAccountDailyCosts() ([]AccountDailyCostEntry, err
 	var result []AccountDailyCostEntry
 	for rows.Next() {
 		var entry AccountDailyCostEntry
-		if err := rows.Scan(&entry.Date, &entry.AccountID, &entry.AccountType, &entry.CostUSD, &entry.RequestCount); err == nil {
-			result = append(result, entry)
+		if err := rows.Scan(&entry.Date, &entry.AccountID, &entry.AccountType, &entry.CostUSD, &entry.RequestCount, &entry.Tokens); err != nil {
+			return nil, err
 		}
+		result = append(result, entry)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -507,7 +510,8 @@ func (s *AnalyticsStore) getAllAccountDailyCosts() ([]AccountDailyCostEntry, err
 
 	today := time.Now().UTC().Format("2006-01-02")
 	liveRows, err := s.db.Query(`
-		SELECT account_id, account_type, SUM(cost_usd), COUNT(*)
+		SELECT account_id, account_type, SUM(cost_usd), COUNT(*),
+			SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0) + CASE WHEN account_type='claude' THEN COALESCE(cached_tokens,0) ELSE 0 END)
 		FROM request_costs
 		WHERE timestamp >= ?
 		GROUP BY account_id, account_type`, today+"T00:00:00Z")
@@ -517,9 +521,10 @@ func (s *AnalyticsStore) getAllAccountDailyCosts() ([]AccountDailyCostEntry, err
 	defer liveRows.Close()
 	for liveRows.Next() {
 		entry := AccountDailyCostEntry{Date: today}
-		if err := liveRows.Scan(&entry.AccountID, &entry.AccountType, &entry.CostUSD, &entry.RequestCount); err == nil {
-			result = append(result, entry)
+		if err := liveRows.Scan(&entry.AccountID, &entry.AccountType, &entry.CostUSD, &entry.RequestCount, &entry.Tokens); err != nil {
+			return nil, err
 		}
+		result = append(result, entry)
 	}
 	if err := liveRows.Err(); err != nil {
 		return nil, err

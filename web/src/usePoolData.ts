@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { View } from "./navigation";
 import { loadPoolStats, loadSignalAnalytics, loadFailureInsights, loadModelCatalog, loadQuotaWaste } from "./api";
 import type {
@@ -23,12 +23,16 @@ export function usePoolData(passport: PassportPrincipal | null, view: View) {
   const [error, setError] = useState("");
   const version = useRef(0);
 
+  const quotaRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => quotaRequest.current?.abort(), []);
   const pending = useRef(false);
   const refresh = useCallback(
     async (background = false) => {
       if (background && pending.current) return;
       pending.current = true;
       const current = ++version.current;
+      quotaRequest.current?.abort();
+      quotaRequest.current = null;
       setLoading(true);
       setError("");
       try {
@@ -55,7 +59,8 @@ export function usePoolData(passport: PassportPrincipal | null, view: View) {
           setFailureInsights(failures.value);
           setFailureInsightsError(failures.error);
         } else if (view === "quota-waste" && passport?.kind === "operator") {
-          const result = await loadQuotaWaste(quotaWasteDays);
+          quotaRequest.current = new AbortController();
+          const result = await loadQuotaWaste(quotaWasteDays, quotaRequest.current.signal);
           if (current !== version.current) return;
           setQuotaWaste(result);
           setQuotaWasteError("");
@@ -79,6 +84,7 @@ export function usePoolData(passport: PassportPrincipal | null, view: View) {
 
   const clear = () => {
     version.current++;
+    quotaRequest.current?.abort();
     pending.current = false;
     setLoading(false);
     setError("");

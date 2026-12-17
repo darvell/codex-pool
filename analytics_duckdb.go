@@ -713,11 +713,11 @@ type ModelUsageSummary struct {
 }
 
 // Aggregate each dimension independently: a retry can touch more than one model.
-func (a *DuckAnalytics) ProviderRanking(ctx context.Context, since time.Time, provider string) ([]PrincipalUsageSummary, []ModelUsageSummary, error) {
+func (a *DuckAnalytics) ProviderRanking(ctx context.Context, since, until time.Time, provider string) ([]PrincipalUsageSummary, []ModelUsageSummary, error) {
 	rows, err := a.db.QueryContext(ctx, `SELECT GROUPING(principal_id), COALESCE(principal_id, ''), COALESCE(model_normalized, ''),
  SUM(billable_tokens), COUNT(DISTINCT proxy_request_id), CAST(SUM(api_equivalent_cost_usd) AS DOUBLE), MAX(observed_at)
- FROM usage_events WHERE observed_at >= ? AND account_type = ?
- GROUP BY GROUPING SETS ((principal_id), (model_normalized)) ORDER BY SUM(billable_tokens) DESC`, since.UTC(), provider)
+ FROM usage_events WHERE observed_at >= ? AND observed_at < ? AND (? = '' OR account_type = ?)
+ GROUP BY GROUPING SETS ((principal_id), (model_normalized)) ORDER BY SUM(billable_tokens) DESC`, since.UTC(), until.UTC(), provider, provider)
 	if err != nil {
 		return nil, nil, err
 	}

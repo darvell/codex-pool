@@ -249,7 +249,8 @@ func (s *AnalyticsStore) economics(now time.Time) ([]SignalEconomicsPoint, econo
 	}
 	now = now.UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	recentStart := now.Add(-30 * 24 * time.Hour)
+	// API costs are daily UTC buckets. Allocate charges over those same dates.
+	recentStart := today.AddDate(0, 0, -29)
 	value := map[string]float64{}
 	providers := map[string]map[string]float64{}
 	var first time.Time
@@ -273,14 +274,21 @@ func (s *AnalyticsStore) economics(now time.Time) ([]SignalEconomicsPoint, econo
 			summary.UncoveredValue += row.CostUSD
 		}
 	}
+	// Allocate each billed seat once, even when several logins use it. Keep
+	// account-day matches private: the signal endpoint only returns pool totals.
+	type accountDay struct{ id, day string }
+	priced := map[accountDay]bool{}
+	allocated := map[string]float64{}
+	knownDays, unknownDays := map[string]int{}, map[string]int{}
 	spend := map[string]float64{}
-	recentSpend := 0.0
+
 	for _, history := range subscriptions {
 		anchor := history[0].start
 		if first.IsZero() || anchor.Before(first) {
 			first = anchor
 		}
 		last, open := lastCoverage(history)
+		var lastKnownDay, lastUnknownDay string
 		for cycle := anchor; !cycle.After(now); cycle = cycle.Add(billingCycle) {
 			if !open && !cycle.Before(last) {
 				break
@@ -297,7 +305,40 @@ func (s *AnalyticsStore) economics(now time.Time) ([]SignalEconomicsPoint, econo
 					break
 				}
 			}
-			// Start on a missing-rate cycle still counts as unknown; do not assert $0.
+			end := cycle.Add(billingCycle)
+			if end.After(now) {
+				end = now
+			}
+			if !recorded {
+				charge = r.monthly
+			}
+			// A cycle can start mid-day; split at UTC midnight and stop at now.
+			for at := cycle.UTC(); at.Before(end); {
+				day := at.Format(time.DateOnly)
+				to := at.Truncate(24 * time.Hour).Add(24 * time.Hour)
+				if to.After(end) {
+					to = end
+				}
+				if recorded || r.known {
+					if lastKnownDay != day {
+						knownDays[day]++
+						lastKnownDay = day
+					}
+					allocated[day] += charge * to.Sub(at).Hours() / billingCycle.Hours()
+					for _, login := range history {
+						if login.start.Before(to) && (login.end.IsZero() || login.end.After(at)) {
+							priced[accountDay{login.id, day}] = true
+						}
+					}
+				} else {
+					if lastUnknownDay != day {
+						unknownDays[day]++
+						lastUnknownDay = day
+					}
+				}
+				at = to
+			}
+			// An unknown rate without an invoice is not a free subscription.
 			if !recorded && !r.known {
 				summary.UnknownAccounts++
 				continue
@@ -305,21 +346,10 @@ func (s *AnalyticsStore) economics(now time.Time) ([]SignalEconomicsPoint, econo
 			if recorded {
 				summary.RecordedCycles++
 			} else {
-				charge = r.monthly
 				summary.EstimatedCycles++
 			}
 			spend[cycle.Format("2006-01-02")] += charge
-			end := cycle.Add(billingCycle)
-			if end.After(now) {
-				end = now
-			}
-			overlapStart := cycle
-			if overlapStart.Before(recentStart) {
-				overlapStart = recentStart
-			}
-			if end.After(overlapStart) {
-				recentSpend += charge * end.Sub(overlapStart).Hours() / billingCycle.Hours()
-			}
+
 		}
 		current := 0.0
 		for _, r := range history {
@@ -329,7 +359,14 @@ func (s *AnalyticsStore) economics(now time.Time) ([]SignalEconomicsPoint, econo
 		}
 		summary.CurrentMonthly += current
 	}
-	summary.RecentSubscriptionCost = recentSpend
+	matched := map[string]float64{}
+	tokens := map[string]int64{}
+	for _, row := range costs {
+		tokens[row.Date] += row.Tokens
+		if priced[accountDay{row.AccountID, row.Date}] {
+			matched[row.Date] += row.CostUSD
+		}
+	}
 	if first.IsZero() {
 		return []SignalEconomicsPoint{}, summary, nil
 	}
@@ -338,13 +375,21 @@ func (s *AnalyticsStore) economics(now time.Time) ([]SignalEconomicsPoint, econo
 	points := make([]SignalEconomicsPoint, 0)
 	for day := first; !day.After(today); day = day.AddDate(0, 0, 1) {
 		key := day.Format("2006-01-02")
+		if !day.Before(recentStart) {
+			summary.RecentSubscriptionCost += allocated[key]
+		}
 		summary.APIValue += value[key]
 		summary.SubscriptionSpend += spend[key]
 		p := providers[key]
 		if p == nil {
 			p = map[string]float64{}
 		}
-		points = append(points, SignalEconomicsPoint{Date: key, DailyAPIValue: value[key], CumulativeAPIValue: summary.APIValue, CumulativeSubscriptionSpend: summary.SubscriptionSpend, ProviderAPIValue: p})
+		points = append(points, SignalEconomicsPoint{
+			Date: key, DailyAPIValue: value[key], DailyTokens: tokens[key],
+			MatchedAPIValue: matched[key], DailySubscriptionCost: allocated[key],
+			PricedSubscriptions: knownDays[key], UnpricedSubscriptions: unknownDays[key],
+			CumulativeAPIValue: summary.APIValue, CumulativeSubscriptionSpend: summary.SubscriptionSpend, ProviderAPIValue: p,
+		})
 	}
 	return points, summary, nil
 }

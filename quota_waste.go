@@ -4,6 +4,7 @@ package main
 // They never make a provider request and are independent from quota intelligence.
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -37,6 +38,11 @@ type quotaWasteObservation struct {
 	Fresh            bool
 }
 
+type quotaResetBound struct {
+	At     string  `json:"at"`
+	Unused float64 `json:"unused_percent"`
+}
+
 type quotaWasteWindow struct {
 	Key            string   `json:"key"`
 	Kind           string   `json:"kind"`
@@ -47,12 +53,14 @@ type quotaWasteWindow struct {
 	Status         string   `json:"status"`
 	// UnusedPercent is only populated for a confirmed, closed window. The
 	// current window's remaining quota is deliberately not called waste.
-	UnusedPercent           *float64 `json:"unused_percent,omitempty"`
-	ClosedWindowCount       int      `json:"closed_window_count,omitempty"`
-	LastClosedAt            *string  `json:"last_closed_at,omitempty"`
-	LastClosedUnusedPercent *float64 `json:"last_closed_unused_percent,omitempty"`
-	Confidence              string   `json:"confidence"`
-	Source                  string   `json:"source"`
+	UnusedPercent           *float64          `json:"unused_percent,omitempty"`
+	ClosedWindowCount       int               `json:"closed_window_count,omitempty"`
+	LastClosedAt            *string           `json:"last_closed_at,omitempty"`
+	ClosedMeanUnusedPercent *float64          `json:"closed_mean_unused_percent,omitempty"`
+	RecentResets            []quotaResetBound `json:"recent_resets,omitempty"`
+	LastClosedUnusedPercent *float64          `json:"last_closed_unused_percent,omitempty"`
+	Confidence              string            `json:"confidence"`
+	Source                  string            `json:"source"`
 }
 
 type quotaWasteAccount struct {
@@ -66,6 +74,9 @@ type quotaWasteAccount struct {
 }
 
 type quotaWasteCandidate struct {
+	UsableSamples      int      `json:"usable_samples"`
+	ObservationCount   int      `json:"observation_count"`
+	ObservedPeak       *float64 `json:"observed_peak,omitempty"`
 	SeatID             string   `json:"seat_id"`
 	Provider           string   `json:"provider"`
 	Plan               string   `json:"plan"`
@@ -316,30 +327,34 @@ func (s *AnalyticsStore) quotaWasteSeatHashes() (map[string]string, error) {
 	return aliases, rows.Err()
 }
 
-func (s *AnalyticsStore) quotaWasteRows(days int) ([]quotaWasteObservation, error) {
+func (s *AnalyticsStore) scanQuotaWaste(ctx context.Context, now time.Time, days int, visit func(quotaWasteObservation)) error {
 	if s == nil || s.db == nil {
-		return nil, fmt.Errorf("analytics unavailable")
+		return fmt.Errorf("analytics unavailable")
 	}
-	if days < 1 {
-		days = 1
-	}
-	if days > 90 {
-		days = 90
-	}
-	const maxRows = 100000
-	rows, err := s.db.Query(`SELECT observed_at,account_id,seat_id,provider,plan,window_key,window_kind,used_fraction,reset_at,source,source_observed_at,health,fresh FROM quota_waste_observations WHERE observed_at >= datetime('now', ?) ORDER BY observed_at, account_id, window_key LIMIT ?`, fmt.Sprintf("-%d days", days), maxRows)
+	since := now.AddDate(0, 0, -days)
+	// RFC3339Nano omits trailing zeroes. Search whole UTC seconds using the index,
+	// then parse the two boundary seconds to avoid sorting Z after the fraction.
+	const second = "2006-01-02T15:04:05"
+	start, end := since.Format(second), now.Format(second)
+	rows, err := s.db.QueryContext(ctx, `SELECT observed_at,account_id,seat_id,provider,plan,window_key,window_kind,used_fraction,reset_at,source,COALESCE(source_observed_at,''),health,fresh
+		FROM quota_waste_observations WHERE observed_at >= ? AND observed_at < ? ORDER BY observed_at,account_id,window_key`, start, now.Add(time.Second).Format(second))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	out := []quotaWasteObservation{}
 	for rows.Next() {
 		var r quotaWasteObservation
 		var used sql.NullFloat64
 		var reset sql.NullString
 		var fresh int
 		if err := rows.Scan(&r.ObservedAt, &r.AccountID, &r.SeatID, &r.Provider, &r.Plan, &r.WindowKey, &r.WindowKind, &used, &reset, &r.Source, &r.SourceObservedAt, &r.Health, &fresh); err != nil {
-			return nil, err
+			return err
+		}
+		if strings.HasPrefix(r.ObservedAt, start) || strings.HasPrefix(r.ObservedAt, end) {
+			at, err := time.Parse(time.RFC3339Nano, r.ObservedAt)
+			if err != nil || at.Before(since) || at.After(now) {
+				continue
+			}
 		}
 		if used.Valid {
 			v := used.Float64
@@ -350,76 +365,129 @@ func (s *AnalyticsStore) quotaWasteRows(days int) ([]quotaWasteObservation, erro
 			r.ResetAt = &v
 		}
 		r.Fresh = fresh != 0
-		out = append(out, r)
+		visit(r)
 	}
-	return out, rows.Err()
+	return rows.Err()
 }
 
-func quotaWasteDisplayRows(rows []quotaWasteObservation) []quotaWasteAccount {
-	// Raw observations remain durable, but the API returns one latest state per
-	// account/window. Closed-window evidence is a bounded summary on that state.
-	type windowHistory struct {
-		latest           quotaWasteObservation
-		prior            *quotaWasteObservation
-		closed           int
-		lastClosedAt     *string
-		lastClosedUnused *float64
+type quotaWindowHistory struct {
+	latest quotaWasteObservation
+	closed int
+	sum    float64
+	recent []quotaResetBound
+}
+
+type quotaSeatKey struct{ id, provider, plan string }
+type quotaSeatSamples struct {
+	load                   float64
+	samples, reviewSamples int
+	observations, usable   int
+	observedPeak           float64
+	stale                  bool
+}
+
+type quotaHistory struct {
+	first, last  string
+	count, fresh int
+	windows      map[[2]string]*quotaWindowHistory
+	seats        map[quotaSeatKey]*quotaSeatSamples
+	latest       map[string]quotaWasteObservation
+}
+
+func newQuotaHistory() *quotaHistory {
+	return &quotaHistory{windows: make(map[[2]string]*quotaWindowHistory), seats: make(map[quotaSeatKey]*quotaSeatSamples), latest: make(map[string]quotaWasteObservation)}
+}
+
+func (h *quotaHistory) add(r quotaWasteObservation) {
+	if h.count == 0 {
+		h.first = r.ObservedAt
 	}
-	accounts := map[string]*quotaWasteAccount{}
-	history := map[string]*windowHistory{}
-	for _, r := range rows {
-		a := accounts[r.AccountID]
-		if a == nil {
-			a = &quotaWasteAccount{ID: r.AccountID, SeatID: r.SeatID, Provider: r.Provider, Plan: r.Plan, Health: r.Health, Status: "gathering"}
-			accounts[r.AccountID] = a
+	h.last = r.ObservedAt
+	h.count++
+	if r.Fresh {
+		h.fresh++
+	}
+	h.latest[r.AccountID] = r
+	key := quotaSeatKey{r.SeatID, r.Provider, r.Plan}
+	s := h.seats[key]
+	if s == nil {
+		s = &quotaSeatSamples{}
+		h.seats[key] = s
+	}
+	s.observations++
+	if r.Fresh && r.Used != nil && r.WindowKind == "scheduled" && r.SourceObservedAt != "" {
+		s.usable++
+		s.observedPeak = max(s.observedPeak, *r.Used)
+	} else if r.ObservedAt != "" {
+		s.stale = true
+	}
+	if r.Used != nil {
+		s.load = max(s.load, *r.Used)
+		s.samples++
+		if r.Health != "" && r.Health != "healthy" {
+			s.reviewSamples++
 		}
-		if r.Health != "healthy" {
-			a.Health = r.Health
-		}
-		// Rows are ordered oldest-to-newest, so this keeps the account status
-		// representative of its latest observed state rather than any old gap.
-		if r.Used == nil {
-			a.Status = "gathering"
-		} else if !r.Fresh {
-			a.Status = "stale"
-		} else if r.WindowKind == "scheduled" {
-			a.Status = "open"
+	}
+	windowID := [2]string{r.AccountID, r.WindowKey}
+	w := h.windows[windowID]
+	if w == nil {
+		w = &quotaWindowHistory{}
+		h.windows[windowID] = w
+	}
+	prev := w.latest
+	w.latest = r
+	if r.ObservedAt != "" && !s.stale {
+		if prev.ObservedAt == "" {
+			s.stale = r.ObservedAt != h.first
 		} else {
-			a.Status = "observed"
+			last, e1 := time.Parse(time.RFC3339Nano, prev.ObservedAt)
+			now, e2 := time.Parse(time.RFC3339Nano, r.ObservedAt)
+			s.stale = e1 != nil || e2 != nil || now.Sub(last) > 3*quotaWasteObservationInterval || prev.SeatID != r.SeatID || prev.Plan != r.Plan
 		}
-		windowID := r.AccountID + "\x00" + r.WindowKey
-		h := history[windowID]
-		if h == nil {
-			h = &windowHistory{}
-			history[windowID] = h
+	}
+	if prev.WindowKind != "scheduled" || r.WindowKind != "scheduled" || prev.SeatID != r.SeatID || prev.Provider != r.Provider || prev.Plan != r.Plan || !prev.Fresh || !r.Fresh || prev.Used == nil || r.Used == nil || prev.ResetAt == nil || r.ResetAt == nil || *prev.ResetAt == *r.ResetAt {
+		return
+	}
+	before, e1 := time.Parse(time.RFC3339Nano, prev.SourceObservedAt)
+	after, e2 := time.Parse(time.RFC3339Nano, r.SourceObservedAt)
+	reset, e3 := time.Parse(time.RFC3339Nano, *prev.ResetAt)
+	next, e4 := time.Parse(time.RFC3339Nano, *r.ResetAt)
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || !before.Before(reset) || after.Before(reset) || !next.After(after) || after.Sub(before) > 3*quotaWasteObservationInterval {
+		return
+	}
+	// Usage may have increased between the final reading and reset. This is an upper bound.
+	bound := (1 - *prev.Used) * 100
+	w.closed++
+	w.sum += bound
+	if len(w.recent) == 8 {
+		w.recent = w.recent[1:]
+	}
+	w.recent = append(w.recent, quotaResetBound{At: *prev.ResetAt, Unused: bound})
+}
+
+func (h *quotaHistory) displayRows() []quotaWasteAccount {
+	accounts := map[string]*quotaWasteAccount{}
+	for id, r := range h.latest {
+		accounts[id] = &quotaWasteAccount{ID: id, SeatID: r.SeatID, Provider: r.Provider, Plan: r.Plan, Health: r.Health, Status: "gathering"}
+	}
+	for _, history := range h.windows {
+		r := history.latest
+		a := accounts[r.AccountID]
+		w := quotaWasteWindow{Key: r.WindowKey, Kind: r.WindowKind, LastObservedAt: r.ObservedAt, Status: "gathering", Confidence: "low", Source: r.Source, ClosedWindowCount: history.closed, RecentResets: history.recent}
+		if history.closed > 0 {
+			last := history.recent[len(history.recent)-1]
+			mean := history.sum / float64(history.closed)
+			w.LastClosedAt = &last.At
+			w.LastClosedUnusedPercent = &last.Unused
+			w.ClosedMeanUnusedPercent = &mean
 		}
-		if h.latest.ObservedAt != "" {
-			prior := h.latest
-			h.prior = &prior
-		}
-		if h.prior != nil && r.WindowKind == "scheduled" && h.prior.ResetAt != nil && r.ResetAt != nil && h.prior.Used != nil && r.Used != nil &&
-			h.prior.Fresh && r.Fresh && *h.prior.ResetAt != *r.ResetAt && *h.prior.ResetAt <= r.ObservedAt && *r.ResetAt > r.ObservedAt &&
-			h.prior.SourceObservedAt != "" && r.SourceObservedAt != "" {
-			priorSource, priorErr := time.Parse(time.RFC3339Nano, h.prior.SourceObservedAt)
-			currentSource, currentErr := time.Parse(time.RFC3339Nano, r.SourceObservedAt)
-			if priorErr == nil && currentErr == nil && currentSource.After(priorSource) && currentSource.Sub(priorSource) <= 3*quotaWasteObservationInterval {
-				bound := (1 - *h.prior.Used) * 100
-				closedAt := r.ObservedAt
-				h.closed++
-				h.lastClosedAt = &closedAt
-				h.lastClosedUnused = &bound
+		if r.ObservedAt == h.last && r.Used != nil {
+			if r.Fresh && r.WindowKind == "scheduled" {
+				a.Status = "open"
+			} else if a.Status != "open" {
+				a.Status = "stale"
 			}
 		}
-		h.latest = r
-	}
-	for windowID, h := range history {
-		parts := strings.SplitN(windowID, "\x00", 2)
-		a := accounts[parts[0]]
-		if a == nil {
-			continue
-		}
-		r := h.latest
-		w := quotaWasteWindow{Key: r.WindowKey, Kind: r.WindowKind, LastObservedAt: r.ObservedAt, Status: "gathering", Confidence: "low", Source: r.Source, ClosedWindowCount: h.closed, LastClosedAt: h.lastClosedAt, LastClosedUnusedPercent: h.lastClosedUnused}
 		if r.Used != nil {
 			v := *r.Used
 			w.UsedFraction = &v
@@ -432,7 +500,7 @@ func quotaWasteDisplayRows(rows []quotaWasteObservation) []quotaWasteAccount {
 		}
 		if r.Used == nil {
 			w.Status = "gathering"
-		} else if !r.Fresh {
+		} else if !r.Fresh || r.ObservedAt != h.last {
 			w.Status = "stale"
 		} else if r.WindowKind != "scheduled" {
 			w.Status = "gathering"
@@ -453,47 +521,40 @@ func quotaWasteDisplayRows(rows []quotaWasteObservation) []quotaWasteAccount {
 	return out
 }
 
-func quotaWasteCandidates(rows []quotaWasteObservation, accounts []quotaWasteAccount) []quotaWasteCandidate {
-	// First collapse repeated logins into paid seats. Redistribution, however, is
-	// evaluated across all compatible seats (not within one seat), so two or more
-	// accounts at 60% can only be suggested when their combined replay fits.
+func (h *quotaHistory) candidates(accounts []quotaWasteAccount) []quotaWasteCandidate {
 	type seat struct {
-		key, provider, plan string
+		provider, plan, key string
 		ids                 []string
-		load                float64
-		samples             int
-		reviewSamples       int
-		unhealthy           bool
+		quotaSeatSamples
+		unhealthy bool
 	}
-	seats := map[string]*seat{}
+	seats := map[quotaSeatKey]*seat{}
 	for _, a := range accounts {
-		key := a.SeatID + "\x00" + a.Provider + "\x00" + a.Plan
-		s := seats[key]
+		// Retain historical logins in reset history, not as spare capacity today.
+		if r, ok := h.latest[a.ID]; ok && r.ObservedAt != h.last {
+			continue
+		}
+		k := quotaSeatKey{a.SeatID, a.Provider, a.Plan}
+		s := seats[k]
 		if s == nil {
-			s = &seat{key: key, provider: a.Provider, plan: a.Plan}
-			seats[key] = s
+			s = &seat{key: strings.Join([]string{k.id, k.provider, k.plan}, "\x00"), provider: a.Provider, plan: a.Plan}
+			if samples := h.seats[k]; samples != nil {
+				s.quotaSeatSamples = *samples
+			}
+			if k.id == "" || k.plan == "" {
+				s.stale = true
+			}
+			seats[k] = s
+		}
+		if latest, ok := h.latest[a.ID]; ok && (latest.Used == nil || h.first == h.last) {
+			s.stale = true
 		}
 		s.ids = append(s.ids, a.ID)
+		if a.Health == "disabled" || a.Health == "dead" || a.Health == "cooldown" {
+			s.stale = true
+		}
 		if a.Health != "healthy" {
 			s.unhealthy = true
-		}
-	}
-	for _, r := range rows {
-		key := r.SeatID + "\x00" + r.Provider + "\x00" + r.Plan
-		if s := seats[key]; s != nil {
-			if r.Health != "" && r.Health != "healthy" {
-				s.unhealthy = true
-				s.reviewSamples++
-			}
-			if r.Used != nil {
-				// This is the maximum observed sample, not a replay or a
-				// provider peak guarantee. Empty timestamps are retained for
-				// deterministic unit fixtures; persisted rows must be fresh.
-				if s.samples == 0 || *r.Used > s.load {
-					s.load = *r.Used
-				}
-				s.samples++
-			}
 		}
 	}
 	for _, s := range seats {
@@ -515,14 +576,7 @@ func quotaWasteCandidates(rows []quotaWasteObservation, accounts []quotaWasteAcc
 		total, known := 0.0, true
 		for _, s := range pool {
 			total += s.load
-			known = known && s.samples > 0
-			// Database observations always carry freshness. A non-fresh row
-			// is startup/stale evidence, never a safety pass.
-			for _, r := range rows {
-				if r.SeatID == s.key[:strings.IndexByte(s.key, '\x00')] && r.Provider == s.provider && r.Plan == s.plan && r.Used != nil && !r.Fresh && r.ObservedAt != "" {
-					known = false
-				}
-			}
+			known = known && s.samples > 0 && !s.stale
 		}
 		for _, removed := range pool {
 			reviewBurden := 0.0
@@ -530,6 +584,11 @@ func quotaWasteCandidates(rows []quotaWasteObservation, accounts []quotaWasteAcc
 				reviewBurden = float64(removed.reviewSamples) / float64(removed.samples)
 			}
 			c := quotaWasteCandidate{SeatID: hashAccountID(removed.key), Provider: removed.provider, Plan: removed.plan, RemovesAccounts: append([]string(nil), removed.ids...), Independent: true, Eligibility: "insufficient_evidence", Confidence: "low", ReviewBurden: reviewBurden, Rationale: []string{"each scenario removes one paid seat, not one login; scenarios are not additive", "modelled from the maximum observed quota sample with a 20% reserve; this is not a peak-tested replay"}}
+			c.ObservationCount = removed.observations
+			c.UsableSamples = removed.usable
+			if removed.usable > 0 {
+				c.ObservedPeak = &removed.observedPeak
+			}
 			if !known {
 				c.Rationale = append(c.Rationale, "complete quota history is unavailable")
 				out = append(out, c)
@@ -583,41 +642,55 @@ func (h *proxyHandler) handleQuotaWaste(w http.ResponseWriter, r *http.Request) 
 		}
 		days = n
 	}
-	rows, err := h.analyticsStore.quotaWasteRows(days)
-	if err != nil {
-		respondJSONError(w, http.StatusServiceUnavailable, "quota-waste analytics unavailable")
-		return
-	}
 	seatHashes, err := h.analyticsStore.quotaWasteSeatHashes()
 	if err != nil {
 		respondJSONError(w, http.StatusServiceUnavailable, "quota-waste analytics unavailable")
 		return
 	}
-	for i := range rows {
-		if seat := seatHashes[rows[i].AccountID]; seat != "" {
-			rows[i].SeatID = seat
+	now := time.Now().UTC()
+	history := newQuotaHistory()
+	err = h.analyticsStore.scanQuotaWaste(r.Context(), now, days, func(row quotaWasteObservation) {
+		if seat := seatHashes[row.AccountID]; seat != "" {
+			row.SeatID = seat
+		}
+		history.add(row)
+	})
+	if err != nil {
+		respondJSONError(w, http.StatusServiceUnavailable, "quota-waste analytics unavailable")
+		return
+	}
+	accounts := history.displayRows()
+	last, _ := time.Parse(time.RFC3339Nano, history.last)
+	stopped := history.count > 0 && now.Sub(last) > 3*quotaWasteObservationInterval
+	if stopped {
+		for _, sample := range history.seats {
+			sample.stale = true
+		}
+		for i := range accounts {
+			accounts[i].Status = "stale"
+			for j := range accounts[i].Windows {
+				w := &accounts[i].Windows[j]
+				w.Status = "stale"
+				w.Confidence = "low"
+			}
 		}
 	}
-	accounts := quotaWasteDisplayRows(rows)
-	candidates := quotaWasteCandidates(rows, accounts)
-	fresh := 0
-	for _, r := range rows {
-		if r.Fresh {
-			fresh++
-		}
-	}
-	coverage := map[string]any{"observations": len(rows), "fresh_observations": fresh, "accounts": len(accounts), "days": days}
+	candidates := history.candidates(accounts)
+	coverage := map[string]any{"observations": history.count, "fresh_observations": history.fresh, "accounts": len(accounts), "days": days, "first_observed_at": history.first, "last_observed_at": history.last}
 	gaps := []string{}
-	if len(rows) == 0 {
+	if stopped {
+		gaps = append(gaps, "the latest sample is more than 15 minutes old")
+	}
+	if history.count == 0 {
 		gaps = append(gaps, "history is still gathering; no observations are available")
 	}
-	if fresh < len(rows) {
+	if history.fresh < history.count {
 		gaps = append(gaps, "some provider snapshots are stale")
 	}
-	if len(rows) < 2 {
+	if history.count < 2 {
 		gaps = append(gaps, "startup/restart or partial windows are unknown")
 	}
-	respondJSON(w, quotaWasteResponse{SchemaVersion: quotaWasteSchemaVersion, GeneratedAt: time.Now().UTC(), Days: days, Accounts: accounts, Candidates: candidates, Coverage: coverage, Gaps: gaps, Confidence: func() string {
+	respondJSON(w, quotaWasteResponse{SchemaVersion: quotaWasteSchemaVersion, GeneratedAt: now, Days: days, Accounts: accounts, Candidates: candidates, Coverage: coverage, Gaps: gaps, Confidence: func() string {
 		if len(gaps) == 0 {
 			return "medium"
 		}

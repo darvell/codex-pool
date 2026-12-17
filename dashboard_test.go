@@ -109,6 +109,15 @@ func TestDashboardProviderRanking(t *testing.T) {
 	if p.ID != operator.ID || p.BillableTokens != 40 || p.RequestCount != 1 || p.APIEquivalentCostUSD != .5 {
 		t.Fatal(p)
 	}
+	// A pool-wide comparison excludes the unfinished hour, but retains older models.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, authorityRequest("GET", "/api/console/principals?hours=168&complete_hours=1", session, ""))
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Provider != "" || len(body.Models) != 1 || body.Models[0].Model != "old" || len(body.Principals) == 0 || body.Principals[0].BillableTokens != 80 {
+		t.Fatalf("complete pool hours: %d %+v", rec.Code, body)
+	}
 }
 
 func TestDashboardGuestCatalog(t *testing.T) {

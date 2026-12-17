@@ -91,18 +91,20 @@ The pool has two starting points. Operators need to see which provider carries t
 ### Visual language
 
 - Use near-black for the page and graphite for interactive surfaces. Separate regions with spacing and tonal changes. Reserve hairlines for adjacent actions and rows, and shadows for overlays.
-- The split crest anchors provider readiness. The watering can marks the workspace and the tool chooser. Use the local ordered-dither artwork in `web/src/assets`, with its highlights below the text. Never lay noise over type. Artwork does not encode a live state.
+- The sign-in crest is also the workspace logo. Keep provider readiness and in-flight work in the provider heading, without a decorative backdrop. Reserve tool art for Setup. Never lay noise over type.
 - Use dither-kit for data, not simulated chart graphics. The blue request trace, activity bars and quota tracks represent different units. Label them. Peach dots on the timeline mark a possible gap between the 99% routing cutoff and a white reset tick. Pair warnings with text.
 - Use self-hosted Inter for controls, prose and tabular figures, IBM Plex Mono for code and model IDs, and Cormorant Garamond only at entry. Use 25–30px page titles, 17px section titles, and 12–14px labels and rows. Reserve larger numbers for the main reading in each view.
 - Ice blue identifies the selection, white the main copy or add action. Give inactive choices less contrast without hiding them. Use a clear focus outline and never rely on color alone for a state.
 
 ### Workspace hierarchy
 
-The sticky header carries a grouped workspace selector, relevant refresh and lock actions, identity and sign-out. The desktop rail adds shortcuts with hover and keyboard labels. Below 961px, use the selector alone. Keep role restrictions identical in both places. Allow for the header height when scrolling to a selection.
+The sticky header carries a grouped workspace selector, relevant refresh and lock actions, identity and sign-out. The desktop rail pairs every shortcut icon with a permanently visible label. Below 961px, use the selector alone. Keep role restrictions identical in both places. Allow for the header height when scrolling to a selection.
 
 - **Overview:** show the 24 hourly request buckets next to providers ordered by share. Mark the current bucket partial. Select the busiest provider initially, then keep the operator’s choice as the data refreshes. On phones the provider heading becomes the switcher.
 - **Provider:** show ready accounts, in-flight work and recent requests. People and Models share the selected provider and their own period, not the traffic chart’s fixed window. Keep long rankings independently scrollable so quota stays in reach.
 - **Accounts:** align measured usage, estimated time to cutoff and reset on one scale. Never sum seat percentages or project an unknown duration. An account opens its inspector. Preserve explicit unlock and confirmation steps for changes.
+- **Insights:** lead with daily API cost, token burn, known subscription charges and the estimated subsidy on matched traffic. Use the same UTC dates on both sides. Separate hourly usage attribution, plan-level cutoff risk, and failed attempts from the billing comparison.
+- **Quota waste:** lead with confirmed resets. Let operators inspect the readings behind each average and distinguish unused bounds from current quota. Present one independent removal per compatible plan, not repeated advice per login.
 - **Members:** a person opens activity across all providers for the chosen period. Show that scope above the totals. Combine devices in each UTC bucket and leave time for idle hours. Use days for periods longer than a week. Put profile metadata below usage.
 
 ### Setup

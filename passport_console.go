@@ -97,9 +97,14 @@ func (h *proxyHandler) handleConsolePrincipals(w http.ResponseWriter, r *http.Re
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	since := time.Now().Add(-time.Duration(hours) * time.Hour)
-	if provider := r.URL.Query().Get("provider"); provider != "" {
-		people, models, err := h.duckAnalytics.ProviderRanking(ctx, since, provider)
+	until := time.Now().UTC()
+	complete := r.URL.Query().Get("complete_hours") == "1"
+	if complete {
+		until = until.Truncate(time.Hour)
+	}
+	since := until.Add(-time.Duration(hours) * time.Hour)
+	if provider := r.URL.Query().Get("provider"); provider != "" || complete {
+		people, models, err := h.duckAnalytics.ProviderRanking(ctx, since, until, provider)
 		if err != nil {
 			respondJSONError(w, 500, "analytics query failed")
 			return

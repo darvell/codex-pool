@@ -8,6 +8,11 @@ import (
 )
 
 type SignalEconomicsPoint struct {
+	DailyTokens                 int64              `json:"daily_tokens"`
+	DailySubscriptionCost       float64            `json:"daily_subscription_cost"`
+	MatchedAPIValue             float64            `json:"matched_api_value"`
+	PricedSubscriptions         int                `json:"priced_subscriptions"`
+	UnpricedSubscriptions       int                `json:"unpriced_subscriptions"`
 	Date                        string             `json:"date"`
 	DailyAPIValue               float64            `json:"daily_api_value"`
 	CumulativeAPIValue          float64            `json:"cumulative_api_value"`
@@ -59,7 +64,8 @@ func (h *proxyHandler) handleSignalAnalytics(w http.ResponseWriter, r *http.Requ
 		}
 		response.OriginWeekly = originWeekly
 
-		hourly, err := h.store.getGlobalHourlyUsage(24 * 14)
+		// Include the partial hour in addition to two complete comparison weeks.
+		hourly, err := h.store.getGlobalHourlyUsage(24*14 + 1)
 		if err != nil {
 			respondJSONError(w, http.StatusInternalServerError, "failed to load burn velocity")
 			return

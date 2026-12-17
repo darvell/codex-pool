@@ -9,9 +9,7 @@ const tokens = new Intl.NumberFormat("en-US", {notation: "compact", maximumFract
 const dollars = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD", maximumFractionDigits: 2});
 const notice = { CURRENT: "", LAGGING: "Usage is delayed", GAP: "Accounting gap in progress", FAULTED: "Accounting check failed" };
 
-export function ProviderUsage({ provider, snapshot, hours, setHours, showModels, onToggle, onMember }: {
-  provider: Provider; snapshot: PoolStats; showModels: boolean; onToggle: (value: boolean) => void; hours: number; setHours: (hours: number) => void; onMember: (member: string) => void;
-}) {
+export function useRanking(provider: string, snapshot: PoolStats, hours: number, complete = false) {
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{data: Ranking; warning: string} | null>(null);
   const [failed, setFailed] = useState(false);
@@ -19,11 +17,12 @@ export function ProviderUsage({ provider, snapshot, hours, setHours, showModels,
     const controller = new AbortController();
     const {signal} = controller;
     setFailed(false);
-    Promise.all([loadConsolePrincipals(hours, provider, signal), loadAnalyticsHealth(signal).catch(() => null)])
+    Promise.all([loadConsolePrincipals(hours, provider, signal, complete), loadAnalyticsHealth(signal).catch(() => null)])
       .then(([data, status]) => {
         if (signal.aborted) return;
-        const since = Date.now() - hours * 3600000;
-        const gap = status?.accounting_gaps?.some(g => !g.ended_at || Date.parse(g.ended_at) >= since);
+        const end = complete ? new Date(snapshot.generated_at).setUTCMinutes(0,0,0) : Date.now();
+        const since = end - hours * 3600000;
+        const gap = status?.accounting_gaps?.some(g => Date.parse(g.started_at) < end && (!g.ended_at || Date.parse(g.ended_at) >= since));
         const warning = !status ? "Usage freshness unknown" : notice[status.health.state] || (gap ? "Incomplete accounting in this period" : "");
         setResult({data, warning});
       }).catch(() => {
@@ -32,8 +31,15 @@ export function ProviderUsage({ provider, snapshot, hours, setHours, showModels,
         setFailed(true);
       });
     return () => controller.abort();
-  }, [provider, hours, retry, snapshot]);
+  }, [provider, hours, retry, snapshot, complete]);
 
+  return {result, failed, setRetry, setResult};
+}
+
+export function ProviderUsage({ provider, snapshot, hours, setHours, showModels, onToggle, onMember }: {
+  provider: Provider; snapshot: PoolStats; showModels: boolean; onToggle: (value: boolean) => void; hours: number; setHours: (hours: number) => void; onMember: (member: string) => void;
+}) {
+  const {result, failed, setRetry, setResult} = useRanking(provider, snapshot, hours);
   const data = result?.data;
   const people = data?.principals.filter(p => p.request_count || p.billable_tokens || p.api_equivalent_cost_usd) ?? [];
   const models = data?.models ?? [];

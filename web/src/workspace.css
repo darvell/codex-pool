@@ -27,14 +27,13 @@
 @media (prefers-reduced-motion: no-preference) {
   .signal-app button { transition: background-color .15s, border-color .15s, color .15s; }
 }
-.app-grid { --rail: 66px; --bar: 64px; display: grid; grid-template-columns: var(--rail) minmax(0,1fr); grid-template-rows: var(--bar) auto; }
+.app-grid { --rail: 192px; --bar: 64px; display: grid; grid-template-columns: var(--rail) minmax(0,1fr); grid-template-rows: var(--bar) auto; }
 .signal-nav { display: contents; }
 .signal-nav button, .workspace-menu select { cursor: pointer; }
 .command-bar, .command-brand, .nav-account, .rail-readouts, .workspace-menu, .signal-nav button { display: flex; align-items: center; gap: 9px; }
 .command-bar { grid-column: 1/-1; position: sticky; top: 0; z-index: 16; background: var(--void); height: var(--bar); border-bottom: 1px solid #222328; padding-right: 18px; gap: 18px; }
-.command-brand { gap: 0; font: 640 17px var(--ui); letter-spacing: -.045em; }
-.command-brand img { width: var(--rail); height: 24px; object-fit: contain; padding-inline: 16px; }
-.command-brand span { margin-left: 14px; }
+.command-brand { width:var(--rail); gap:10px; padding-left:15px; font:640 17px var(--ui); letter-spacing:-.045em; }
+.command-brand .threshold-crest { width:64px; margin:0; animation:none; }
 .workspace-menu { position: relative; min-width: 0; }
 .workspace-menu::before { content: "/"; color: #555965; font-size: 18px; }
 .workspace-menu select { appearance: none; field-sizing: content; background: none; min-width: 0; max-width: 100%; padding: 10px 23px 10px 7px; font: 500 14px var(--ui); color: #d6d8de; }
@@ -49,18 +48,18 @@
 .nav-account img { width: 100%; height: 100%; object-fit: cover; }
 .nav-account span { max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 540 13px var(--ui); }
 .nav-account small { display: block; text-transform: capitalize; font: 12px var(--ui); color: var(--muted); }
-.nav-groups { position: sticky; top: var(--bar); align-self: start; height: calc(100dvh - var(--bar)); z-index: 13; border-right: 1px solid #222328; padding: 5px 11px; }
+.nav-groups { position: sticky; top: var(--bar); align-self: start; height: calc(100dvh - var(--bar)); z-index: 13; border-right: 1px solid #222328; padding: 5px 11px; overflow-y: auto; }
 .nav-group { display: grid; gap: 5px; padding: 13px 0; }
 .nav-group + .nav-group { border-top: 1px solid var(--rule); }
-.signal-nav .nav-item { position: relative; height: 41px; color: #969ba6; }
-.nav-item[aria-current] { color: white; background: #24262d; box-shadow: inset 0 1px #ffffff14; }
-.nav-item span { position: absolute; left: calc(100% + 10px); background: #2a2d35; color: white; padding: 7px 12px; border-radius: 7px; white-space: nowrap; display: none; pointer-events: none; }
-.nav-item:hover span, .nav-item:focus-visible span { display: block; }
+.signal-nav .nav-item { justify-content:flex-start; height:41px; color:#b1b5c1; gap:12px; padding-inline:12px; font:500 14px var(--ui); letter-spacing:-.02em; }
+.signal-nav .nav-item[aria-current] { color:#e6efff; background:#202d46; }
+.nav-item[aria-current] svg { color:var(--gold); }
 .signal-main { grid-column: 2; padding: 28px clamp(20px, 3vw, 60px) 48px; }
 @media (max-width: 960px), (max-height: 525px) {
   .app-grid { display: block; --bar: 56px; }
   .nav-groups, .command-brand span, .workspace-menu::before, .nav-account span, .rail-readouts span { display: none; }
-  .command-brand img { width: 32px; padding: 0; }
+  .command-brand { width: 52px; padding: 0; }
+  .command-brand .threshold-crest { width: 48px; }
   .command-bar { padding: 0 10px 0 15px; gap: 6px; }
   .nav-account { padding-left: 0; border: 0; gap: 3px; }
   .signal-nav button { min-height: 44px; min-width: 40px; }
@@ -255,27 +254,6 @@
   cursor: pointer;
   color: var(--gold);
 }
-.insight-tabs { grid-template-columns: repeat(6,minmax(0,1fr)); gap: 3px; border: 0; background: var(--console); padding: 4px; border-radius: 10px; }
-.insight-tabs button { display: flex; justify-content: center; min-height: var(--control-height); background: none; border: 0; }
-.insight-tabs button.active { background: var(--graphite); box-shadow: none; }
-.insight-tabs button.active > b { color: var(--ink); }
-.insight-tabs button > b { align-self: center; font: 520 13px var(--ui); letter-spacing: normal; }
-.flow-row, .routing-calls {
-  font-family: system-ui, sans-serif;
-  overflow-wrap: anywhere;
-}
-.flow-row > span b, .routing-calls span b, .routing-calls p {
-  font-size: 13px;
-}
-.flow-head > span:first-child {
-  display: block;
-}
-.flow-row > span:nth-child(4) {
-  padding-inline: 3px;
-}
-.flow-head, .flow-row > span small, .routing-calls span small {
-  font-size: 11px;
-}
 @media (max-width: 1340px) {
   .accounts-view .inspecting .account-row {
     grid-template-columns: minmax(115px, 1fr) 1fr;
@@ -294,9 +272,6 @@
 }
 @media (max-width: 980px) {
 
-  .insight-tabs {
-    grid-template-columns: repeat(3, 1fr);
-  }
   .accounts-view .account-row {
     grid-template-columns: 1fr 1fr 1.3fr;
   }
@@ -597,14 +572,13 @@
   .pass-row .pass-status { grid-column: 3; grid-row: 1; }
   .signal-main .passes-page .row-actions button { padding-inline: 8px; }
   .signal-main .instrument strong { font-size: 19px; }
-  .insight-tabs button { border: none; padding-inline: 4px; }
 }
 
 .keys-page .view-title { display: grid; gap: 8px; }
 .keys-page .view-title p { max-width: 80ch; }
-.key-section, .quota-waste-view .signal-panel { padding-block: 22px; border-top: 1px solid var(--rule); }
+.key-section { padding-block: 22px; border-top: 1px solid var(--rule); }
 .key-section h2 { font: 580 17px var(--ui); margin-bottom: 13px; }
-.key-section p, .quota-waste-view .signal-panel p { font: 14px/1.6 var(--ui); color: var(--muted); max-width: 78ch; }
+.key-section p { font: 14px/1.6 var(--ui); color: var(--muted); max-width: 78ch; }
 .key-section .access-form { display: flex; flex-wrap: wrap; align-items: end; max-width: 980px; }
 .key-section label { flex: 1 1 190px; min-width: 0; }
 .key-section label:nth-child(2) { flex-basis: 256px; }
@@ -619,13 +593,6 @@
 .key-section .command-well code, .key-section .client-row > span { flex: 1 1 280px; overflow-wrap: anywhere; }
 .key-section .command-well code { font: 13px/1.6 "IBM Plex Mono", monospace; color: var(--gold-hot); }
 .key-section .client-row > span small { font: 13px/1.5 var(--ui); margin-top: 4px; }
-.quota-waste-view h1 { font: 610 28px var(--ui); letter-spacing: -.045em; }
-.quota-waste-view .quota-waste-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; }
-.quota-waste-heading > div { flex: 1 1 380px; }
-.quota-waste-heading .status-pill { font-size: 13px; color: var(--muted); }
-.quota-waste-view .stack-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 14px; padding: 18px 0; border-top: 1px solid var(--rule); font-size: 14px; overflow-wrap: anywhere; }
-.quota-waste-view .stack-row small { display: block; font-size: 13px; color: var(--muted); }
-.quota-waste-view .quota-limit { font: 13px var(--ui); }
 .capacity-table { font: 13px var(--ui); font-variant-numeric: tabular-nums; }
 .capacity-table .capacity-head { font-size: 12px; color: var(--muted); }
 .capacity-table .capacity-row > span b { font-size: 13px; font-weight: 530; text-transform: none; }

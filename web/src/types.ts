@@ -12,6 +12,8 @@ export interface QuotaWasteWindow {
   closed_window_count?: number;
   last_closed_at?: string;
   last_closed_unused_percent?: number;
+  closed_mean_unused_percent?: number;
+  recent_resets?: {at: string; unused_percent: number}[];
   confidence: string;
   source: string;
 }
@@ -36,6 +38,9 @@ export interface QuotaWasteCandidate {
   monthly_saving_known: boolean;
   independent_scenario: boolean;
   review_burden: number;
+  usable_samples?: number;
+  observation_count?: number;
+  observed_peak?: number;
 }
 export interface QuotaWasteResponse {
   schema_version: number;
@@ -43,7 +48,7 @@ export interface QuotaWasteResponse {
   days: number;
   accounts: QuotaWasteAccount[];
   candidates: QuotaWasteCandidate[];
-  coverage: Record<string, unknown>;
+  coverage: { accounts?: number; observations?: number; fresh_observations?: number; first_observed_at?: string; last_observed_at?: string };
   gaps: string[];
   confidence: string;
   methodology: string;
@@ -305,6 +310,11 @@ export interface ModelCatalog {
 export interface SignalEconomicsPoint {
   date: string;
   daily_api_value: number;
+  daily_tokens?: number;
+  daily_subscription_cost?: number;
+  matched_api_value?: number;
+  priced_subscriptions?: number;
+  unpriced_subscriptions?: number;
   cumulative_api_value: number;
   cumulative_subscription_spend: number;
   provider_api_value: Record<string, number>;

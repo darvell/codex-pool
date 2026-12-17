@@ -143,9 +143,10 @@ export interface Ranking {
   models?: Array<{model: string; request_count: number; billable_tokens: number; api_equivalent_cost_usd: number}>;
 }
 
-export async function loadConsolePrincipals(hours = 168, provider = "", signal?: AbortSignal): Promise<Ranking> {
+export async function loadConsolePrincipals(hours = 168, provider = "", signal?: AbortSignal, complete = false): Promise<Ranking> {
   const params = new URLSearchParams({hours: String(hours)});
   if (provider) params.set("provider", provider);
+  if (complete) params.set("complete_hours", "1");
   const result = await decode<Ranking>(await fetch(`/api/console/principals?${params}`, { cache: "no-store", credentials: "same-origin", signal }));
   if (provider && result.provider !== provider) throw new Error("Provider breakdown unavailable");
   return result;
@@ -192,8 +193,8 @@ export async function loadPoolStats(): Promise<PoolStats> {
   return decode(await fetch("/api/pool/stats", { credentials: "same-origin", cache: "no-store" }));
 }
 
-export async function loadQuotaWaste(days = 30): Promise<import("./types").QuotaWasteResponse> {
-  return decode(await fetch(`/api/pool/quota-waste?days=${days}`, { credentials: "same-origin", cache: "no-store" }));
+export async function loadQuotaWaste(days = 30, signal?: AbortSignal): Promise<import("./types").QuotaWasteResponse> {
+  return decode(await fetch(`/api/pool/quota-waste?days=${days}`, { signal, credentials: "same-origin", cache: "no-store" }));
 }
 
 export async function loadFailureInsights(hours = 168, limit = 100): Promise<FailureInsightsResponse> {
