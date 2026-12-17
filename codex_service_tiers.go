@@ -102,7 +102,7 @@ func (p *poolState) tierExclusions(exclude map[string]bool, accountType AccountT
 }
 
 func (p *poolState) candidateForTier(conversationID string, exclude map[string]bool, accountType AccountType, requiredPlan, clientIP, model, tier string) *Account {
-	return p.candidateForModel(conversationID, p.tierExclusions(exclude, accountType, model, tier), accountType, requiredPlan, clientIP, model)
+	return p.candidateForModelAttempt(conversationID, p.tierExclusions(exclude, accountType, model, tier), accountType, requiredPlan, clientIP, model, len(exclude) > 0)
 }
 
 func codexRoutingHint(headers http.Header) (model, tier string) {

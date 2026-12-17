@@ -100,6 +100,22 @@ func createQuotaWasteTables(db *sql.DB) error {
 		source_observed_at TEXT, health TEXT NOT NULL, fresh INTEGER NOT NULL, schema_version INTEGER NOT NULL,
 		PRIMARY KEY (observed_at, account_id, window_key)
 	);
+	CREATE TABLE IF NOT EXISTS codex_route_intervals (
+        observed_at TEXT NOT NULL, account_id TEXT NOT NULL, new_picks INTEGER NOT NULL,
+        affinity_hits INTEGER NOT NULL, fallbacks INTEGER NOT NULL, PRIMARY KEY(observed_at,account_id)
+    );
+    CREATE VIEW IF NOT EXISTS codex_route_velocity AS
+    WITH samples AS (
+        SELECT observed_at,account_id,plan,health,used_fraction,source_observed_at,reset_at,
+          lag(used_fraction) OVER w AS prev_used,lag(reset_at) OVER w AS prev_reset,
+          lag(source_observed_at) OVER w AS prev_source
+        FROM quota_waste_observations WHERE provider='codex' AND window_key='secondary' AND fresh=1
+        WINDOW w AS (PARTITION BY account_id,seat_id,plan ORDER BY observed_at)
+    ) SELECT r.*,s.plan,s.health,s.used_fraction,
+        CASE WHEN abs(unixepoch(reset_at)-unixepoch(prev_reset)) <= 5 AND used_fraction >= prev_used
+          AND unixepoch(source_observed_at)>unixepoch(prev_source)
+        THEN (used_fraction-prev_used)*360000.0/(unixepoch(source_observed_at)-unixepoch(prev_source)) END AS weekly_points_per_hour
+      FROM codex_route_intervals r LEFT JOIN samples s USING(observed_at,account_id);
 	CREATE INDEX IF NOT EXISTS idx_quota_waste_observed ON quota_waste_observations(observed_at);
 	CREATE INDEX IF NOT EXISTS idx_quota_waste_account ON quota_waste_observations(account_id, observed_at);`)
 	if err != nil {
@@ -108,7 +124,7 @@ func createQuotaWasteTables(db *sql.DB) error {
 	return ensureAnalyticsColumn(db, "quota_waste_observations", "source_observed_at", "TEXT")
 }
 
-func (s *AnalyticsStore) recordQuotaWasteObservations(rows []quotaWasteObservation) error {
+func (s *AnalyticsStore) recordQuotaWasteObservations(rows []quotaWasteObservation, picks map[string]codexRouteCounts) error {
 	if s == nil || s.db == nil || len(rows) == 0 {
 		return fmt.Errorf("analytics unavailable")
 	}
@@ -116,6 +132,16 @@ func (s *AnalyticsStore) recordQuotaWasteObservations(rows []quotaWasteObservati
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
+		return err
+	}
+	for id, c := range picks {
+		if _, err = tx.Exec(`INSERT INTO codex_route_intervals VALUES(?,?,?,?,?)`, rows[0].ObservedAt, hashAccountID(id), c.New, c.Affinity, c.Fallback); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if _, err = tx.Exec(`DELETE FROM codex_route_intervals WHERE observed_at < datetime('now', ?)`, fmt.Sprintf("-%d days", quotaWasteRetentionDays)); err != nil {
+		_ = tx.Rollback()
 		return err
 	}
 	for _, row := range rows {
@@ -221,7 +247,34 @@ func (h *proxyHandler) recordQuotaWasteSnapshot(now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("resolve quota subscription seats: %w", err)
 	}
-	return h.analyticsStore.recordQuotaWasteObservations(quotaWasteObservationRowsWithSeats(accounts, now, linkedSeats))
+	rows := quotaWasteObservationRowsWithSeats(accounts, now, linkedSeats)
+	p := h.pool
+	p.mu.Lock()
+	picks := p.routeCounts
+	p.routeCounts = make(map[string]codexRouteCounts, len(accounts))
+	p.mu.Unlock()
+	for _, a := range accounts {
+		if a != nil && a.Type == AccountTypeCodex {
+			if _, ok := picks[a.ID]; !ok {
+				if picks == nil {
+					picks = make(map[string]codexRouteCounts)
+				}
+				picks[a.ID] = codexRouteCounts{}
+			}
+		}
+	}
+	if err = h.analyticsStore.recordQuotaWasteObservations(rows, picks); err != nil {
+		p.mu.Lock()
+		for id, c := range picks {
+			v := p.routeCounts[id]
+			v.New += c.New
+			v.Affinity += c.Affinity
+			v.Fallback += c.Fallback
+			p.routeCounts[id] = v
+		}
+		p.mu.Unlock()
+	}
+	return err
 }
 
 func (h *proxyHandler) startQuotaWasteObserver() {

@@ -758,7 +758,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			if imageGenerationRequest {
 				candidateConversationID = ""
 			}
-			acc = h.pool.candidateForModel(candidateConversationID, candidateExclude, accountType, requiredPlan, originIP, requestedModel)
+			acc = h.pool.candidateForModelAttempt(candidateConversationID, candidateExclude, accountType, requiredPlan, originIP, requestedModel, attempt > 1)
 		}
 		if acc == nil {
 			if cooldown := h.pool.nearestCooldown(accountType, h.pool.tierExclusions(nil, accountType, requestedModel, requestedTier)); cooldown > 0 {

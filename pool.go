@@ -488,6 +488,7 @@ func applyCommonAccountFileState(account *Account, data []byte) {
 }
 
 type poolState struct {
+	routeCounts map[string]codexRouteCounts
 	// Lock order for Antigravity lifecycle operations is stateMu -> mu ->
 	// Account.mu. Registry locks are taken only while stateMu is held and never
 	// nested with Account.mu. Network I/O occurs outside all locks; persistence
@@ -868,8 +869,12 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 }
 
 func (p *poolState) candidateForModel(conversationID string, exclude map[string]bool, accountType AccountType, requiredPlan, clientIP, model string) *Account {
+	return p.candidateForModelAttempt(conversationID, exclude, accountType, requiredPlan, clientIP, model, false)
+}
+
+func (p *poolState) candidateForModelAttempt(conversationID string, exclude map[string]bool, accountType AccountType, requiredPlan, clientIP, model string, fallback bool) *Account {
 	if !p.discoveredModelRequiresEntitlement(accountType, model) {
-		return p.candidate(conversationID, exclude, accountType, requiredPlan, clientIP)
+		return p.candidateAttempt(conversationID, exclude, accountType, requiredPlan, clientIP, fallback)
 	}
 
 	filtered := make(map[string]bool, len(exclude)+p.countByType(accountType))
@@ -887,7 +892,7 @@ func (p *poolState) candidateForModel(conversationID string, exclude map[string]
 			filtered[account.ID] = true
 		}
 	}
-	return p.candidate(conversationID, filtered, accountType, requiredPlan, clientIP)
+	return p.candidateAttempt(conversationID, filtered, accountType, requiredPlan, clientIP, fallback)
 }
 
 func accountSupportsDiscoveredModel(account *Account, model string) bool {
@@ -977,6 +982,10 @@ func (p *poolState) discoveredModelRequiresEntitlement(accountType AccountType, 
 }
 
 func (p *poolState) candidate(conversationID string, exclude map[string]bool, accountType AccountType, requiredPlan string, clientIP string) *Account {
+	return p.candidateAttempt(conversationID, exclude, accountType, requiredPlan, clientIP, false)
+}
+
+func (p *poolState) candidateAttempt(conversationID string, exclude map[string]bool, accountType AccountType, requiredPlan string, clientIP string, fallback bool) *Account {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -985,6 +994,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 	// Relative headroom changes the share of new work, not the owner of warm work.
 	if conversationID != "" {
 		if id := p.pinOwnerLocked(conversationID, now); id != "" {
+			fallback = true
 			if exclude != nil && exclude[id] {
 				// pinned excluded; fall through to selection
 			} else if a := p.getLocked(id); a != nil {
@@ -1049,7 +1059,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 				}
 				a.mu.Unlock()
 				if ok {
-					return a
+					return p.recordPickLocked(a, true, false)
 				}
 			}
 		}
@@ -1277,7 +1287,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 	}
 
 	if len(eligible) == 0 && len(overloaded) > 0 {
-		return selectCandidate(overloaded)
+		return p.recordPickLocked(selectCandidate(overloaded), false, true)
 	}
 	if len(eligible) == 0 {
 		if len(rateLimited) > 0 && p.debug {
@@ -1286,7 +1296,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		return nil
 	}
 
-	return selectCandidate(eligible)
+	return p.recordPickLocked(selectCandidate(eligible), false, fallback)
 }
 
 func (p *poolState) excludeInflightWhenIdleAvailable(accountType AccountType, exclude map[string]bool) {
