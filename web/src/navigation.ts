@@ -53,7 +53,7 @@ export function updateURL(changes: Record<string, string | null>, mode: HistoryM
 }
 
 export function viewChanges(view: View) {
-  const changes: Record<string, string | null> = { account: null, member: null, provider: null, add: null, model: null, view };
+  const changes: Record<string, string | null> = { account: null, member: null, provider: null, add: null, model: null, panel: null, period: null, view };
   for (const [id, entry] of Object.entries(WORKSPACES) as Array<[View, Workspace]>) {
     if (entry.query && view !== id) { changes[entry.query] = null; }
   }

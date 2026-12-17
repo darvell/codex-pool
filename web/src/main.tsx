@@ -13,6 +13,7 @@ import "@fontsource/ibm-plex-sans-condensed/500.css";
 import "@fontsource-variable/inter";
 import "./styles.css";
 import "./workspace.css";
+import "./overview.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

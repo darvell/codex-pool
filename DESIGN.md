@@ -111,7 +111,7 @@ The sign-in screen retains Cormorant Garamond for display type. Inside the works
 
 - Page titles: 28px desktop, 25px phone, semibold. Section headings: 17px.
 - Labels and rows: 12–14px. Align numeric columns with tabular figures.
-- Overview: put the hourly trace alongside account readiness. Keep provider availability and actionable account notes below, with direct links into the account inspector. Do not repeat the totals in navigation.
+- Overview: lead with the share of recorded requests by provider. Use a sky-blue selection and a shared time axis for the selected provider’s accounts. Separate measured usage from the estimated time to the 99% secondary routing cutoff. Show possible time without quota as peach hatching ending at a white reset tick. Never add seat percentages together or project unknown windows. Keep people and models in the same provider context and make every account and person directly inspectable. Use a Limits / People & models switch when both cannot fit. The hourly token trace lives in Insights → Demand.
 - Use charcoal surfaces and quiet dividers. Mint marks routable accounts; preserve numeric counts and text for every state. Keep gold for the traffic trace, active route and primary action. Within Setup, distinguish clients, integration tabs and platform or language switches without giving all three the same treatment.
 
 ## Elevation

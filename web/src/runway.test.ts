@@ -1,0 +1,57 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { groupTraffic, runway } from "./runway";
+import { loadConsolePrincipals } from "./api";
+import type { AccountStats, PoolStats } from "./types";
+
+const seat = {
+  type: "codex", status: "healthy", secondary_window_available: true,
+  secondary_window_used_pct: 90, secondary_reset_minutes: 5040, secondary_window_minutes: 10080,
+} as AccountStats;
+
+describe("provider demand", () => {
+  const pool = {
+    generated_at: "2026-10-06T13:48:00+02:00",
+    accounts: [seat, seat, {...seat, type: "claude", status: "cooldown"}],
+  } as PoolStats;
+  it("orders by demand, fills missing hours and keeps idle accounts", () => {
+    const groups = groupTraffic({...pool, provider_requests: {
+      claude: {"2026-10-06T11": 6, "2026-10-05T12": 2, "2026-10-05T11": 400},
+      grok: {"2026-10-06T10": 2},
+    }});
+    expect(groups.map(g => [g.type, g.count, g.ready, g.share])).toEqual([
+      ["claude", 8, 0, .8], ["grok", 2, 0, .2], ["codex", 0, 2, 0],
+    ]);
+    expect(groups[0].hourly).toEqual([2, ...Array(22).fill(0), 6]);
+  });
+  it("distinguishes unavailable history from zero requests", () => {
+    expect(groupTraffic(pool)[0].count).toBeNull();
+    expect(groupTraffic({...pool, provider_requests: {}})[0]).toMatchObject({count: 0, share: null});
+  });
+});
+
+describe("secondary routing cutoff", () => {
+  it("estimates the 99% exclusion, not literal depletion", () => {
+    expect(runway(seat)).toMatchObject({stage: "risk", limit: 504, reset: 5040});
+    expect(runway({...seat, secondary_window_used_pct: 20})).toMatchObject({stage: "clear", limit: null});
+  });
+  it("does not forecast a paused seat or assume a cooldown means exhaustion", () => {
+    expect(runway({...seat, status: "cooldown"})).toMatchObject({stage: "paused", limit: null});
+    expect(runway({...seat, status: "cooldown", secondary_window_used_pct: 99}).stage).toBe("blocked");
+  });
+  it.each([{secondary_window_available: false}, {secondary_window_minutes: 0},
+    {secondary_reset_minutes: 0}, {secondary_reset_minutes: 10070}, {secondary_window_used_pct: 0}])(
+    "withholds estimates with missing or insufficient evidence: %o", changes => {
+      expect(runway({...seat, ...changes})).toMatchObject({stage: "unknown", limit: null});
+    });
+});
+
+describe("provider ranking", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("never shows all-provider numbers as a provider breakdown", async () => {
+    const fetcher = vi.fn(async () => Response.json({principals: [], hours: 24}));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(loadConsolePrincipals(24, "claude")).rejects.toThrow("Provider breakdown unavailable");
+    expect(fetcher).toHaveBeenCalledWith("/api/console/principals?hours=24&provider=claude", expect.anything());
+    await expect(loadConsolePrincipals(24)).resolves.toMatchObject({principals: []});
+  });
+});

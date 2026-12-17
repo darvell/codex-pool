@@ -227,8 +227,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .capacity-lower-grid { grid-template-columns: minmax(480px,.8fr) minmax(0,1.2fr); }
 .flow-grid { grid-template-columns: minmax(650px,1.35fr) minmax(350px,.65fr); }
 .flow-lower-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
-.demand-grid { grid-template-columns: minmax(520px,1fr) minmax(520px,1fr); }
-.demand-lower-grid { grid-template-columns: minmax(360px,.65fr) minmax(600px,1.35fr); }
+.demand-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); }
+.demand-lower-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 490px), 1fr)); }
 
 .evidence-table, .subsidy-table, .flow-table, .failure-table { font-family: "IBM Plex Mono", monospace; }
 .failure-state { min-height: 150px; display: grid; place-items: center; padding: 24px; color: var(--muted); font: .75rem/1.5 "IBM Plex Sans Condensed", sans-serif; text-align: center; }
@@ -358,9 +358,9 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .peak-heatmap footer i:nth-of-type(2) { opacity: .32; }.peak-heatmap footer i:nth-of-type(3) { opacity: .46; }.peak-heatmap footer i:nth-of-type(4) { opacity: .64; }.peak-heatmap footer i:nth-of-type(5) { opacity: .84; }
 .peak-heatmap footer b { margin-left: auto; color: var(--gold-dim); }
 .model-demand-table { min-height: 320px; font-family: "IBM Plex Mono", monospace; }
-.model-demand-controls { min-height: 32px !important; display: flex !important; justify-content: flex-end; gap: 0 !important; padding: 0 !important; border-bottom: 1px solid var(--rule); }
-.model-demand-controls > span { margin-right: auto; padding: 0 9px; color: var(--faint); font-size: .45rem; }
-.model-demand-controls > button { align-self: stretch; min-width: 72px; border: 0; border-left: 1px solid var(--rule); background: transparent; color: var(--faint); cursor: pointer; font-size: .45rem; }
+.model-demand-controls { min-height: 32px !important; display: flex !important; flex-wrap: wrap; justify-content: flex-end; gap: 0 !important; padding: 0 !important; border-bottom: 1px solid var(--rule); }
+.model-demand-table .model-demand-controls > span:first-child { display: block; margin-right: auto; padding: 8px 9px; color: var(--muted); font: 12px var(--ui); }
+.model-demand-controls > button { align-self: stretch; min-width: 72px; border: 0; border-left: 1px solid var(--rule); background: transparent; color: var(--muted); cursor: pointer; font: 12px var(--ui); padding: 0 8px; }
 .model-demand-controls > button.active { color: var(--gold-hot); background: rgba(200,155,54,.07); }
 .model-demand-table > div { min-height: 46px; display: grid; grid-template-columns: minmax(185px,1.2fr) minmax(80px,1fr) 56px 105px; align-items: center; gap: 8px; padding: 0 9px; border-bottom: 1px solid var(--rule); }
 .model-demand-table > div > span:first-child { display: grid; grid-template-columns: 23px 1fr; min-width: 0; }

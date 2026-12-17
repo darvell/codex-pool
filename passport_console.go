@@ -97,7 +97,17 @@ func (h *proxyHandler) handleConsolePrincipals(w http.ResponseWriter, r *http.Re
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	usage, err := h.duckAnalytics.PrincipalRanking(ctx, time.Now().Add(-time.Duration(hours)*time.Hour))
+	since := time.Now().Add(-time.Duration(hours) * time.Hour)
+	if provider := r.URL.Query().Get("provider"); provider != "" {
+		people, models, err := h.duckAnalytics.ProviderRanking(ctx, since, provider)
+		if err != nil {
+			respondJSONError(w, 500, "analytics query failed")
+			return
+		}
+		respondJSON(w, map[string]any{"principals": h.passport.consolePrincipals(people), "models": models, "hours": hours, "provider": provider, "excludes_passthrough": true})
+		return
+	}
+	usage, err := h.duckAnalytics.PrincipalRanking(ctx, since)
 	if err != nil {
 		respondJSONError(w, 500, "analytics query failed")
 		return

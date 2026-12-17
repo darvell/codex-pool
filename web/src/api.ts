@@ -135,8 +135,20 @@ export async function rotatePassLink(id: string): Promise<{ link: string }> {
 export async function loadMyUsage(hours = 168): Promise<{ hourly: PassportUsagePoint[]; excludes_passthrough: boolean }> {
   return decode(await fetch(`/api/me/usage?hours=${hours}`, { cache: "no-store", credentials: "same-origin" }));
 }
-export async function loadConsolePrincipals(hours = 168): Promise<{ principals: ConsolePrincipal[]; hours: number; excludes_passthrough: boolean }> {
-  return decode(await fetch(`/api/console/principals?hours=${hours}`, { cache: "no-store", credentials: "same-origin" }));
+export interface Ranking {
+  principals: ConsolePrincipal[];
+  hours: number;
+  excludes_passthrough: boolean;
+  provider?: string;
+  models?: Array<{model: string; request_count: number; billable_tokens: number; api_equivalent_cost_usd: number}>;
+}
+
+export async function loadConsolePrincipals(hours = 168, provider = "", signal?: AbortSignal): Promise<Ranking> {
+  const params = new URLSearchParams({hours: String(hours)});
+  if (provider) params.set("provider", provider);
+  const result = await decode<Ranking>(await fetch(`/api/console/principals?${params}`, { cache: "no-store", credentials: "same-origin", signal }));
+  if (provider && result.provider !== provider) throw new Error("Provider breakdown unavailable");
+  return result;
 }
 export async function createMemberLink(email: string, displayName: string, purpose: "onboard" | "recover"): Promise<{ principal: PassportPrincipal; link: string; expires_at: string }> {
   return decode(await fetch("/api/console/members", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, body: JSON.stringify({ email, display_name: displayName, purpose }) }));
@@ -148,8 +160,8 @@ export async function loadConsolePrincipalUsage(id: string, hours = 168): Promis
 export async function loadConsoleAudit(): Promise<PassportAuditEntry[]> {
   return decode(await fetch("/api/console/audit", { cache: "no-store", credentials: "same-origin" }));
 }
-export async function loadAnalyticsHealth(): Promise<{ health: { state: "CURRENT" | "LAGGING" | "FAULTED" | "GAP"; outbox_depth: number; oldest_outbox_at?: string; fault?: string; last_reconciliation?: { checked_at: string; clean: boolean; detail?: string } }; accounting_gaps: Array<{ started_at: string; ended_at?: string; reason: string }>; active_gap?: { started_at: string; reason: string } | null }> {
-  return decode(await fetch("/api/console/analytics-health", { cache: "no-store", credentials: "same-origin" }));
+export async function loadAnalyticsHealth(signal?: AbortSignal): Promise<{ health: { state: "CURRENT" | "LAGGING" | "FAULTED" | "GAP"; outbox_depth: number; oldest_outbox_at?: string; fault?: string; last_reconciliation?: { checked_at: string; clean: boolean; detail?: string } }; accounting_gaps: Array<{ started_at: string; ended_at?: string; reason: string }>; active_gap?: { started_at: string; reason: string } | null }> {
+  return decode(await fetch("/api/console/analytics-health", { signal, cache: "no-store", credentials: "same-origin" }));
 }
 export async function setPrincipalStatus(id: string, status: "active" | "suspended", kind?: "operator" | "member" | "guest"): Promise<PassportPrincipal> {
   return decode(await fetch(`/api/principals/${encodeURIComponent(id)}`, { method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, body: JSON.stringify(kind === undefined ? { status } : { status, kind }) }));

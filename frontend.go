@@ -483,17 +483,18 @@ func formatPlanWithTier(planType, tier string) string {
 }
 
 type PoolStats struct {
-	TotalAccounts    int               `json:"total_accounts"`
-	ActiveAccounts   int               `json:"active_accounts"`
-	TotalPoolUsers   int               `json:"total_pool_users"`
-	Accounts         []AccountStats    `json:"accounts"`
-	AggregateUsage   AggregateStats    `json:"aggregate"`
-	CapacityAnalysis *CapacityAnalysis `json:"capacity_analysis,omitempty"`
-	Last24hTokens    int64             `json:"last_24h_tokens"`
-	HourlyTokens     map[string]int64  `json:"hourly_tokens"`
-	DailyCosts       []DailyCostEntry  `json:"daily_costs,omitempty"`
-	CyberPolicy      CyberPolicyStats  `json:"cyber_policy"`
-	GeneratedAt      time.Time         `json:"generated_at"`
+	TotalAccounts    int                         `json:"total_accounts"`
+	ActiveAccounts   int                         `json:"active_accounts"`
+	TotalPoolUsers   int                         `json:"total_pool_users"`
+	Accounts         []AccountStats              `json:"accounts"`
+	AggregateUsage   AggregateStats              `json:"aggregate"`
+	CapacityAnalysis *CapacityAnalysis           `json:"capacity_analysis,omitempty"`
+	Last24hTokens    int64                       `json:"last_24h_tokens"`
+	HourlyTokens     map[string]int64            `json:"hourly_tokens"`
+	ProviderRequests map[string]map[string]int64 `json:"provider_requests"`
+	DailyCosts       []DailyCostEntry            `json:"daily_costs,omitempty"`
+	CyberPolicy      CyberPolicyStats            `json:"cyber_policy"`
+	GeneratedAt      time.Time                   `json:"generated_at"`
 }
 
 // CyberPolicyStats summarizes how often the cyber_policy safety net
@@ -853,6 +854,7 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 	if h.store != nil {
 		if hourly, err := h.store.getGlobalHourlyUsage(24); err == nil {
 			stats.HourlyTokens = make(map[string]int64, 24)
+			stats.ProviderRequests = make(map[string]map[string]int64)
 			for _, hu := range hourly {
 				throughput := hu.InputTokens + hu.OutputTokens
 				if hu.AccountType == string(AccountTypeClaude) {
@@ -860,6 +862,10 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 				}
 				stats.Last24hTokens += throughput
 				stats.HourlyTokens[hu.Hour] += throughput
+				if stats.ProviderRequests[hu.AccountType] == nil {
+					stats.ProviderRequests[hu.AccountType] = make(map[string]int64)
+				}
+				stats.ProviderRequests[hu.AccountType][hu.Hour] += hu.RequestCount
 			}
 		}
 	}

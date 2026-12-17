@@ -1,6 +1,9 @@
-import { Activity, ArrowRight, ArrowUpRight, Boxes, ChartNoAxesCombined, ChevronRight, CircleAlert, Clock3, Database, KeyRound, Laptop, LayoutDashboard, LockKeyhole, LogOut, Plug, RefreshCw, Search, Server, Ticket, UserPlus, Users, Zap } from "lucide-react";
+import { Activity, Boxes, ChartNoAxesCombined, Database, KeyRound, Laptop, LayoutDashboard, LockKeyhole, LogOut, Plug, RefreshCw, Search, Server, Ticket, Users } from "lucide-react";
 import { ProviderIcon } from "./ProviderIcon";
+import { Overview } from "./Overview";
 import { Traffic } from "./Traffic";
+import { PROVIDERS, accountNote, canRoute, duration, formatReset, needsAttention, providerDisplay, runway, stateName } from "./runway";
+export { providerDisplay } from "./runway";
 import { AccountContribution } from "./AccountContribution";
 import { apiStyle, recipe, languages, type Language } from "./recipes";
 import { navigationGroups, queryValue, updateURL, type View } from "./navigation";
@@ -24,7 +27,6 @@ import {
   XAxis,
   YAxis,
   type ChartConfig,
-  type DitherColor,
 } from "./components/dither-kit";
 import {
   clearFriendSession,
@@ -78,7 +80,6 @@ import {
   modelMix,
   originConcentration,
   peakHeatmap,
-  weeklyQuotaEstimate,
   type AccountFlow,
   type CapacityForecast,
 } from "./insights";
@@ -110,23 +111,6 @@ import type {
 type InsightMode = "overview" | "capacity" | "flow" | "demand" | "failures" | "costs";
 const INSIGHT_MODES: InsightMode[] = ["overview", "capacity", "flow", "demand", "failures", "costs"];
 
-const PROVIDERS: Record<Provider, { label: string; color: string; dither: DitherColor; glyph: string }> = {
-  codex: { label: "Codex", color: "#39e75f", dither: "green", glyph: "◎" },
-  claude: { label: "Claude", color: "#a678ff", dither: "purple", glyph: "◉" },
-  gemini: { label: "Gemini", color: "#27d8d1", dither: "cyan", glyph: "✦" },
-	  antigravity: { label: "Antigravity", color: "#70d6ff", dither: "cyan", glyph: "✧" },
-  kimi: { label: "Kimi", color: "#3f8cff", dither: "blue", glyph: "◈" },
-  minimax: { label: "MiniMax", color: "#ffb23f", dither: "orange", glyph: "◇" },
-  zai: { label: "Z.ai", color: "#ff5454", dither: "red", glyph: "◆" },
-  xiaomi: { label: "Xiaomi", color: "#ff7b2d", dither: "orange", glyph: "◫" },
-  grok: { label: "Grok", color: "#86efff", dither: "cyan", glyph: "⌁" },
-  adverserial: { label: "Adverserial", color: "#ff5454", dither: "red", glyph: "◬" },
-  opencode_go: { label: "OpenCode Go", color: "#ffd23f", dither: "gold", glyph: "⬢" },
-  mistral: { label: "Mistral API", color: "#fa5b30", dither: "orange", glyph: "✥" },
-  mistral_vibe: { label: "Mistral Vibe", color: "#fa5b30", dither: "orange", glyph: "✥" },
-  subq: { label: "SubQ", color: "#80d6ac", dither: "green", glyph: "◇" },
-};
-
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 const preciseMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
@@ -137,13 +121,6 @@ export function poolSurplus(aggregate: Pick<PoolStats["aggregate"], "total_api_c
 
 function formatTokens(value: number) {
   return compact.format(value || 0);
-}
-
-function formatReset(minutes: number) {
-  if (!minutes) return "—";
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  return days ? `${days}d ${hours}h` : `${hours}h ${minutes % 60}m`;
 }
 
 function formatAdmission(value?: string) {
@@ -157,28 +134,15 @@ function paceLabel(paceRatio?: number) {
   return paceRatio >= 1.1 ? `${paceRatio.toFixed(1)}× over pace` : `${paceRatio.toFixed(1)}× within pace`;
 }
 
-function WeeklyPace({ account }: { account: AccountStats }) {
-  if (!account.secondary_window_available) {
-    return <span className="quota-limit unavailable">N/A</span>;
-  }
-  const windowMinutes = account.secondary_window_minutes > 0 ? account.secondary_window_minutes : 7 * 1440;
-  const windowDays = windowMinutes / 1440;
-  const budgetPerDay = 100 / windowDays;
-  const estimate = weeklyQuotaEstimate(account);
-  if (!estimate || account.secondary_window_used_pct <= 0) {
-    return (
-      <span className="quota-limit acquiring" aria-label={`Weekly budget ${budgetPerDay.toFixed(1)} percent per day; not enough history to forecast`}>
-        <b>—</b><small>{budgetPerDay.toFixed(1)}% daily budget</small><em>Not enough history</em>
-      </span>
-    );
-  }
-  const exhaustsEarly = estimate.fullInMinutes < account.secondary_reset_minutes;
-  const forecast = exhaustsEarly ? `FULL IN ${formatReset(Math.max(1, Math.floor(estimate.fullInMinutes)))}` : "LASTS TO RESET";
-  return (
-    <span className={classNames("quota-limit", exhaustsEarly ? "fast" : "safe")} aria-label={`Burning ${estimate.burnPerDay.toFixed(1)} percent per day against a ${budgetPerDay.toFixed(1)} percent daily budget. ${forecast.toLowerCase()}.`}>
-      <b>{estimate.burnPerDay.toFixed(1)}% per day</b><small>{budgetPerDay.toFixed(1)}% daily budget</small><em>{forecast === "LASTS TO RESET" ? "Lasts to reset" : forecast.toLowerCase()}</em>
-    </span>
-  );
+function AccountPace({ account }: { account: AccountStats }) {
+  const { estimate, limit } = runway(account);
+  if (!estimate) return null;
+  const budget = 100 * 1440 / account.secondary_window_minutes;
+  return <span className={classNames("quota-limit", limit !== null ? "fast" : "safe")}>
+    <b>{estimate.burnPerDay.toFixed(1)}% per day</b>
+    <small>{budget.toFixed(1)}% daily budget</small>
+    <em>{limit !== null ? `99% cutoff in ~${duration(limit)}` : "Reset expected before 99%"}</em>
+  </span>;
 }
 
 function ResetWindow({ label, available, used, resetMinutes, paceRatio, showPace = false, compact = false, className }: { label: string; available: boolean; used: number; resetMinutes: number; paceRatio?: number; showPace?: boolean; compact?: boolean; className?: string }) {
@@ -196,7 +160,7 @@ function AccountWindows({ account, compact = false }: { account: AccountStats; c
   return (
     <>
       <ResetWindow label={compact ? "Primary" : "Primary window"} available={account.primary_window_available} used={account.primary_window_used_pct} resetMinutes={account.primary_reset_minutes} paceRatio={account.primary_pace_ratio} showPace={!compact} compact={compact} />
-      <ResetWindow label={compact ? "Weekly" : "Weekly window"} available={account.secondary_window_available} used={account.secondary_window_used_pct} resetMinutes={account.secondary_reset_minutes} paceRatio={account.secondary_pace_ratio} showPace={!compact} compact={compact} />
+      <ResetWindow label={account.secondary_window_minutes === 10080 ? "Weekly" : "Secondary"} available={account.secondary_window_available} used={account.secondary_window_used_pct} resetMinutes={account.secondary_reset_minutes} paceRatio={account.secondary_pace_ratio} showPace={!compact && account.secondary_pace_ratio > 0} compact={compact} />
     </>
   );
 }
@@ -294,7 +258,7 @@ export function App() {
         />
         <main className="signal-main" id="main-content">
           {error && <div className="signal-error" role="alert"> {error}</div>}
-          {view === "pulse" && <Overview stats={stats} navigate={goToView} admins={adminAccounts} />}
+          {view === "pulse" && (stats ? <Overview stats={stats} navigate={goToView} admins={adminAccounts} /> : <SignalSkeleton />)}
           {view === "insights" && <Insights onMember={(id) => goToView("console", {member:id})} stats={stats} signal={signal} failures={failureInsights} failuresError={failureInsightsError} onAccounts={() => goToView("accounts", { accounts: null })} />}
           {view === "quota-waste" && <QuotaWasteInsights data={quotaWaste} error={quotaWasteError} days={quotaWasteDays} onDaysChange={setQuotaWasteDays} />}
           {view === "mine" && <PassportMine onSetup={()=>goToView("setup")} principal={passport} onPrincipal={setPassport} />}
@@ -1276,7 +1240,10 @@ function PassportConsole({ principal }: { principal: PassportPrincipal }) {
   const [usage, setUsage] = useState<PassportUsagePoint[]>([]);
   const [usageLoading, setUsageLoading] = useState(false);
   const [health, setHealth] = useState<Awaited<ReturnType<typeof loadAnalyticsHealth>> | null>(null);
-  const [hours, setHours] = useState(168);
+  const [hours, setHours] = useState(() => {
+    const period = Number(queryValue("period"));
+    return [24, 168, 720, 8760].includes(period) ? period : 168;
+  });
   const [memberQuery, setMemberQuery] = useState("");
   const [memberFilter, setMemberFilter] = useState<"all" | "members" | "guests" | "legacy">("all");
   const [memberEmail, setMemberEmail] = useState("");
@@ -1286,6 +1253,12 @@ function PassportConsole({ principal }: { principal: PassportPrincipal }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const usageLoadVersion = useRef(0);
+  const detailRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!selected) return;
+    detailRef.current?.focus({preventScroll: true});
+    detailRef.current?.scrollIntoView?.({block: "start"});
+  }, [selected?.id]);
 
   const refresh = useCallback(async () => {
     try {
@@ -1419,7 +1392,7 @@ function PassportConsole({ principal }: { principal: PassportPrincipal }) {
     <div className="console-toolbar">
       <div><strong>{principals.length}</strong><span>Accounts (all)</span></div>
       <div><strong>{formatTokens(total)}</strong><span>All accounts · billable tokens in window</span></div>
-      <label><span>Window</span><select value={hours} onChange={(event) => setHours(Number(event.target.value))}><option value={24}>24 hours</option><option value={168}>7 days</option><option value={720}>30 days</option><option value={8760}>1 year</option></select></label>
+      <label><span>Window</span><select value={hours} onChange={(event) => { setHours(Number(event.target.value)); updateURL({period: event.target.value}); }}><option value={24}>24 hours</option><option value={168}>7 days</option><option value={720}>30 days</option><option value={8760}>1 year</option></select></label>
       <div className={classNames("analytics-health", health?.health.state.toLowerCase())}><strong>{health?.health.state || "…"}</strong><span>Outbox {health?.health.outbox_depth ?? "–"}</span></div>
     </div>
     {health?.active_gap && <div className="accounting-gap" role="alert"><strong>Accounting gap open since {new Date(health.active_gap.started_at).toLocaleString()}</strong><span>Traffic is still being served. Totals spanning this interval are incomplete.</span></div>}
@@ -1440,10 +1413,10 @@ function PassportConsole({ principal }: { principal: PassportPrincipal }) {
           </button>;
         })}
       </div>
-      <aside className="principal-detail">
+      <aside className="principal-detail" ref={detailRef} tabIndex={-1}>
         {!selected ? <div className="empty-state">Select a person or pass to view usage.</div> : <>
           <div className="detail-heading">
-            <div><span>{memberRole(selected)}</span><h3>{accountDisplayName(selected)}</h3><p>{selected.status !== "active" ? selected.status : memberOrigin(selected)}</p></div>
+            <div><span>{memberRole(selected)} · All providers · {windowLabel}</span><h3>{accountDisplayName(selected)}</h3><p>{selected.status !== "active" ? selected.status : memberOrigin(selected)}</p></div>
             {principal.kind === "operator" && selected.kind !== "operator" && <div className="detail-actions">
               {selected.kind === "member" && <button className="quiet-button" disabled={busy === `recover:${selected.id}`} onClick={() => issueRecovery(selected)}>{busy === `recover:${selected.id}` ? "Creating…" : "Recovery link"}</button>}
               <button className={selected.status === "active" ? "danger-action" : "quiet-button"} disabled={busy === `status:${selected.id}`} onClick={() => changeStatus(selected)}>{busy === `status:${selected.id}` ? "Updating…" : selected.status === "active" ? "Suspend" : "Restore"}</button>
@@ -1636,149 +1609,6 @@ function QuotaWasteInsights({ data, error, days, onDaysChange }: { data: QuotaWa
     <SignalPanel title="Independent seat scenarios"><p className="muted">Scenarios are not additive. Removing a problem account does not cure load-induced risk.</p>{data.candidates.length ? <div className="stack-list">{data.candidates.map((candidate) => <article className="stack-row quota-waste-candidate" key={candidate.seat_id}><div><strong>{candidate.provider} · {candidate.plan || "unknown plan"}</strong><small>{candidate.eligibility} · {candidate.confidence} · review burden {(candidate.review_burden * 100).toFixed(0)}%</small></div><span>{candidate.projected_peak_load === undefined ? "Load unknown" : `${Math.round(candidate.projected_peak_load * 100)}% modelled load`}</span><p>{candidate.rationale.join(" ")}</p></article>)}</div> : <div className="empty-state">No seat scenarios have sufficient evidence yet.</div>}</SignalPanel>
     <SignalPanel title="Accounts and current windows">{!data.accounts.length && <p>No account windows recorded for this period.</p>}<div className="stack-list">{data.accounts.map((account) => <article className="stack-row quota-waste-account" key={account.id}><div><strong>{account.provider} · {account.plan || "unknown plan"}</strong><small>{account.status} · health {account.health}</small></div><div className="quota-waste-windows">{account.windows.length ? account.windows.map((window) => <div className="quota-waste-window" key={window.key}><strong>{window.key}</strong><span className="quota-limit">{window.used_fraction === undefined ? "usage unknown" : `${(window.used_fraction * 100).toFixed(0)}% used · ${(window.remaining_fraction! * 100).toFixed(0)}% remaining`}</span><small>status {window.status} · {window.confidence} confidence · source {window.source || "unknown"}</small>{window.last_closed_at && <small>closed evidence: {window.closed_window_count} window{window.closed_window_count === 1 ? "" : "s"}, last observed {new Date(window.last_closed_at).toLocaleString()} · {window.last_closed_unused_percent?.toFixed(0)}% unused</small>}</div>) : <span className="muted">No windows observed yet.</span>}</div></article>)}</div></SignalPanel>
   </section>;
-}
-
-const canRoute = (a: AccountStats) => a.status === "healthy" || a.status === "degraded";
-const needsAttention = (a: AccountStats) =>
-  !["disabled", "reserved"].includes(a.status) &&
-  (a.status !== "healthy" || (a.secondary_window_available && a.secondary_window_used_pct >= 80));
-const stateName = {
-  healthy: "Ready",
-  degraded: "Degraded",
-  disabled: "Disabled",
-  reserved: "Reserved",
-  verify: "Verify",
-  dead: "Offline",
-  cooldown: "Waiting",
-  frozen: "Frozen",
-};
-function accountNote(a: AccountStats) {
-  switch (a.status) {
-    case "frozen":
-      return a.frozen_until
-        ? `Overload freeze until ${new Date(a.frozen_until).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
-        : "Overload freeze";
-    case "disabled":
-      return "Disabled by an operator";
-    case "reserved":
-      return "Reserved for private use";
-    case "verify":
-      return "Complete provider verification";
-    case "dead":
-      return "Check the provider login";
-    case "degraded":
-      return "Recent errors or overloads";
-    case "cooldown": {
-      const reset =
-        a.secondary_window_used_pct >= 99
-          ? a.secondary_reset_minutes
-          : a.type !== "grok" && a.primary_window_used_pct >= 95
-            ? a.primary_reset_minutes
-            : 0;
-      return reset ? `Quota resets in ${formatReset(reset)}` : "Waiting for provider recovery";
-    }
-    default:
-      return needsAttention(a)
-        ? `${a.secondary_window_used_pct.toFixed(0)}% of long window used`
-        : "Available for routing";
-  }
-}
-function Overview({
-  stats,
-  navigate,
-  admins,
-}: {
-  stats: PoolStats | null;
-  navigate: (view: View, params?: Record<string, string | null>) => void;
-  admins: AdminAccount[];
-}) {
-  if (!stats) return <SignalSkeleton />;
-  const rows = stats.accounts;
-  const review = rows.filter(needsAttention).sort((a, b) => Number(canRoute(a)) - Number(canRoute(b)));
-  const groups = [...new Set(rows.map((a) => a.type))]
-    .map((type) => {
-      const seats = rows.filter((a) => a.type === type);
-      return { type, seats, ready: seats.filter(canRoute).length };
-    })
-    .sort((a, b) => b.seats.length - a.seats.length || a.type.localeCompare(b.type));
-  const load = (seats: AccountStats[]) => seats.reduce((sum, a) => sum + (a.inflight ?? 0), 0);
-  return (
-    <div className="signal-view overview">
-      <div className="work-heading">
-        <h1>Pool overview</h1>
-        <div className="work-actions">
-          <button onClick={() => navigate("setup")}><Plug size={16} />Connect an app</button>
-          <button onClick={() => navigate("passes")}><UserPlus size={16} />Share access</button>
-          <button className="primary" onClick={() => navigate("accounts", { add: "1" })}>
-            + Add account
-          </button>
-        </div>
-      </div>
-      <div className="overview-columns">
-        <Traffic stats={stats} onDemand={() => navigate("insights", { insight: "demand" })} />
-        <section className="routing">
-          <header>
-            <h2>Accounts ready to route</h2>
-            <button onClick={() => navigate("accounts")}>Accounts <ArrowUpRight size={15} /></button>
-          </header>
-          <strong className="reading">{stats.active_accounts} <small>/ {rows.length}</small></strong>
-          <div className="seat-strip" aria-hidden="true">
-            {rows.map((row, i) => <i key={row.id} className={i < stats.active_accounts ? "ready" : ""} />)}
-          </div>
-          <div className="routing-details">
-            <div><span><Server size={15} />Providers available</span><b>{groups.filter(g => g.ready).length} <small>/ {groups.length}</small></b></div>
-            <div><span><Zap size={15} />Requests in flight</span><b>{load(rows)}</b></div>
-          </div>
-        </section>
-        <section className="providers">
-          <header>
-            <h2>Provider availability</h2>
-            <button onClick={() => navigate("insights", { insight: "flow" })}>View flow <ArrowUpRight size={15} /></button>
-          </header>
-          <div className="coverage labels">
-            <span>Provider</span><span>Ready / total</span><span>In flight</span><span />
-          </div>
-          {groups.map(({ type, seats, ready }) => (
-            <button className="coverage" key={type} onClick={() => navigate("accounts", { provider: type })}>
-              <strong><ProviderIcon type={type} />{providerDisplay(type).label}</strong>
-              <span className="coverage-meter">
-                <span className={classNames("seat-strip", !ready && "down")} aria-hidden="true">
-                  {seats.map(seat => <i key={seat.id} className={canRoute(seat) ? "ready" : ""} />)}
-                </span>
-                <span>{ready} <small>/ {seats.length}</small></span>
-              </span>
-              <span>{load(seats)}</span>
-              <ChevronRight size={15} />
-            </button>
-          ))}
-          {!groups.length && <p>Add a provider account to start serving requests.</p>}
-        </section>
-        <section className="attention">
-          <header>
-            <h2>Needs attention <span>{review.length}</span></h2>
-            <button onClick={() => navigate("accounts", { accounts: "attention" })}>Review all <ArrowRight size={15} /></button>
-          </header>
-          {review.map(a => {
-            const name = admins.find(x => x.public_id === a.id)?.id;
-            const Icon = a.status === "cooldown" || a.status === "frozen" ? Clock3 : CircleAlert;
-            return (
-              <button key={a.id} className={`issue ${a.status}`} onClick={() => navigate("accounts", { account: a.id })}>
-                <Icon size={17} />
-                <strong>{providerDisplay(a.type).label} <span>/</span> {name || a.alias || a.plan_type || "Account"}</strong>
-                <span>{a.status === "healthy" ? "High usage" : stateName[a.status]}</span>
-                <small>{accountNote(a)}</small>
-              </button>
-            );
-          })}
-          {!review.length && <p>No accounts need attention.</p>}
-          <div className="shortcuts">
-            <button onClick={() => navigate("models")}><Boxes size={16} />Find a model<ChevronRight size={15} /></button>
-            <button onClick={() => navigate("console")}><Users size={16} />Manage members<ChevronRight size={15} /></button>
-          </div>
-        </section>
-      </div>
-    </div>
-  );
 }
 
 function Economics({ stats, signal, onAccounts, onMember }: { stats: PoolStats | null; signal: SignalAnalytics | null; onAccounts: () => void; onMember: (id: string) => void }) {
@@ -2043,12 +1873,6 @@ function CapacityForecastTable({ forecasts }: { forecasts: CapacityForecast[] })
       })}
     </div>
   );
-}
-
-export function providerDisplay(provider: string) {
-  return provider in PROVIDERS
-    ? PROVIDERS[provider as Provider]
-    : { label: "Unknown", color: "#9c967f", dither: "grey" as DitherColor, glyph: "·" };
 }
 
 function Insights({ stats, signal, failures, failuresError, onAccounts, onMember }: { onMember:(id:string)=>void; stats: PoolStats | null; signal: SignalAnalytics | null; failures: FailureInsightsResponse | null; failuresError: string; onAccounts: () => void }) {
@@ -2452,13 +2276,14 @@ function DemandDashboard({ stats, signal }: { stats: PoolStats; signal: SignalAn
   return (
     <div className="insight-dashboard">
       <section className="inline-instruments insights-instruments">
-        <Instrument label="24H DEMAND" value={formatTokens(demand.current24)} accent />
+        <Instrument label="24H TOKENS" value={stats.hourly_tokens ? formatTokens(stats.last_24h_tokens) : formatTokens(demand.current24)} accent />
         <Instrument label="P95 burst" value={`${demand.peakFactor.toFixed(1)}×`} danger={demand.peakFactor > 2} />
         <Instrument label="ACTIVE ORIGINS" value={String(concentration.origins)} />
         <Instrument label="TOP ORIGIN SHARE" value={`${concentration.topOriginShare.toFixed(1)}%`} danger={concentration.topOriginShare > 40} />
         <Instrument label="TOP 3 SHARE" value={`${concentration.topThreeShare.toFixed(1)}%`} />
         <Instrument label="TOP MODEL" value={topModel?.model ?? "acquiring"} accent />
       </section>
+      <Traffic stats={stats} />
       <section className="demand-grid">
         <SignalPanel title="Peak demand by hour"><PeakDemandHeatmap hourly={signal.hourly} /></SignalPanel>
         <SignalPanel title="Model mix over 14 days"><ModelDemandTable rows={signal.model_daily} /></SignalPanel>
@@ -2778,7 +2603,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
             className="account-inspector"
             role={mobileInspector ? "dialog" : "complementary"}
             aria-modal={mobileInspector ? true : undefined}
-            aria-label={selectedAccount ? `Account details for ${selectedAccount.id}` : "Account details"}
+            aria-label={selectedAccount ? `Account details for ${nameOf(selectedAccount)}` : "Account details"}
           >
             <button ref={closeRef} className="inspector-close" onClick={closeInspector} aria-label="Close account details">Close</button>
             {selectedAccount ? (
@@ -2791,7 +2616,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
                 <div className="inspector-windows" aria-label="Account usage reset windows">
                   <AccountWindows account={selectedAccount} />
                 </div>
-                {selectedAccount.secondary_window_available && <WeeklyPace account={selectedAccount} />}
+                {selectedAccount.secondary_window_available && <AccountPace account={selectedAccount} />}
                 {selectedAccount.type === "codex" && (
                   <section className="inspector-reset-credits" aria-label="Banked usage resets">
                     <header><span>Banked usage resets</span><strong>{selectedAccount.reset_credits_known ? selectedAccount.reset_credits_available ?? 0 : "—"}</strong></header>

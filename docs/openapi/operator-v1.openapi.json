@@ -791,6 +791,31 @@
           "aggregate": {
             "type": "object",
             "additionalProperties": true
+          },
+          "hourly_tokens": {
+            "description": "Token throughput per UTC hour including the current partial hour; null when unavailable.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "provider_requests": {
+            "description": "Recorded usage counts per provider and UTC hour (YYYY-MM-DDTHH), not distinct proxy request IDs. Null if unavailable.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
           }
         },
         "additionalProperties": true
@@ -951,6 +976,37 @@
           },
           "excludes_passthrough": {
             "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "model",
+                "billable_tokens",
+                "request_count",
+                "api_equivalent_cost_usd"
+              ],
+              "properties": {
+                "model": {
+                  "type": "string"
+                },
+                "billable_tokens": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "request_count": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "api_equivalent_cost_usd": {
+                  "type": "number"
+                }
+              }
+            }
           }
         }
       },
@@ -2542,6 +2598,14 @@
               "minimum": 1,
               "maximum": 8784,
               "default": 168
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "description": "Exact account type. Restricts totals and adds a separate ranking by normalized model.",
+            "schema": {
+              "type": "string"
             }
           }
         ]

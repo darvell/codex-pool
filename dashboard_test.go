@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -53,8 +54,60 @@ func TestDashboardHourlyThroughput(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
 		t.Fatal(err)
 	}
+	if stats.ProviderRequests["codex"][now.Format("2006-01-02T15")] != 1 || len(stats.ProviderRequests["codex"]) != 2 || len(stats.ProviderRequests["claude"]) != 1 {
+		t.Fatal(stats.ProviderRequests)
+	}
 	if len(stats.HourlyTokens) != 2 || stats.HourlyTokens[now.Format("2006-01-02T15")] != 31 || stats.Last24hTokens != 43 {
 		t.Fatalf("hourly %v, total %d", stats.HourlyTokens, stats.Last24hTokens)
+	}
+}
+
+func TestDashboardProviderRanking(t *testing.T) {
+	h, passport, operator, session := testOperatorAPI(t)
+	guest := addAuthorityPrincipal(t, passport, "visitor", PrincipalGuest)
+	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "provider.duckdb"), h.store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer duck.Close()
+	h.duckAnalytics = duck
+	now := time.Now().UTC()
+	for _, u := range []RequestUsage{
+		{Timestamp: now, UserID: operator.ID, AccountType: AccountTypeClaude, Model: "opus", ProxyRequestID: "client", BillableTokens: 30},
+		{Timestamp: now, UserID: operator.ID, AccountType: AccountTypeClaude, Model: "sonnet", ProxyRequestID: "client", UsageSequence: 1, BillableTokens: 10},
+		{Timestamp: now, UserID: operator.ID, AccountType: AccountTypeCodex, Model: "astra", ProxyRequestID: "other", BillableTokens: 90},
+		{Timestamp: now.Add(-48 * time.Hour), UserID: operator.ID, AccountType: AccountTypeClaude, Model: "old", ProxyRequestID: "past", BillableTokens: 80},
+	} {
+		u.AccountID = "a"
+		if err := h.store.recordWithCost(u, 0.25); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := duck.drain(10); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/console/principals?hours=24&provider=claude"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, authorityRequest("GET", path, guest, ""))
+	if rec.Code != 403 {
+		t.Fatal(rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, authorityRequest("GET", path, session, ""))
+	var body struct {
+		Principals []ConsolePrincipal
+		Models     []ModelUsageSummary
+		Provider   string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Provider != "claude" || len(body.Models) != 2 || body.Models[0].Model != "opus" || len(body.Principals) == 0 {
+		t.Fatalf("%d %+v", rec.Code, body)
+	}
+	p := body.Principals[0]
+	if p.ID != operator.ID || p.BillableTokens != 40 || p.RequestCount != 1 || p.APIEquivalentCostUSD != .5 {
+		t.Fatal(p)
 	}
 }
 

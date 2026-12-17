@@ -75,7 +75,7 @@
   font: 14px/1.55 var(--ui);
   color: var(--muted);
 }
-.work-heading, .work-actions, .overview-columns header {
+.work-heading, .work-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -108,33 +108,11 @@
 .work-actions .primary:hover, .signal-main .account-title-actions .contribute-button:hover { background: var(--gold-hot); }
 .provider-icon { width: 20px; height: 20px; flex: none; }
 .provider-icon.mono { filter: invert(1); }
-.overview-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(330px, 1fr);
-  column-gap: clamp(36px, 5vw, 94px);
-  margin-top: 34px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.overview-columns section { min-width: 0; }
-.overview-columns header { margin-bottom: 12px; gap: 6px; }
-.overview-columns h2, .connection h2 { font: 580 17px var(--ui); letter-spacing: -.032em; }
-.overview-columns header button, .shortcuts button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font: 490 12.5px var(--ui);
-  color: var(--muted);
-  cursor: pointer;
-}
-.overview-columns header button:hover, .shortcuts button:hover { color: var(--gold-hot); }
-.traffic h2, .routing h2 { font-size: 14px; font-weight: 500; letter-spacing: -.018em; color: #d0d1d6; }
+.connection h2 { font: 580 17px var(--ui); letter-spacing: -.032em; }
+.traffic h2 { font-size: 14px; font-weight: 500; letter-spacing: -.018em; color: #d0d1d6; }
 .traffic h2 span { padding-left: 10px; margin-left: 7px; border-left: 1px solid var(--rule-hot); font-size: 12px; color: var(--muted); }
-.traffic header, .routing header { margin: 0; }
-.reading { display: block; font: 550 42px/1.1 var(--ui); letter-spacing: -.06em; }
-.reading small, .routing-details small, .coverage small { font-size: .94em; font-weight: 430; color: var(--faint); }
-.reading small { font-size: 26px; letter-spacing: -.04em; }
-.traffic-plot { position: relative; margin: 17px 4px 30px 42px; height: 108px; color: var(--gold); }
+.traffic header { margin: 0; }
+.traffic-plot { position: relative; margin: 32px 4px 30px 42px; height: 108px; color: var(--gold); }
 .traffic-plot svg, .traffic-plot input { position: absolute; inset: 0; width: 100%; height: 100%; }
 .traffic-plot input { opacity: 0; cursor: crosshair; }
 .traffic-plot:has(:focus-visible) { outline: 1px solid var(--gold); outline-offset: 5px; }
@@ -146,51 +124,11 @@
 .time-axis span:first-child { transform: none; }
 .time-axis span:last-child { transform: translateX(-100%); }
 .value-axis span { right: calc(100% + 9px); transform: translateY(-50%); }
-.seat-strip { display: flex; gap: 4px; height: 28px; margin: 24px 0; }
-.seat-strip i { flex: 1; background: var(--graphite); border-radius: 3px; }
-.seat-strip .ready { background: var(--success); }
-.routing-details { display: flex; justify-content: space-between; gap: 10px; }
-.routing-details > div { flex: 1; }
-.routing-details span { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12.5px; }
-.routing-details b { display: block; margin-top: 6px; font-size: 24px; line-height: 1.2; font-weight: 540; letter-spacing: -.04em; }
-.routing-details small { font-size: 18px; }
-.providers, .attention { margin-top: 33px; padding-top: 24px; border-top: 1px solid var(--rule); }
-.coverage, .issue { width: 100%; text-align: left; cursor: pointer; display: grid; align-items: center; position: relative; }
-.coverage:not(.labels):hover, .issue:hover { background: var(--console-2); box-shadow: 0 0 0 6px var(--console-2); }
-.coverage { grid-template-columns: 1.2fr 1fr 66px 16px; gap: 16px; height: 48px; }
-.coverage.labels { height: 32px; font-size: 12px; color: var(--faint); cursor: auto; }
-.coverage strong, .coverage-meter { display: flex; align-items: center; gap: 12px; font-weight: 500; }
-.coverage strong { font-size: 14px; }
-.coverage > span:nth-child(3) { text-align: right; }
-.coverage > svg, .shortcuts svg:last-child { color: var(--faint); }
-.coverage-meter .seat-strip { width: 48%; height: 9px; margin: 0; gap: 3px; }
-.coverage-meter i { max-width: 10px; border-radius: 2px; }
-.coverage-meter .down i { background: var(--danger); }
-.coverage-meter .down + span { color: var(--danger); }
-.attention h2 span { color: var(--gold); padding-left: 4px; font-size: 14px; }
-.issue { grid-template-columns: 19px minmax(0,1fr) auto; gap: 4px 10px; padding: 12px 0; color: var(--gold); }
-.issue.dead, .issue.verify { color: var(--danger); }
-.issue strong { font-weight: 540; color: var(--ink); font-size: 13.5px; overflow-wrap: anywhere; }
-.issue strong span { color: var(--faint); margin: 0 3px; }
-.issue > span { font-size: 12px; }
-.overview .issue small { grid-column: 2/-1; font-size: 12.5px; }
-.shortcuts { display: grid; border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 10px; }
-.shortcuts button { gap: 10px; font-size: 13px; }
-.shortcuts svg:last-child { margin-left: auto; }
 @media (max-width: 1100px) {
   .signal-main { padding-inline: 26px; }
-  .overview-columns { column-gap: 28px; grid-template-columns: minmax(0,1.25fr) minmax(295px,1fr); }
-  .coverage { gap: 6px; grid-template-columns: 1.4fr 1fr 54px 15px; }
-  .coverage-meter .seat-strip { width: 38%; gap: 2px; }
-  .routing-details span { font-size: 12px; }
 }
 @media (max-width: 960px) {
-  .overview-columns { grid-template-columns: 1fr; margin-top: 24px; }
   .signal-main .account-filters button, .connection .recipe-pickers button { min-height: 44px; }
-  .routing { margin-top: 20px; }
-  .routing .seat-strip { height: 17px; margin: 14px 0 20px; }
-  .attention { grid-row: 3; }
-  .shortcuts { display: none; }
   :root { --control-height: 44px; }
   .app-grid { display: block; }
   .signal-nav { height: 56px; flex-direction: row; align-items: center; padding: 0 8px 0 16px; border: 0; border-bottom: 1px solid var(--rule); }
@@ -212,17 +150,12 @@
   .overview .work-actions button { flex: auto; }
   .work-actions button { font-size: 12px; padding: 8px; gap: 5px; }
   .work-heading .work-actions svg { display: none; }
-  .reading { font-size: 34px; }
   .traffic-plot { height: 90px; margin-top: 31px; }
   .traffic-plot output { font-size: 11px; }
-  .providers, .attention { margin-top: 22px; padding-top: 16px; }
 }
 @media (max-width: 370px) {
   .work-heading .work-actions button { font-size: 11px; padding-inline: 6px; }
-  .coverage-meter .seat-strip { display: none; }
-  .coverage { grid-template-columns: 1fr 72px 54px 14px; }
 }
-.issue small,
 .account-row .route-note small,
 .account-row .account-identity small {
   font: 13px/1.4 var(--ui);
@@ -642,6 +575,13 @@
 .signal-main :is(.pass-identity small, .pass-identity span, .identity-strip small, .principal-row small, .pass-status, .console-toolbar span, .section-heading p, .empty-state) { font: 13px/1.45 var(--ui); color: var(--muted); }
 .signal-main .pass-status { color: var(--success); text-transform: capitalize; }
 .signal-main .pass-status.inactive { color: var(--danger); }
+.principal-detail { scroll-margin-top: 16px; }
+@media (max-width: 960px) {
+  .principal-detail { scroll-margin-top: 64px; }
+}
+.detail-heading h3 { font: 600 24px/1.2 var(--ui); letter-spacing: -.04em; }
+.detail-heading span, .detail-heading p, .detail-facts span { font: 13px/1.45 var(--ui); }
+.detail-facts b { font: 520 14px/1.4 var(--ui); font-variant-numeric: tabular-nums; }
 .signal-main :is(.member-search input, .member-filter select, .console-toolbar select, .pass-form input, .pass-form textarea, .setup-client-create input) { background: var(--console); border-color: var(--rule-hot); font: 13px var(--ui); }
 .signal-main .instrument span { font: 490 12px var(--ui); letter-spacing: 0; }
 .signal-main .instrument strong { font: 550 23px var(--ui); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }

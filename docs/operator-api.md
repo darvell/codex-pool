@@ -38,6 +38,7 @@ A read key can retrieve every current Signal Room backing series:
 | Quota expiry waste and conservative seat scenarios | `GET /api/pool/quota-waste?days=30` (operator only) |
 | Signal Room graph bundle | `GET /api/pool/signal?weeks=6` |
 | Member ranking | `GET /api/console/principals?hours=168` |
+| Provider usage by person and model | `GET /api/console/principals?hours=168&provider=claude` |
 | Selected member history | `GET /api/console/principals/{id}/usage?hours=168` |
 | Analytics lag and accounting gaps | `GET /api/console/analytics-health` |
 | Global and legacy per-user time series | `/api/pool/hourly`, `/api/pool/users/{id}/daily`, `/api/pool/users/{id}/hourly` |
@@ -47,6 +48,8 @@ A read key can retrieve every current Signal Room backing series:
 | Sanitized provider inventory | `GET /admin/accounts` |
 
 `signal` defaults to six weeks and caps `weeks` at 12. Its burn series covers 14 days and its model-mix series 42 days. `/api/pool/hourly` and legacy per-user hourly data cap at 168 hours; daily data caps at 90 days. Console analytics accept up to 366 days. These are the same handlers and aggregations used by the portal, not parallel reimplementations.
+
+`stats.provider_requests` maps provider to UTC hour (`YYYY-MM-DDTHH`) to counts in the same 24 buckets as `hourly_tokens`. The current hour is partial. Missing buckets are zero; a null series means unavailable. These are recorded usage observations and may include multiple attempts. Console rankings instead count distinct proxy requests per group in a rolling window, excluding passthrough. `provider` filters the usage totals (not roster membership); filtered responses echo `provider` and include a separate `models` ranking. A retry can touch multiple models, so do not sum model request counts to derive a person’s total. Unfiltered responses retain the original shape.
 
 Provider inventory returned to an operator key uses public account IDs and omits raw upstream account identities, health-error bodies, and verification URLs. Guest-pass reads omit usable links. Audit reads omit free-form detail.
 

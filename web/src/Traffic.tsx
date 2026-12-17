@@ -1,12 +1,11 @@
 import { line, curveMonotoneX } from "d3-shape";
-import { ArrowUpRight } from "lucide-react";
 import { useState } from "react";
 import type { PoolStats } from "./types";
 
 const tick = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const count = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
-export function Traffic({ stats, onDemand }: { stats: PoolStats; onDemand: () => void }) {
+export function Traffic({ stats }: { stats: PoolStats }) {
   const [cursor, setCursor] = useState<number | null>(null);
   const end = new Date(stats.generated_at).setUTCMinutes(0, 0, 0);
   const hours = Array.from({length: 24}, (_, i) => new Date(end - (23 - i) * 3600000));
@@ -18,9 +17,7 @@ export function Traffic({ stats, onDemand }: { stats: PoolStats; onDemand: () =>
   return <section className="traffic">
     <header>
       <h2>Token traffic <span>Last 24 hours</span></h2>
-      <button onClick={onDemand}>Insights <ArrowUpRight size={15} /></button>
     </header>
-    <strong className="reading">{count.format(stats.last_24h_tokens)}</strong>
     {peak ? <div className="traffic-plot" onPointerLeave={e => { if (e.pointerType === "mouse") setCursor(null); }}>
       <svg viewBox="0 0 690 100" preserveAspectRatio="none" aria-hidden="true">
         <defs>

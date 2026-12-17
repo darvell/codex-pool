@@ -705,6 +705,41 @@ func (a *DuckAnalytics) PrincipalRanking(ctx context.Context, since time.Time) (
 	return out, rows.Err()
 }
 
+type ModelUsageSummary struct {
+	Model                string  `json:"model"`
+	BillableTokens       int64   `json:"billable_tokens"`
+	RequestCount         int64   `json:"request_count"`
+	APIEquivalentCostUSD float64 `json:"api_equivalent_cost_usd"`
+}
+
+// Aggregate each dimension independently: a retry can touch more than one model.
+func (a *DuckAnalytics) ProviderRanking(ctx context.Context, since time.Time, provider string) ([]PrincipalUsageSummary, []ModelUsageSummary, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT GROUPING(principal_id), COALESCE(principal_id, ''), COALESCE(model_normalized, ''),
+ SUM(billable_tokens), COUNT(DISTINCT proxy_request_id), CAST(SUM(api_equivalent_cost_usd) AS DOUBLE), MAX(observed_at)
+ FROM usage_events WHERE observed_at >= ? AND account_type = ?
+ GROUP BY GROUPING SETS ((principal_id), (model_normalized)) ORDER BY SUM(billable_tokens) DESC`, since.UTC(), provider)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var people []PrincipalUsageSummary
+	models := make([]ModelUsageSummary, 0)
+	for rows.Next() {
+		var item PrincipalUsageSummary
+		var model string
+		var byModel int
+		if err := rows.Scan(&byModel, &item.PrincipalID, &model, &item.BillableTokens, &item.RequestCount, &item.APIEquivalentCostUSD, &item.LastUsedAt); err != nil {
+			return nil, nil, err
+		}
+		if byModel == 1 {
+			models = append(models, ModelUsageSummary{Model: model, BillableTokens: item.BillableTokens, RequestCount: item.RequestCount, APIEquivalentCostUSD: item.APIEquivalentCostUSD})
+		} else {
+			people = append(people, item)
+		}
+	}
+	return people, models, rows.Err()
+}
+
 func (a *DuckAnalytics) UserHourly(ctx context.Context, principalID string, since time.Time) ([]AnalyticsPoint, error) {
 	rows, err := a.db.QueryContext(ctx, `SELECT strftime(observed_at, '%Y-%m-%dT%H'), account_type, client_credential_id,
  SUM(input_tokens),SUM(cache_read_tokens),SUM(output_tokens),SUM(reasoning_tokens),SUM(billable_tokens),
