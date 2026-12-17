@@ -15,6 +15,16 @@ import (
 	"github.com/coder/websocket"
 )
 
+func primeOverloads(a *Account, now time.Time) {
+	a.freeze.observe(a.ID, "first", "one", true, now.Add(-30*time.Minute))
+	a.freeze.observe(a.ID, "second", "two", true, now.Add(-15*time.Minute))
+}
+func freezeForTest(a *Account) {
+	now := time.Now()
+	primeOverloads(a, now)
+	a.freeze.observe(a.ID, "third", "three", true, now)
+}
+
 func TestCodexFreezeLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.db")
 	open := func() (*usageStore, *poolState, *Account, *Account, *Account) {
@@ -31,21 +41,18 @@ func TestCodexFreezeLifecycle(t *testing.T) {
 	}
 	store, _, a, _, _ := open()
 	now := time.Now().UTC()
-	for range 9 {
-		a.freeze.observe(a.ID, "chat", "", false, now)
-	}
-	a.freeze.observe(a.ID, "chat", "ten", true, now)
+	primeOverloads(a, now)
 	if a.frozen() {
-		t.Fatal("exactly ten percent froze")
+		t.Fatal("premature freeze")
 	}
 	store.Close()
 	store, p, a, copy, b := open()
 	defer store.Close()
-	a.freeze.observe(a.ID, "chat", "ten", true, now)
+	copy.freeze.observe(copy.ID, "first", "one", true, now)
 	if a.frozen() {
-		t.Fatal("counted duplicate turn")
+		t.Fatal("counted duplicate after restart")
 	}
-	a.freeze.observe(a.ID, "chat", "eleven", true, now)
+	copy.freeze.observe(copy.ID, "third", "three", true, now)
 	if !a.frozenUntil().Equal(now.Add(120*time.Hour)) || !copy.frozen() || b.frozen() {
 		t.Fatal("wrong seat/deadline")
 	}
@@ -66,6 +73,11 @@ func TestCodexFreezeLifecycle(t *testing.T) {
 	}
 	if accountCoolingDownLocked(fresh, now.Add(120*time.Hour)) || !accountCoolingDownLocked(fresh, now.Add(120*time.Hour-time.Nanosecond)) {
 		t.Fatal("wrong expiry boundary")
+	}
+	expiry := now.Add(codexFreezeDuration)
+	fresh.freeze.observe(fresh.ID, "new", "", true, expiry)
+	if fresh.frozenUntil().After(expiry) {
+		t.Fatal("old history caused immediate refreeze")
 	}
 }
 
@@ -113,6 +125,7 @@ func TestCodexFreezeFailover(t *testing.T) {
 			}))
 			defer server.Close()
 			h, p := contextProxyFixture(t, server.URL, a, b)
+			primeOverloads(a, time.Now())
 			h.cfg.websocketReadLimit = 1 << 20
 			h.cfg.maxSpoolBodyBytes = 1 << 20
 			h.cfg.maxInMemoryBodyBytes = 1 << 20
@@ -158,7 +171,7 @@ func TestCodexFreezeNoTraffic(t *testing.T) {
 	a := contextTestAccount("seat", "u1")
 	a.CyberAccess = true
 	p := newPoolState([]*Account{a}, false)
-	a.freeze.observe(a.ID, "chat", "one", true, time.Now())
+	freezeForTest(a)
 	base, _ := url.Parse("https://example.test")
 	transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
 		t.Fatal("sent upstream traffic while frozen")
@@ -204,8 +217,8 @@ func TestCodexFreezeCounts(t *testing.T) {
 		var sample codexTurnOutcomes
 		sample.shed(a, "chat", nil, []byte(d))
 	}
-	if a.frozen() {
-		t.Fatal("ordinary failures triggered freeze")
+	if len(a.freeze.window.Minutes) != 0 {
+		t.Fatal("ordinary failures counted as overloads")
 	}
 	for range 9 {
 		var s codexTurnOutcomes
@@ -215,20 +228,38 @@ func TestCodexFreezeCounts(t *testing.T) {
 	turn.shed(a, "chat", nil, []byte(shortShed))
 	turn.shed(a, "chat", nil, []byte(shedFrame))
 	turn.record(a, "chat", "", false)
-	if a.frozen() {
-		t.Fatal("duplicate overload counted twice")
-	}
 	var other codexTurnOutcomes
-	other.shed(a, "unrelated", nil, []byte(shedFailed))
-	if !a.frozen() {
-		t.Fatal("unrelated successful turns diluted this conversation")
+	other.shed(a, "", nil, []byte(shedFailed))
+	var turns, sheds int
+	for _, b := range a.freeze.window.Minutes {
+		turns += b.Turns
+		sheds += b.Overloads
+	}
+	if turns != 11 || sheds != 2 || a.frozen() {
+		t.Fatalf("turns=%d overloads=%d frozen=%v", turns, sheds, a.frozen())
+	}
+}
+
+func TestCodexFreezeExactThreshold(t *testing.T) {
+	a := contextTestAccount("a", "first")
+	newPoolState([]*Account{a}, false)
+	now := time.Now()
+	for _, offset := range []int{30, 15, 0} {
+		at := now.Add(-time.Duration(offset) * time.Minute)
+		for range 9 {
+			a.freeze.observe(a.ID, "other", "", false, at)
+		}
+		a.freeze.observe(a.ID, "chat", "", true, at)
+	}
+	if a.frozen() || !a.freeze.window.Since.IsZero() {
+		t.Fatal("10% qualifies")
 	}
 }
 
 func TestCodexFreezeStatus(t *testing.T) {
 	a := contextTestAccount("seat", "one")
 	h := &proxyHandler{cfg: &config{}, pool: newPoolState([]*Account{a}, false), startTime: time.Now()}
-	a.freeze.observe(a.ID, "chat", "turn", true, time.Now())
+	freezeForTest(a)
 	until := a.frozenUntil().Format(time.RFC3339)
 	rec := httptest.NewRecorder()
 	h.serveStatusPage(rec, httptest.NewRequest("GET", "/status", nil))
@@ -242,7 +273,7 @@ func TestCodexFreezeStatus(t *testing.T) {
 	}
 }
 
-func TestCodexFreezeHTTPBoundary(t *testing.T) {
+func TestCodexFreezeHTTPBurst(t *testing.T) {
 	t.Setenv("POOL_JWT_SECRET", "context-proxy-secret")
 	a := contextTestAccount("first", "first")
 	b := contextTestAccount("second", "second")
@@ -263,7 +294,7 @@ func TestCodexFreezeHTTPBoundary(t *testing.T) {
 		h.pool.pin(codexPinKey("test", "boundary"), a.ID)
 		body := fmt.Sprintf(`{"model":"gpt-6.3-astra","stream":true,"prompt_cache_key":"boundary","input":"ping","client_metadata":{"turn_id":"turn-%d"}}`, i)
 		status, result := contextProxyCall(t, proxy, http.MethodPost, "/v1/responses", "test", []byte(body), nil)
-		if status != 200 || !strings.Contains(string(result), "response.completed") || a.frozen() != (i == 11) || b.frozen() {
+		if status != 200 || !strings.Contains(string(result), "response.completed") || a.frozen() || b.frozen() {
 			t.Fatalf("turn %d status=%d calls=%d frozen=%v spare=%v", i, status, calls.Load(), a.frozen(), b.frozen())
 		}
 		if i == 10 {
@@ -271,5 +302,38 @@ func TestCodexFreezeHTTPBoundary(t *testing.T) {
 			// call exercises the same seat without a five-minute wait.
 			h.pool.clearRateLimits()
 		}
+	}
+}
+
+// Minutes relative to the start of an observation trace. Negative values
+// are completions, positive values are explicit overloads.
+func TestCodexFreezeSustained(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		events []int
+		freeze bool
+	}{
+		{"Max incident spacing", []int{0, -1, 1, -2, -22, -22, 34, -45, 48}, true},
+		{"failed probes", []int{1, 3, 7, 15, 23, 31}, true},
+		{"burst", []int{1, 1, 2, 3, -10, -20, -31, 32}, false},
+		{"idle", []int{1, 31, 61}, false},
+		{"recovered", []int{1, -2, -3, -4, -5, -6, -7, -8, -9, -10, 15, 31}, false},
+		{"too early", []int{1, 11, 21, 30}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := contextTestAccount("a", "one")
+			newPoolState([]*Account{a}, false)
+			start := time.Now().Add(-time.Hour * 2)
+			for i, m := range tc.events {
+				shed := m > 0
+				if m < 0 {
+					m = -m
+				}
+				a.freeze.observe(a.ID, fmt.Sprint(i), "", shed, start.Add(time.Duration(m)*time.Minute))
+				if a.frozen() != (tc.freeze && i == len(tc.events)-1) {
+					t.Fatalf("unexpected freeze state at minute %d", m)
+				}
+			}
+		})
 	}
 }

@@ -170,6 +170,9 @@ func TestCodexAffinityLiveSeat(t *testing.T) {
 			defer u.Close()
 			h, p := contextProxyFixture(t, u.URL, a, b)
 			h.cfg.websocketReadLimit = 1 << 20
+			if mode == "frozen" {
+				primeOverloads(a, time.Now())
+			}
 			h.pool.pin(codexPinKey("test", "warm"), "a")
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()

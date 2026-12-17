@@ -28,16 +28,62 @@ type codexFreezeRegistry struct {
 	db    *bbolt.DB
 }
 type codexFreeze struct {
-	until         atomic.Int64
-	mu            sync.Mutex
-	key           string
-	registry      *codexFreezeRegistry
-	conversations map[[32]byte]overloadCount
+	until    atomic.Int64
+	mu       sync.Mutex
+	key      string
+	registry *codexFreezeRegistry
+	window   overloadWindow
 }
-type overloadCount struct {
-	Turns, Overloads uint64
-	LastTurn         string `json:",omitempty"`
-	Updated          int64
+
+// A little longer than the qualifying streak so a slowly probed seat
+// doesn't lose its first overload just before the confirming observation.
+const overloadWindowBucket = "codex_seat_overloads_v2"
+
+type overloadMinute struct {
+	Minute           int64
+	Turns, Overloads int
+}
+type overloadWindow struct {
+	Minutes               []overloadMinute
+	Last, Since, LastShed time.Time
+	SpacedSheds           int
+	Recent                []string
+}
+
+func (w *overloadWindow) add(now time.Time, shed bool) (int, int, bool) {
+	minute := now.Unix() / 60
+	for len(w.Minutes) > 0 && w.Minutes[0].Minute <= minute-35 {
+		w.Minutes = w.Minutes[1:]
+	}
+	if len(w.Minutes) == 0 || w.Minutes[len(w.Minutes)-1].Minute != minute {
+		w.Minutes = append(w.Minutes, overloadMinute{Minute: minute})
+	}
+	b := &w.Minutes[len(w.Minutes)-1]
+	b.Turns++
+	if shed {
+		b.Overloads++
+	}
+	var turns, overloads int
+	for _, b := range w.Minutes {
+		turns += b.Turns
+		overloads += b.Overloads
+	}
+	w.Last = now
+	if overloads*10 <= turns || now.Sub(w.LastShed) >= 35*time.Minute {
+		w.Since, w.LastShed, w.SpacedSheds = time.Time{}, time.Time{}, 0
+	}
+	if !shed || overloads*10 <= turns {
+		return turns, overloads, false
+	}
+	if w.Since.IsZero() {
+		w.Since = now
+	}
+	// A parallel burst counts toward the rate but is not repeated evidence.
+	if now.Sub(w.LastShed) >= 5*time.Minute {
+		w.LastShed = now
+		w.SpacedSheds++
+	}
+	return turns, overloads, w.SpacedSheds >= 3 && now.Sub(w.Since) >= 30*time.Minute
 }
 
 func (r *codexFreezeRegistry) seat(key string) *codexFreeze {
@@ -45,7 +91,7 @@ func (r *codexFreezeRegistry) seat(key string) *codexFreeze {
 		r.seats = make(map[string]*codexFreeze)
 	}
 	if r.seats[key] == nil {
-		r.seats[key] = &codexFreeze{key: key, registry: r, conversations: make(map[[32]byte]overloadCount)}
+		r.seats[key] = &codexFreeze{key: key, registry: r}
 	}
 	return r.seats[key]
 }
@@ -72,7 +118,7 @@ func (r *codexFreezeRegistry) restore(db *bbolt.DB) error {
 		if err != nil {
 			return err
 		}
-		return b.ForEach(func(k, v []byte) error {
+		if err := b.ForEach(func(k, v []byte) error {
 			if v == nil {
 				return nil
 			}
@@ -82,7 +128,16 @@ func (r *codexFreezeRegistry) restore(db *bbolt.DB) error {
 			}
 			r.seat(string(k)).until.Store(until)
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		// v1 deadlines remain authoritative. Untimed conversation totals cannot
+		// establish a sustained rate and are deliberately not imported.
+		windows, err := tx.CreateBucketIfNotExists([]byte(overloadWindowBucket))
+		if err != nil {
+			return err
+		}
+		return windows.ForEach(func(k, v []byte) error { return json.Unmarshal(v, &r.seat(string(k)).window) })
 	})
 }
 func (a *Account) frozenUntil() time.Time {
@@ -100,7 +155,7 @@ func (a *Account) frozen() bool { return a.frozenUntil().After(time.Now()) }
 type codexTurnOutcomes map[*codexFreeze]bool
 
 func (seen *codexTurnOutcomes) record(a *Account, conversation, turnID string, overloaded bool) {
-	if a == nil || a.freeze == nil || conversation == "" || (*seen)[a.freeze] {
+	if a == nil || a.freeze == nil || (*seen)[a.freeze] {
 		return
 	}
 	if *seen == nil {
@@ -112,61 +167,53 @@ func (seen *codexTurnOutcomes) record(a *Account, conversation, turnID string, o
 func (f *codexFreeze) observe(alias, conversation, turnID string, overloaded bool, now time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	deadline := f.until.Load()
-	if deadline > now.UnixNano() {
+	if f.until.Load() > now.UnixNano() {
 		return
 	}
-	key := sha256.Sum256([]byte(conversation))
-	var turn string
-	if turnID != "" {
-		turn = fmt.Sprintf("%x", sha256.Sum256([]byte(turnID)))
+	w := &f.window
+	if now.Sub(w.Last) >= 25*time.Minute {
+		*w = overloadWindow{}
 	}
-	update := func(c overloadCount) overloadCount {
-		if c.Updated < deadline {
-			c = overloadCount{}
+	if now.Before(w.Last) {
+		now = w.Last
+	}
+	if turnID != "" {
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte(conversation+"\x00"+turnID)))
+		for _, prev := range w.Recent {
+			if prev == key {
+				return
+			}
 		}
-		if turn != "" && turn == c.LastTurn {
-			return c
+		if len(w.Recent) >= 64 {
+			w.Recent = w.Recent[1:]
 		}
-		c.LastTurn = turn
-		c.Updated = now.UnixNano()
-		c.Turns++
-		if overloaded {
-			c.Overloads++
-		}
-		if c.Overloads*10 > c.Turns {
-			until := now.Add(codexFreezeDuration)
-			f.until.Store(until.UnixNano())
-			log.Printf("codex freeze account=%s overloaded=%d turns=%d until=%s", alias, c.Overloads, c.Turns, until.UTC().Format(time.RFC3339))
-		}
-		return c
+		w.Recent = append(w.Recent, key)
+	}
+	turns, overloads, freeze := w.add(now, overloaded)
+	if freeze {
+		until := now.Add(codexFreezeDuration)
+		f.until.Store(until.UnixNano())
+		log.Printf("codex freeze account=%s overloaded=%d turns=%d sustained=%s until=%s", alias, overloads, turns, now.Sub(w.Since), until.UTC().Format(time.RFC3339))
+		*w = overloadWindow{}
 	}
 	if f.registry.db == nil {
-		f.conversations[key] = update(f.conversations[key])
 		return
 	}
 	err := f.registry.db.Update(func(tx *bbolt.Tx) error {
-		b := tx.Bucket([]byte(freezeBucket))
-		history, err := b.CreateBucketIfNotExists([]byte("turns:" + f.key))
+		windows := tx.Bucket([]byte(overloadWindowBucket))
+		key := []byte(f.key)
+		if freeze {
+			if err := windows.Delete(key); err != nil {
+				return err
+			}
+			v, _ := json.Marshal(f.until.Load())
+			return tx.Bucket([]byte(freezeBucket)).Put(key, v)
+		}
+		v, err := json.Marshal(w)
 		if err != nil {
 			return err
 		}
-		var c overloadCount
-		if raw := history.Get(key[:]); raw != nil {
-			if err := json.Unmarshal(raw, &c); err != nil {
-				return err
-			}
-		}
-		c = update(c)
-		if n := f.until.Load(); n > deadline {
-			v, _ := json.Marshal(n)
-			if err := b.Put([]byte(f.key), v); err != nil {
-				return err
-			}
-			return b.DeleteBucket([]byte("turns:" + f.key))
-		}
-		v, _ := json.Marshal(c)
-		return history.Put(key[:], v)
+		return windows.Put(key, v)
 	})
 	if err != nil {
 		log.Printf("codex freeze persistence account=%s: %v", alias, err)

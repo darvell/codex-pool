@@ -1718,7 +1718,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					}
 				}
 			}
-			if accountType == AccountTypeCodex && !isSSE {
+			if accountType == AccountTypeCodex && !isSSE && (isCodexResponsesPath(r.URL.Path) || translateDir != TranslateNone) {
 				outcomes.record(acc, conversationID, freezeTurnID(tracked), false)
 			}
 			if conversationID != "" && !cyberPinned {

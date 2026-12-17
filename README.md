@@ -46,9 +46,11 @@ Existing chats keep their eligible seat through quota pacing changes, large requ
 
 ### Codex overload freezes
 
-The pool counts completed and explicitly overloaded turns per physical seat and identifiable conversation. A turn retried on the same seat counts once; a different seat gets its own outcome. Above 10% overloaded turns (not at 10%), the whole seat freezes for 120 hours, including aliases, warm chats, last-resort routing, recovery probes, refreshes, usage polling and credit redemption. Existing responses can finish. There is no minimum sample: the first turn failing with an explicit overload is 1/1 and freezes that seat. Quota errors, ordinary throttling and generic processing errors do not trigger this rule. Requests without a conversation key retain short-term recovery rather than mixing unrelated chats.
+The pool freezes a physical Codex seat for 120 hours when its observed overload rate stays above 10% for at least 30 minutes. The rate is explicit overloads divided by completed plus explicitly overloaded turns across all chats and aliases, including turns without conversation IDs. Retries on the same seat count once per request. Ordinary throttling, quota exhaustion and generic processing errors do not count.
 
-Counts and deadlines persist in the usage database. `/status` and the operator account details show the UTC deadline. Clearing ordinary cooldowns does not override a freeze. After expiry, the next conversation observation starts a fresh count.
+The rate uses the current minute and 34 preceding minutes. An overload starts the streak; another must confirm it after 30 minutes. At least three overloads must be spaced five minutes or more apart. A rate at or below 10%, 25 minutes without outcomes, or 35 minutes without a qualifying overload resets the streak. Short overload recovery still applies while collecting evidence.
+
+The freeze blocks new traffic, including warm chats, last-resort routing, probes, refreshes, polling and credit redemption. Existing responses can finish. The usage database preserves recent counts and deadlines through restarts. `/status` and operator account details show the UTC deadline. Clearing ordinary cooldowns cannot override it. Evidence starts fresh after expiry.
 
 ## Quick Start
 

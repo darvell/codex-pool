@@ -524,6 +524,9 @@ retryAccount:
 	}
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if accountType == AccountTypeCodex && !isSSE && isCodexResponsesPath(r.URL.Path) {
+			outcomes.record(acc, conversationID, freezeTurnID(turn), false)
+		}
 		if conversationID == "" && len(respSample) > 0 {
 			conversationID = extractConversationIDFromSSE(respSample)
 			if accountType == AccountTypeCodex {
