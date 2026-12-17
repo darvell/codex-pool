@@ -174,6 +174,7 @@ export interface AccountStats {
   plan_type: string;
   status: "healthy" | "degraded" | "cooldown" | "verify" | "dead" | "frozen" | "disabled" | "reserved";
   frozen_until?: string;
+  astra_flag?: { since: string; next_check: string };
   inflight?: number;
   penalty: number;
   primary_window_used_pct: number;

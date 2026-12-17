@@ -173,11 +173,15 @@ retryAccount:
 	}
 
 	attemptStart := time.Now()
-	resp, err := h.roundTripForSeat(acc, outReq)
+	resp, err := h.roundTripForSeat(acc, requestedModel, outReq)
 	firstResponseLatency := time.Since(attemptStart)
 	captureCodexResponseState(acc, resp, reqID)
 	if provider.Type() == AccountTypeCodex && upstreamTokenRevoked(resp) {
 		persistDeadAccount(acc, "upstream token revoked")
+	}
+	if errors.Is(err, errAstraFlagged) {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
 	}
 	if err != nil {
 		if !isContextError(err) {
@@ -210,8 +214,12 @@ retryAccount:
 			return
 		}
 		setPoolAuth(retry, provider, authAccount, requestedModel)
-		resp, err = h.roundTripForSeat(acc, retry)
+		resp, err = h.roundTripForSeat(acc, requestedModel, retry)
 		captureCodexResponseState(acc, resp, reqID)
+		if errors.Is(err, errAstraFlagged) {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		if err != nil {
 			if errors.Is(err, errUpstreamFirstByteTimeout) {
 				writeUpstreamFirstByteTimeout(w)
@@ -223,6 +231,12 @@ retryAccount:
 	}
 	var idleReader *idleTimeoutReader
 	quotaRejected, persistentRejected := false, false
+	var audioRejected bool
+	if accountType == AccountTypeCodex && resp.StatusCode == http.StatusBadRequest && (spooled == nil || r.GetBody == nil) && isAstra63(requestedModel) {
+		prefix, _ := readBodyPrefix(resp.Body, 2048)
+		resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
+		audioRejected = acc.observeAstraRejection(requestedModel, bodyForInspection(nil, prefix))
+	}
 	if accountType == AccountTypeCodex && spooled != nil && r.GetBody != nil {
 		var failure []byte
 		switch {
@@ -231,21 +245,23 @@ retryAccount:
 			resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
 			failure = bodyForInspection(nil, prefix)
 			persistentRejected = resp.StatusCode == http.StatusBadRequest && astraPersistentRejected(requestedModel, failure)
+			audioRejected = resp.StatusCode == http.StatusBadRequest && acc.observeAstraRejection(requestedModel, failure)
 		case resp.StatusCode == http.StatusOK && strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream"):
 			if h.cfg.streamIdleTimeout > 0 {
 				idleReader = newIdleTimeoutReader(resp.Body, h.cfg.streamIdleTimeout, cancel)
 				resp.Body = idleReader
 			}
-			resp.Body, failure = stageCodexSSE(resp.Body)
+			resp.Body, failure = stageCodexSSE(resp.Body, requestedModel)
+			audioRejected = failure != nil && acc.observeAstraRejection(requestedModel, failure)
 		}
-		if len(failure) > 0 {
+		if len(failure) > 0 && !audioRejected {
 			outcomes.shed(acc, conversationID, turn, failure)
 		}
 		quotaRejected = len(failure) > 0 && codexSeatQuota(failure)
 		if quotaRejected {
 			acc.holdCodexQuota(resp.Header, failure)
 		}
-		if (persistentRejected || quotaRejected || (acc.frozen() && explicitCodexOverload(failure))) && !spooled.hasPreviousResponseID {
+		if (audioRejected || persistentRejected || quotaRejected || (acc.frozen() && explicitCodexOverload(failure))) && !spooled.hasPreviousResponseID {
 			if exclude == nil {
 				exclude = make(map[string]bool)
 			}
@@ -260,6 +276,10 @@ retryAccount:
 		}
 	}
 	defer resp.Body.Close()
+	if audioRejected {
+		http.Error(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+		return
+	}
 
 	if resp.StatusCode == http.StatusUnauthorized {
 		markedDead, _ := applyProxyAuthFailure(acc, refreshFailed)
@@ -396,7 +416,10 @@ retryAccount:
 				obj = arr[0]
 			}
 			if accountType == AccountTypeCodex {
-				codexFailed = codexFailed || codexFailedEvent(obj)
+				if codexFailedEvent(obj) {
+					codexFailed = true
+					acc.observeAstraRejection(requestedModel, data)
+				}
 				outcomes.event(acc, conversationID, turn, obj, data)
 				acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 			}

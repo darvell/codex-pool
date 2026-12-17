@@ -90,6 +90,7 @@ func TestProMaxWebSocketRouting(t *testing.T) {
 func TestMixedPlanFairShare(t *testing.T) {
 	accounts := []*Account{{ID: "one", Type: AccountTypeCodex, PlanType: "promax"}, {ID: "two", Type: AccountTypeCodex, PlanType: "pro"}, {ID: "three", Type: AccountTypeCodex, PlanType: "prolite"}, {ID: "four", Type: AccountTypeCodex, PlanType: "self_serve_business_prolite", CyberAccess: true}}
 	p := newPoolState(accounts, false)
+	verifyTestAstraSeats(accounts...)
 	counts := map[*Account]int{}
 	for range 270 {
 		counts[p.candidateForModel("", nil, AccountTypeCodex, "pro", "", astraSlug)]++

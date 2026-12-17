@@ -530,6 +530,7 @@ type AccountStats struct {
 	Status                    string               `json:"status"`
 	Inflight                  int64                `json:"inflight"`
 	FrozenUntil               string               `json:"frozen_until,omitempty"`
+	AstraFlag                 *astraState          `json:"astra_flag,omitempty"`
 	Penalty                   float64              `json:"penalty"`
 	PrimaryWindowUsed         float64              `json:"primary_window_used_pct"`
 	SecondaryWindowUsed       float64              `json:"secondary_window_used_pct"`
@@ -711,6 +712,7 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 			Type:                     accType,
 			PlanType:                 formatPlanWithTier(acc.PlanType, acc.RateLimitTier),
 			Status:                   status,
+			AstraFlag:                acc.astraFlag(),
 			Inflight:                 acc.liveInflightLocked(),
 			Penalty:                  acc.Penalty,
 			PrimaryWindowUsed:        primaryUsed,

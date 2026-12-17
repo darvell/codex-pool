@@ -210,6 +210,10 @@
 .account-row .account-identity { grid-template-columns: 32px minmax(0, 1fr); align-items: center; }
 .account-identity .provider-icon { grid-row: 1 / 3; }
 .account-row .route-note { display: grid; gap: 4px; }
+.account-row .route-note .astra-flag, .astra-warning strong { color: var(--gold-hot); font: 550 13px/1.4 var(--ui); }
+.astra-warning { margin: 0 0 16px; font: 13px/1.5 var(--ui); }
+.astra-warning p { margin: 5px 0; color: var(--ink); }
+.astra-warning small { color: var(--muted); font-size: 12px; }
 .account-row .reset-window.compact { display: grid; grid-template-columns: minmax(48px,1fr) minmax(0,1fr) 39px 58px; align-items: center; gap: 6px; }
 .account-row .reset-window.compact :is(b, small, strong) { font: 12px var(--ui); font-variant-numeric: tabular-nums; }
 .account-row .reset-window.compact strong { color: var(--ink); }

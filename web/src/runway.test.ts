@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { groupTraffic, runway } from "./runway";
+import { canRoute, groupTraffic, needsAttention, runway } from "./runway";
 import { loadConsolePrincipals } from "./api";
 import type { AccountStats, PoolStats } from "./types";
 
@@ -7,6 +7,14 @@ const seat = {
   type: "codex", status: "healthy", secondary_window_available: true,
   secondary_window_used_pct: 90, secondary_reset_minutes: 5040, secondary_window_minutes: 10080,
 } as AccountStats;
+
+it("flags Astra without taking the account out of service for other models", () => {
+  const ready = {...seat, secondary_window_used_pct: 12};
+  const flagged = {...ready, astra_flag: {since: "2026-12-17T19:00:00Z", next_check: "2026-12-17T20:00:00Z"}};
+  expect(needsAttention(ready)).toBe(false);
+  expect(needsAttention(flagged)).toBe(true);
+  expect(canRoute(flagged)).toBe(true);
+});
 
 describe("provider demand", () => {
   const pool = {

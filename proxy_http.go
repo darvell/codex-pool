@@ -647,13 +647,17 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 
 	// Only before committing output. Unlike overload, a seat quota never
 	// permits another attempt on the same account.
-	retryQuota := func(acc *Account, header http.Header, body []byte, attempt int) bool {
-		acc.holdCodexQuota(header, body)
+	retryOtherSeat := func(attempt int) bool {
 		if imageGenerationRequest || cyberAccessRetry || hasPreviousResponseID(bodyBytes) || attempt >= attempts {
 			return false
 		}
 		retryAccount = h.pool.candidateForTier(conversationID, exclude, accountType, requiredPlan, originIP, requestedModel, requestedTier)
 		return retryAccount != nil
+	}
+
+	retryQuota := func(acc *Account, header http.Header, body []byte, attempt int) bool {
+		acc.holdCodexQuota(header, body)
+		return retryOtherSeat(attempt)
 	}
 
 	// A first shed retries on the same account or moves, as the overload
@@ -721,7 +725,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	for attempt := 1; attempt <= attempts; attempt++ {
 		releaseAttempt()
 		acc := retryAccount
-		if acc.frozen() {
+		if acc.frozen() || acc.blocksAstra(requestedModel) {
 			acc = nil
 		}
 		retryAccount = nil
@@ -804,6 +808,13 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 
 		serving = acc
 
+		if errors.Is(err, errAstraFlagged) {
+			if attempt < attempts {
+				continue
+			}
+			prelude.httpError(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		if err != nil {
 			if !isContextError(err) {
 				acc.observeHealth(healthFailure, 0)
@@ -866,11 +877,16 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			resp.Body.Close()
 			errBody = bodyForInspection(nil, errBody)
 			errBodyStr := string(errBody)
-			if nativeCodex && resp.StatusCode == http.StatusBadRequest && attempt < attempts && !cyberAccessRetry && !imageGenerationRequest && !hasPreviousResponseID(bodyBytes) && astraPersistentRejected(requestedModel, errBody) {
-				if next := h.pool.candidateForTier(conversationID, exclude, accountType, requiredPlan, originIP, requestedModel, requestedTier); next != nil {
-					retryAccount = next
+			audioRejected := accountType == AccountTypeCodex && resp.StatusCode == http.StatusBadRequest && acc.observeAstraRejection(requestedModel, errBody)
+			if audioRejected {
+				if retryOtherSeat(attempt) {
 					continue
 				}
+				prelude.httpError(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			if nativeCodex && resp.StatusCode == http.StatusBadRequest && astraPersistentRejected(requestedModel, errBody) && retryOtherSeat(attempt) {
+				continue
 			}
 			serverOverloaded := accountType == AccountTypeCodex && isServerOverloadedError(errBody)
 			if serverOverloaded {
@@ -1065,7 +1081,15 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				resp.Body = idleReader
 			}
 			var shed []byte
-			resp.Body, shed = stageCodexSSE(resp.Body)
+			resp.Body, shed = stageCodexSSE(resp.Body, requestedModel)
+			if shed != nil && acc.observeAstraRejection(requestedModel, shed) {
+				resp.Body.Close()
+				if retryOtherSeat(attempt) {
+					continue
+				}
+				prelude.httpError(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+				return
+			}
 			if shed != nil && codexSeatQuota(shed) {
 				if retryQuota(acc, resp.Header, shed, attempt) {
 					resp.Body.Close()
@@ -1159,6 +1183,13 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			if bufWriter.status == "failed" {
 				codexFailed = true
 				failure := mustJSON(bufWriter.failure)
+				if acc.observeAstraRejection(requestedModel, bufWriter.failureEvent) {
+					if retryOtherSeat(attempt) {
+						continue
+					}
+					prelude.httpError(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+					return
+				}
 				if codexSeatQuota(failure) && retryQuota(acc, resp.Header, failure, attempt) {
 					continue
 				}
@@ -1519,7 +1550,10 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					obj = arr[0]
 				}
 				if accountType == AccountTypeCodex {
-					codexFailed = codexFailed || codexFailedEvent(obj)
+					if codexFailedEvent(obj) {
+						codexFailed = true
+						acc.observeAstraRejection(requestedModel, data)
+					}
 					outcomes.event(acc, conversationID, tracked, obj, data)
 					acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 				}

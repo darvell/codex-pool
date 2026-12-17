@@ -75,6 +75,7 @@ func TestProMaxPeerPressure(t *testing.T) {
 	fresh := seat("fresh", "pro", .15)
 	lite := seat("lite", "prolite", .74)
 	p := newPoolState([]*Account{max, busy, pro, fresh, lite}, false)
+	verifyTestAstraSeats(max, busy, pro, fresh, lite)
 	counts := map[string]int{}
 	// Relative remaining capacity: 5*.66 : 2*.54 : 2*.85 : 1*.26.
 	for range 634 {

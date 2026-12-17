@@ -82,10 +82,11 @@ func mergeCodexCatalog(body []byte, descriptors []poolModelDescriptor, clientVer
 	seen := make(map[string]map[string]any, len(upstream)+len(descriptors))
 	models := make([]map[string]any, 0, len(upstream)+len(descriptors))
 	var template map[string]any
+	allowAstra := slices.ContainsFunc(descriptors, func(m poolModelDescriptor) bool { return strings.EqualFold(m.ID, astraSlug) })
 	for _, row := range upstream {
 		slug, _ := row["slug"].(string)
 		key := strings.ToLower(slug)
-		if key == "" || seen[key] != nil {
+		if key == "" || seen[key] != nil || (key == astraSlug && !allowAstra) {
 			continue
 		}
 		seen[key] = row

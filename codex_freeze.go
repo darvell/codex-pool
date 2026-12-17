@@ -97,7 +97,7 @@ func (r *codexFreezeRegistry) seat(key string) *codexFreeze {
 }
 
 // Called before publication, under the pool lock on reload.
-func (r *codexFreezeRegistry) bind(accounts []*Account) {
+func (p *poolState) bindCodexSeats(accounts []*Account) {
 	for _, a := range accounts {
 		if a == nil || a.Type != AccountTypeCodex {
 			continue
@@ -107,7 +107,8 @@ func (r *codexFreezeRegistry) bind(accounts []*Account) {
 		if key == "" {
 			key = fmt.Sprintf("alias:%x", sha256.Sum256([]byte(a.ID+"\x00"+a.AccountID)))
 		}
-		a.freeze = r.seat(key)
+		a.freeze = p.freezes.seat(key)
+		a.astra = p.astraFlags.seat(key)
 		a.mu.Unlock()
 	}
 }
@@ -279,7 +280,13 @@ func (seen *codexTurnOutcomes) event(a *Account, conversation string, attempt *c
 	}
 }
 
-func (h *proxyHandler) roundTripForSeat(a *Account, req *http.Request) (*http.Response, error) {
+func (h *proxyHandler) roundTripForSeat(a *Account, model string, req *http.Request) (*http.Response, error) {
+	if a.blocksAstra(model) {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, errAstraFlagged
+	}
 	if a.frozen() {
 		if req.Body != nil {
 			_ = req.Body.Close()

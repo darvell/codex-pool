@@ -155,7 +155,7 @@ func TestCodexSlowPreamble(t *testing.T) {
 	defer w.Close()
 	go func() { _, _ = io.WriteString(w, preamble) }()
 	ready := make(chan io.ReadCloser, 1)
-	go func() { body, _ := stageCodexSSE(r); ready <- body }()
+	go func() { body, _ := stageCodexSSE(r, ""); ready <- body }()
 	var body io.ReadCloser
 	select {
 	case body = <-ready:
@@ -198,7 +198,7 @@ func TestCodexPreambleClose(t *testing.T) {
 	r, w := io.Pipe()
 	defer w.Close()
 	go func() { _, _ = io.WriteString(w, "data: {\"type\":\"response.created\"}\n\n") }()
-	body, _ := stageCodexSSE(r)
+	body, _ := stageCodexSSE(r, "")
 	if err := body.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -660,6 +660,7 @@ func newPolicyFailoverHandler(t *testing.T, upstream *httptest.Server, accounts 
 		aliases:       newModelAliases(nil),
 		codexRequests: requests,
 	}
+	verifyTestAstraSeats(accounts...)
 	proxy := httptest.NewServer(h)
 	t.Cleanup(proxy.Close)
 	return proxy

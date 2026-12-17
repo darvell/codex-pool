@@ -82,6 +82,7 @@ type Account struct {
 	RateLimitUntil          time.Time
 	routing                 *codexRouting
 	freeze                  *codexFreeze
+	astra                   *astraGate
 	BackoffLevel            int // exponent: cooldown = min(1s * 2^level, 30m)
 	AllowedSourceIPs        []string
 	AccountUUID             string // Anthropic internal account UUID, learned from /api/claude_cli/bootstrap
@@ -500,6 +501,7 @@ type poolState struct {
 	antigravityModels   antigravityModelRegistry
 	chatGPTReservations map[string]chatGPTReservation
 	freezes             codexFreezeRegistry
+	astraFlags          astraRegistry
 	convPin             map[string]string // conversation_id -> account ID
 	pinTimes            map[string]pinTime
 	pinSweep            time.Time
@@ -524,7 +526,7 @@ func (p *poolState) applySettings(settings poolSettings) {
 func newPoolState(accs []*Account, debug bool) *poolState {
 	state := antigravityRegistryStateFromAccounts(accs)
 	p := &poolState{accounts: accs, antigravityModels: antigravityModelRegistry{accounts: state.accounts, known: state.known}, convPin: map[string]string{}, debug: debug, tierThreshold: 0.50, generation: 1}
-	p.freezes.bind(accs)
+	p.bindCodexSeats(accs)
 	return p
 }
 
@@ -534,7 +536,7 @@ func (p *poolState) replace(accs []*Account) {
 	defer p.stateMu.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.freezes.bind(accs)
+	p.bindCodexSeats(accs)
 	p.accounts = accs
 	p.convPin = map[string]string{}
 	p.pinTimes = nil
@@ -591,7 +593,7 @@ func (p *poolState) replaceWithAntigravityRegistry(accs []*Account) error {
 			account.mu.Unlock()
 		}
 	}
-	p.freezes.bind(accs)
+	p.bindCodexSeats(accs)
 	p.accounts = accs
 	stableCodex := make(map[string]bool)
 	preservedPins := make(map[string]string)
@@ -873,7 +875,8 @@ func (p *poolState) candidateForModel(conversationID string, exclude map[string]
 }
 
 func (p *poolState) candidateForModelAttempt(conversationID string, exclude map[string]bool, accountType AccountType, requiredPlan, clientIP, model string, fallback bool) *Account {
-	if !p.discoveredModelRequiresEntitlement(accountType, model) {
+	requiresEntitlement := p.discoveredModelRequiresEntitlement(accountType, model)
+	if !requiresEntitlement && !(accountType == AccountTypeCodex && isAstra63(model)) {
 		return p.candidateAttempt(conversationID, exclude, accountType, requiredPlan, clientIP, fallback)
 	}
 
@@ -888,7 +891,7 @@ func (p *poolState) candidateForModelAttempt(conversationID string, exclude map[
 		account.mu.Lock()
 		_, supported := accountDiscoveredModel(account, model)
 		account.mu.Unlock()
-		if !supported {
+		if (requiresEntitlement && !supported) || account.blocksAstra(model) {
 			filtered[account.ID] = true
 		}
 	}

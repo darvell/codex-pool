@@ -10,7 +10,7 @@ import (
 // A quota error may follow a flushed response.created in a separate read.
 // Only hold a partial event or non-output preamble, never a visible delta.
 // After the grace period the pending read belongs to the normal stream.
-func stageCodexSSE(body io.ReadCloser) (io.ReadCloser, []byte) {
+func stageCodexSSE(body io.ReadCloser, model string) (io.ReadCloser, []byte) {
 	var chunk [4096]byte
 	n, err := body.Read(chunk[:])
 	staged := &stagedCodexBody{ReadCloser: body, prefix: bytes.NewReader(chunk[:n]), readErr: err}
@@ -35,7 +35,7 @@ func stageCodexSSE(body io.ReadCloser) (io.ReadCloser, []byte) {
 			case "response.created", "response.in_progress", "keepalive":
 				continue
 			case "error", "response.failed":
-				if isServerOverloadedError(data) || codexSeatQuota(data) {
+				if isServerOverloadedError(data) || codexSeatQuota(data) || astraAudioRejected(model, data) {
 					return staged, data
 				}
 			}

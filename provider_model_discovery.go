@@ -426,6 +426,9 @@ func discoveredModelsForPool(pool *poolState) []poolModelDescriptor {
 				entry = &aggregate{model: model, sourceID: id, provider: account.Type}
 				aggregates[key] = entry
 			}
+			if account.Type == AccountTypeCodex && isAstra63(id) {
+				continue
+			}
 			entry.supporting++
 			if accountAvailableForRoutingLocked(account, now) && !account.NeedsVerification {
 				entry.available++
@@ -452,6 +455,9 @@ func discoveredModelsForPool(pool *poolState) []poolModelDescriptor {
 			publicID = mistralPublicID(entry.provider, entry.model.ID)
 		} else {
 			metadata.Tools = true
+		}
+		if entry.provider == AccountTypeCodex && isAstra63(entry.sourceID) {
+			entry.supporting, entry.available, _ = poolModelAvailability(pool, entry.provider, entry.sourceID)
 		}
 		if entry.provider == AccountTypeSubQ {
 			if model, ok := modelForProvider(entry.provider, publicID); ok {

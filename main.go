@@ -101,6 +101,9 @@ func main() {
 	if err := pool.freezes.restore(store.db); err != nil {
 		log.Fatalf("restore Codex account freezes: %v", err)
 	}
+	if err := pool.astraFlags.restore(store.db); err != nil {
+		log.Fatalf("restore Astra account flags: %v", err)
+	}
 	reserveBytes := int64(64 << 20)
 	if value := os.Getenv("ANALYTICS_EMERGENCY_RESERVE_BYTES"); value != "" {
 		if parsed, parseErr := strconv.ParseInt(value, 10, 64); parseErr == nil && parsed > 0 {
@@ -366,6 +369,7 @@ func main() {
 	}
 	shutdownCtx, stopShutdownSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopShutdownSignals()
+	go h.runAstraChecks(shutdownCtx)
 	if err := serveUntilShutdown(srv, h, shutdownCtx.Done(), cfg.shutdownGrace); err != nil {
 		log.Fatalf("server error: %v", err)
 	}

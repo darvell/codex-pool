@@ -33,9 +33,10 @@ export function formatReset(minutes: number) {
 }
 
 export const canRoute = (a: AccountStats) => a.status === "healthy" || a.status === "degraded";
-export const needsAttention = (a: AccountStats) =>
+export const needsRoutingAttention = (a: AccountStats) =>
   !["disabled", "reserved"].includes(a.status) &&
   (a.status !== "healthy" || (a.secondary_window_available && a.secondary_window_used_pct >= 80));
+export const needsAttention = (a: AccountStats) => needsRoutingAttention(a) || (!!a.astra_flag && canRoute(a));
 export const stateName = {
   healthy: "Ready",
   degraded: "Degraded",
@@ -72,7 +73,7 @@ export function accountNote(a: AccountStats) {
       return reset ? `Quota resets in ${formatReset(reset)}` : "Waiting for provider recovery";
     }
     default:
-      return needsAttention(a)
+      return needsRoutingAttention(a)
         ? `${a.secondary_window_used_pct.toFixed(0)}% of long window used`
         : "Available for routing";
   }

@@ -44,6 +44,14 @@ New conversations share eligible seats in proportion to remaining capacity. The 
 
 Existing chats keep their eligible seat through quota pacing changes, large requests, reconnects and account-file reloads. A seat at a hard limit, disabled or unavailable for the requested model or service tier cannot keep the turn. New independent work can move; a linked turn that cannot be safely replayed requires a client resend. A request without a stable conversation or session key cannot be matched across connections.
 
+### Flagged Astra accounts
+
+GPT-6.3 Astra requests from all pool users share the eligible seats that passed the audio check. Advertising the model is not sufficient. The pool checks newly discovered physical seats before serving Astra and retries inconclusive results hourly when eligible. An authentication failure or timeout is not evidence of an audio rejection. Aliases share one verification result and count once toward Astra coverage.
+
+A Codex seat that rejects `gpt-6.3-astra` audio with `invalid_value` on `input` and “Audio input is not supported by this model.” is **Flagged** in Providers. This is a capability mismatch, not proof of a particular substitute model. The pool excludes that physical seat from all GPT-6.3 Astra turns, including text, pinned conversations and retries. It can still serve other models. Safe pre-output retries keep the requested model. If no eligible seat remains, the pool does not substitute another model.
+
+The flag and next check survive reloads and restarts in the usage database. Starting one hour after rejection, the pool checks each eligible flagged seat hourly using only an embedded 2.1-second synthetic MP3. The check never fails over or uses customer audio. Only a completed GPT-6.3 Astra response identifying the tones in order clears the flag. Failures and timeouts leave it blocked. `/api/pool/stats` exposes `astra_flag.since` and `astra_flag.next_check` only while flagged.
+
 ### Codex overload freezes
 
 The pool freezes a physical Codex seat for 120 hours when its observed overload rate stays above 10% for at least 30 minutes. The rate is explicit overloads divided by completed plus explicitly overloaded turns across all chats and aliases, including turns without conversation IDs. Retries on the same seat count once per request. Ordinary throttling, quota exhaustion and generic processing errors do not count.

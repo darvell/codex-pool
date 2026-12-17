@@ -86,7 +86,7 @@ func accountSupportsTier(account *Account, model, tier string) bool {
 }
 
 func (p *poolState) tierExclusions(exclude map[string]bool, accountType AccountType, model, tier string) map[string]bool {
-	if accountType != AccountTypeCodex || !tierNeedsDiscovery(tier) {
+	if accountType != AccountTypeCodex || (!tierNeedsDiscovery(tier) && !isAstra63(model)) {
 		return exclude
 	}
 	filtered := make(map[string]bool, len(exclude))
@@ -94,7 +94,7 @@ func (p *poolState) tierExclusions(exclude map[string]bool, accountType AccountT
 		filtered[id] = blocked
 	}
 	for _, account := range p.allAccounts() {
-		if account.Type == accountType && !accountSupportsTier(account, model, tier) {
+		if account.Type == accountType && (account.blocksAstra(model) || !accountSupportsTier(account, model, tier)) {
 			filtered[account.ID] = true
 		}
 	}
@@ -138,6 +138,9 @@ func mergeCodexServiceTiers(body []byte, pool *poolState) []byte {
 		account.mu.Lock()
 		if account.Type == AccountTypeCodex && !account.Dead && !account.Disabled {
 			for id, model := range account.Models {
+				if account.blocksAstra(id) {
+					continue
+				}
 				if byModel[id] == nil {
 					byModel[id] = make(map[string]modelServiceTier)
 				}

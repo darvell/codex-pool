@@ -79,7 +79,7 @@ func codexFailedEvent(obj map[string]any) bool {
 // account snapshot held by a long-lived socket. Soft preferences only apply
 // when choosing a different socket, not to an existing response chain.
 func (p *poolState) codexSupportsTurn(a *Account, model, tier string) bool {
-	return (!p.discoveredModelRequiresEntitlement(AccountTypeCodex, model) || accountSupportsDiscoveredModel(a, model)) && accountSupportsTier(a, model, tier)
+	return !a.blocksAstra(model) && (!p.discoveredModelRequiresEntitlement(AccountTypeCodex, model) || accountSupportsDiscoveredModel(a, model)) && accountSupportsTier(a, model, tier)
 }
 
 func (p *poolState) codexTurnEligible(a *Account, plan, ip string, warm bool) bool {

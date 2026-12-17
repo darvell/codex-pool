@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -213,6 +214,9 @@ func poolModelAvailability(pool *poolState, accountType AccountType, modelIDs ..
 	var model poolModel
 	if len(modelIDs) > 0 {
 		model, _ = modelForProvider(accountType, modelIDs[0])
+		if model.ID == "" {
+			model.ID = modelIDs[0]
+		}
 		if !model.RequiresDiscovery && pool.discoveredModelKnown(accountType, modelIDs[0]) {
 			model.RequiresDiscovery = true
 		}
@@ -220,6 +224,10 @@ func poolModelAvailability(pool *poolState, accountType AccountType, modelIDs ..
 	now := time.Now()
 	supportingAccounts := 0
 	availableAccounts := 0
+	var astraSeats map[*astraGate]bool
+	if accountType == AccountTypeCodex && isAstra63(model.ID) {
+		astraSeats = make(map[*astraGate]bool)
+	}
 	pool.mu.RLock()
 	defer pool.mu.RUnlock()
 	for _, account := range pool.accounts {
@@ -227,14 +235,32 @@ func poolModelAvailability(pool *poolState, accountType AccountType, modelIDs ..
 			continue
 		}
 		account.mu.Lock()
+		if account.blocksAstra(model.ID) {
+			account.mu.Unlock()
+			continue
+		}
 		if model.RequiresDiscovery {
 			if _, ok := accountDiscoveredModel(account, model.ID); !ok {
 				account.mu.Unlock()
 				continue
 			}
 		}
+		available := accountAvailableForRoutingLocked(account, now) && !account.NeedsVerification && !pool.chatGPTReservedLocked(account)
+		if astraSeats != nil {
+			available = available && !account.frozen()
+			wasAvailable, seen := astraSeats[account.astra]
+			astraSeats[account.astra] = wasAvailable || available
+			if !seen {
+				supportingAccounts++
+			}
+			if available && !wasAvailable {
+				availableAccounts++
+			}
+			account.mu.Unlock()
+			continue
+		}
 		supportingAccounts++
-		if accountAvailableForRoutingLocked(account, now) && !account.NeedsVerification && !pool.chatGPTReservedLocked(account) {
+		if available {
 			availableAccounts++
 		}
 		account.mu.Unlock()
@@ -295,10 +321,33 @@ const (
 	astraName = "GPT-6.3 Astra"
 )
 
+// Cold discovery alone must not remove Astra. Hide it only when flags
+// exclude every potential provider, including a sole discovered seat.
+func (p *poolState) astraBlockedByFlags() bool {
+	if p == nil {
+		return false
+	}
+	known := p.discoveredModelKnown(AccountTypeCodex, astraSlug)
+	blocked := false
+	for _, a := range p.allAccounts() {
+		if a.Type != AccountTypeCodex || (known && !accountSupportsDiscoveredModel(a, astraSlug)) {
+			continue
+		}
+		if a.astraFlag() == nil {
+			return false
+		}
+		blocked = true
+	}
+	return blocked
+}
+
 // Discovery can be empty at startup. Keep Astra selectable without inventing
 // account availability or borrowing a different model's native instructions.
 func pickerModels(pool *poolState) []poolModelDescriptor {
 	models := poolModelDescriptors(pool)
+	if pool.astraBlockedByFlags() {
+		return slices.DeleteFunc(models, func(m poolModelDescriptor) bool { return strings.EqualFold(m.ID, astraSlug) })
+	}
 	for _, model := range models {
 		if strings.EqualFold(model.ID, astraSlug) {
 			return models

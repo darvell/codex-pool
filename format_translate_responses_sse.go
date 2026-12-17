@@ -26,8 +26,9 @@ type responsesBufferingWriter struct {
 	// failure is the upstream error object from response.failed or an error
 	// event; overloaded marks a capacity shed the caller can retry elsewhere
 	// because nothing has been written to the client yet.
-	failure    any
-	overloaded bool
+	failureEvent []byte
+	failure      any
+	overloaded   bool
 }
 
 func (bw *responsesBufferingWriter) Write(p []byte) (int, error) {
@@ -100,6 +101,7 @@ func (bw *responsesBufferingWriter) processEvent(event []byte) {
 		if resp, _ := obj["response"].(map[string]any); resp != nil && resp["error"] != nil {
 			bw.failure = resp["error"]
 		}
+		bw.failureEvent = bytes.Clone(data)
 		bw.overloaded = bw.overloaded || isServerOverloadedError(data)
 	case "error":
 		bw.status = "failed"
@@ -108,6 +110,7 @@ func (bw *responsesBufferingWriter) processEvent(event []byte) {
 		} else {
 			bw.failure = obj
 		}
+		bw.failureEvent = bytes.Clone(data)
 		bw.overloaded = bw.overloaded || isServerOverloadedError(data)
 	}
 }

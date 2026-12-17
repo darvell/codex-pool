@@ -579,6 +579,12 @@ type webSocketWriter struct {
 func (w *webSocketWriter) Write(ctx context.Context, msgType websocket.MessageType, data []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.seat != nil && !w.seat.astraVerified() && isCodexResponseCreate(data) {
+		model := extractCodexWebSocketRequestedModel(data)
+		if isAstra63(model) {
+			return errAstraFlagged
+		}
+	}
 	if w.seat.frozen() {
 		return errCodexFrozen
 	}

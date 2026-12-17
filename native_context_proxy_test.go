@@ -26,6 +26,7 @@ func contextProxyFixture(t *testing.T, upstream string, accounts ...*Account) (*
 	h.cfg.disableRefresh = true
 	h.nativeContext = contextTestService(t, upstream+"/backend-api/codex", accounts...)
 	h.pool = h.nativeContext.pool
+	verifyTestAstraSeats(accounts...)
 	base, _ := url.Parse(upstream + "/backend-api/codex")
 	wham, _ := url.Parse(upstream + "/backend-api")
 	h.registry = NewProviderRegistry(NewCodexProvider(base, wham, nil), NewClaudeProvider(base), NewGeminiProvider(base, base))
