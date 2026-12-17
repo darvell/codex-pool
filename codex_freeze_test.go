@@ -267,7 +267,7 @@ func TestCodexFreezeStatus(t *testing.T) {
 		t.Fatal("missing freeze deadline on status page")
 	}
 	rec = httptest.NewRecorder()
-	h.serveAccounts(rec)
+	h.serveAccounts(rec, httptest.NewRequest("GET", "/admin/accounts", nil))
 	if !strings.Contains(rec.Body.String(), `"frozen_until":"`+until+`"`) || !strings.Contains(rec.Body.String(), `"is_primary":false`) {
 		t.Fatal("frozen account not marked in operator response")
 	}

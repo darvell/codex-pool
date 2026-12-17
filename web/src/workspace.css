@@ -200,21 +200,21 @@
 }
 .accounts-view .account-filters button b { color: inherit; font: 500 12px var(--ui); }
 .accounts-view .account-row {
-  grid-template-columns: minmax(145px, 1fr) minmax(130px, 1fr) minmax(200px, 1.45fr) 77px 85px;
+  grid-template-columns: minmax(160px, 1.4fr) minmax(115px, .9fr) minmax(200px, 1.45fr) 77px 85px;
   font: 13.5px var(--ui);
   min-height: 68px;
   border-radius: 0;
 }
 .accounts-view .account-head { min-height: 40px; color: var(--muted); font-size: 12px; }
 .account-row .account-identity b { font: 550 14px var(--ui); color: var(--ink); overflow-wrap: anywhere; }
-.account-row .account-identity { grid-template-columns: 32px minmax(0, 1fr); align-items: center; }
+.account-row .account-identity { grid-template-columns: 32px minmax(0, 1fr); align-items: center; padding-block: 9px; row-gap: 3px; }
 .account-identity .provider-icon { grid-row: 1 / 3; }
 .account-row .route-note { display: grid; gap: 4px; }
 .account-row .route-note .astra-flag, .astra-warning strong { color: var(--gold-hot); font: 550 13px/1.4 var(--ui); }
 .astra-warning { margin: 0 0 16px; font: 13px/1.5 var(--ui); }
 .astra-warning p { margin: 5px 0; color: var(--ink); }
 .astra-warning small { color: var(--muted); font-size: 12px; }
-.account-row .reset-window.compact { display: grid; grid-template-columns: minmax(48px,1fr) minmax(0,1fr) 39px 58px; align-items: center; gap: 6px; }
+.account-row .reset-window.compact { display: grid; grid-template-columns: minmax(65px,1fr) minmax(0,1fr) 39px 58px; align-items: center; gap: 6px; }
 .account-row .reset-window.compact :is(b, small, strong) { font: 12px var(--ui); font-variant-numeric: tabular-nums; }
 .account-row .reset-window.compact strong { color: var(--ink); }
 .reset-window.compact meter { width: 100%; height: 10px; }
@@ -227,6 +227,11 @@
 .account-inspector .inspector-provider { display: flex; align-items: center; gap: 9px; font: 500 14px var(--ui); }
 .account-inspector .inspector-code, .account-inspector .account-admission, .account-inspector .inspector-close { color: var(--muted); font: 13px var(--ui); }
 .account-inspector h2 { font: 590 22px var(--ui); letter-spacing: -.03em; }
+.account-inspector .login-email { color: var(--ink); font: 500 14px/1.45 var(--ui); overflow-wrap: anywhere; user-select: all; }
+.login-workspace { display: grid; grid-template-columns: 1fr auto; align-items: center; margin-top: 12px; color: var(--muted); font: 13px var(--ui); }
+.login-workspace button { color: var(--gold-hot); font: 500 13px var(--ui); padding: 6px 0 6px 10px; }
+.login-workspace code, .login-workspace .access-error { grid-column: 1 / -1; }
+.login-workspace code { font-size: 12px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; user-select: all; }
 .inspector-windows .reset-window { font: 13px var(--ui); white-space: normal; flex-wrap: wrap; }
 .inspector-windows .reset-window small { text-align: right; }
 .inspector-reset-credits { font-family: var(--ui); }
@@ -256,7 +261,7 @@
 }
 @media (max-width: 1340px) {
   .accounts-view .inspecting .account-row {
-    grid-template-columns: minmax(115px, 1fr) 1fr;
+    grid-template-columns: minmax(115px, 1.4fr) 1fr;
   }
   .accounts-view .inspecting .account-row > *:nth-child(n+3) {
     display: none;
@@ -265,7 +270,7 @@
 @media (max-width: 980px) {
 
   .accounts-view .account-row {
-    grid-template-columns: 1fr 1fr 1.3fr;
+    grid-template-columns: 1.4fr 1fr 1.3fr;
   }
   .accounts-view .account-row > *:nth-child(n+4) {
     display: none;
@@ -276,7 +281,7 @@
     display: block;
   }
   .accounts-view .account-row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1.5fr 1fr;
   }
   .accounts-view .account-row .account-windows {
     grid-column: 1/-1;

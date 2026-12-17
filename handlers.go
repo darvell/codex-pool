@@ -21,11 +21,22 @@ func (h *proxyHandler) serveHealth(w http.ResponseWriter) {
 	})
 }
 
-func (h *proxyHandler) serveAccounts(w http.ResponseWriter, sanitized ...bool) {
-	operatorSafe := len(sanitized) > 0 && sanitized[0]
+func (h *proxyHandler) signedInOperator(r *http.Request) bool {
+	if h.passport == nil || operatorAccessFromRequest(r) != nil {
+		return false
+	}
+	principal, _ := h.passport.authenticate(r)
+	return principal != nil && principal.Kind == PrincipalOperator
+}
+
+func (h *proxyHandler) serveAccounts(w http.ResponseWriter, r *http.Request) {
+	operatorSafe := operatorAccessFromRequest(r) != nil
+	showIdentity := h.signedInOperator(r)
+	noStore(w)
 	type row struct {
 		ID                      string      `json:"id"`
 		PublicID                string      `json:"public_id"`
+		Email                   string      `json:"email,omitempty"`
 		Type                    AccountType `json:"type"`
 		PlanType                string      `json:"plan_type,omitempty"`
 		AccountID               string      `json:"account_id,omitempty"`
@@ -55,6 +66,7 @@ func (h *proxyHandler) serveAccounts(w http.ResponseWriter, sanitized ...bool) {
 		planType := a.PlanType
 		accountID := a.AccountID
 		idTokID := a.IDTokenChatGPTAccountID
+		idToken, accessToken := a.IDToken, a.AccessToken
 		frozenUntil := ""
 		if until := a.frozenUntil(); until.After(now) {
 			frozenUntil = until.Format(time.RFC3339)
@@ -77,6 +89,14 @@ func (h *proxyHandler) serveAccounts(w http.ResponseWriter, sanitized ...bool) {
 
 		publicID := hashAccountID(a.ID)
 		id := a.ID
+		email := ""
+		if showIdentity && a.Type == AccountTypeCodex {
+			identity := codexIdentity(idToken, accessToken, accountID)
+			email = identity.email
+			if accountID == "" {
+				accountID = identity.workspace
+			}
+		}
 		if operatorSafe {
 			id = publicID
 			accountID, idTokID, verificationURL, healthError = "", "", "", ""
@@ -84,6 +104,7 @@ func (h *proxyHandler) serveAccounts(w http.ResponseWriter, sanitized ...bool) {
 		out = append(out, row{
 			ID:                      id,
 			PublicID:                publicID,
+			Email:                   email,
 			Type:                    a.Type,
 			PlanType:                planType,
 			AccountID:               accountID,

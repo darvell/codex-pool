@@ -1667,6 +1667,7 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
 
   const byPublicID = new Map(adminAccounts?.map(a => [a.public_id, a]));
   const nameOf = (a:AccountStats) => byPublicID.get(a.id)?.id ?? a.alias ?? a.id;
+  const codexLogin = (a: AccountStats) => a.type === "codex" ? byPublicID.get(a.id) : undefined;
   const {groups} = groupTraffic(stats);
   const active = groups.find(g => g.type === providerFilter);
   const usage = active && (panel === "people" || panel === "models");
@@ -1689,12 +1690,20 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
     setSelected(id);
   };
   const normalizedQuery = query.trim().toLowerCase();
-  const matching = stats.accounts.filter(a => (!providerFilter || a.type === providerFilter) && (!normalizedQuery ||
-    [providerDisplay(a.type).label,a.type,a.plan_type,a.id,nameOf(a),stateName[a.status],a.astra_flag ? "flagged astra gpt-6.3-astra" : ""].some(value=>value?.toLowerCase().includes(normalizedQuery))));
+  const matching = stats.accounts.filter(a => {
+    if (providerFilter && a.type !== providerFilter) return false;
+    if (!normalizedQuery) return true;
+    const login = codexLogin(a);
+    return [
+      providerDisplay(a.type).label, a.type, a.plan_type, a.id, nameOf(a), stateName[a.status],
+      login?.email, login?.account_id, a.astra_flag ? "flagged astra gpt-6.3-astra" : "",
+    ].some(value => value?.toLowerCase().includes(normalizedQuery));
+  });
   const attentionCount = matching.filter(needsAttention).length;
   const filteredAccounts = attentionOnly ? matching.filter(needsAttention) : matching;
   const selectedAccount = stats.accounts.find(a=>a.id === selected || nameOf(a) === selected) ?? null;
   const selectedAdmin = selectedAccount ? byPublicID.get(selectedAccount.id) : null;
+  const login = selectedAccount?.type === "codex" ? selectedAdmin : null;
   const toggleAction: AccountAction | null = selectedAdmin ? selectedAdmin.disabled ? "enable" : "disable" : null;
   const feedback = message && <div className={classNames("account-message", message.tone)} role="status" aria-live="polite">{message.text}</div>;
 
@@ -1769,7 +1778,7 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
           onMember={member => navigate("console", {member, period: String(hours)})}/>
       </div>}
       {!usage && !quota && <section className="account-filters" aria-label="Filter accounts">
-        <label><span>Search accounts</span><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, plan or ID" /></label>
+        <label><span>Search accounts</span><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} autoComplete="off" spellCheck={false} placeholder="Name, email, plan or workspace ID" /></label>
 
         <div>
           <button className={!attentionOnly ? "active" : ""} aria-pressed={!attentionOnly} onClick={() => { updateURL({ accounts: null }, "push"); setAttentionOnly(false); }}>All <b>{matching.length}</b></button>
@@ -1786,6 +1795,8 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
           {filteredAccounts.length === 0 && <div className="empty-state">{stats.accounts.length === 0 ? "No provider accounts are connected." : "No accounts match this filter."}</div>}
           {filteredAccounts.map((account) => {
             const rowID = account.id;
+            const email = codexLogin(account)?.email;
+            const domainStart = email ? email.lastIndexOf("@") + 1 : 0;
             const provider = providerDisplay(account.type);
             return (
               <button
@@ -1793,9 +1804,13 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
                 key={account.id}
                 onClick={event => openAccount(rowID, event.currentTarget)}
                 style={{ "--provider": provider.color } as CSSProperties}
-                aria-label={`Open ${provider.label} ${nameOf(account)} details: ${accountNote(account)}${account.astra_flag ? ", flagged for GPT-6.3 Astra" : ""}`}
+                aria-label={`Open ${provider.label} ${nameOf(account)} details: ${email ? `${email}, ` : ""}${accountNote(account)}${account.astra_flag ? ", flagged for GPT-6.3 Astra" : ""}`}
               >
-                <span className="account-identity"><ProviderIcon type={account.type} /><b>{nameOf(account)}</b><small>{provider.label} · {account.plan_type || "No plan"}</small></span>
+                <span className="account-identity">
+                  <ProviderIcon type={account.type} />
+                  <b>{email ? <>{email.slice(0, domainStart)}<wbr />{email.slice(domainStart)}</> : nameOf(account)}</b>
+                  <small>{provider.label} · {account.plan_type || "No plan"}{email && ` · ${nameOf(account)}`}</small>
+                </span>
                 <span className="route-note"><b className={`health ${account.status}`}>{stateName[account.status]}</b>{account.astra_flag && <strong className="astra-flag">Flagged · Astra</strong>}{needsRoutingAttention(account) && <small>{accountNote(account)}</small>}</span>
                 <span className="account-windows" data-label="Quota used · resets in"><AccountWindows account={account} compact /></span>
                 <span data-label="In flight">{account.inflight ?? "—"}</span>
@@ -1818,6 +1833,7 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
               <>
                 <span className="inspector-code">Account details · {stateName[selectedAccount.status]}</span>
                 <h2 id="account-inspector-title">{nameOf(selectedAccount)}</h2>
+                {login?.email && <div className="login-email">{login.email}</div>}
                 <p className="account-note">{accountNote(selectedAccount)}</p>
                 {selectedAccount.astra_flag && <div className="astra-warning">
                   <strong>Flagged · GPT-6.3 Astra</strong>
@@ -1830,6 +1846,13 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
                 <div className="account-admission">{selectedAccount.account_added_at && <>Added {formatAdmission(selectedAccount.account_added_at)} · </>}Spend {money.format(selectedAccount.subscription_spend)}</div>
                 {selectedAdmin ? (
                   <>
+                    {login?.account_id && (
+                      <div className="login-workspace">
+                        <span>Workspace ID</span>
+                        <CopyButton text={login.account_id} label="Copy ID" />
+                        <code>{login.account_id}</code>
+                      </div>
+                    )}
                     {selectedAdmin.needs_verification && selectedAdmin.verification_url && (
                       <a className="verification-link" href={selectedAdmin.verification_url} target="_blank" rel="noreferrer">Verify Google account</a>
                     )}

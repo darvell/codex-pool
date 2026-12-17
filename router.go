@@ -635,7 +635,7 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.HasPrefix(r.URL.Path, "/admin/codex") {
-		if !h.checkAdminAuth(w, r) {
+		if !h.authorizeAdmin(w, r, r.Method == http.MethodPost) {
 			return
 		}
 		h.serveCodexAdmin(w, r)

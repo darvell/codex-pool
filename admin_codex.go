@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -44,6 +46,7 @@ var codexOAuthSessions = struct {
 
 // CodexTokenResponse is the response from the token endpoint
 type CodexTokenResponse struct {
+	AccountID    string `json:"account_id,omitempty"`
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	IDToken      string `json:"id_token"`
@@ -215,13 +218,14 @@ func (h *proxyHandler) handleCodexExchange(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Generate account ID from email in id_token
-	accountID := generateCodexAccountID(tokens.IDToken)
-
-	// Save the account
-	poolDir := filepath.Join(h.cfg.poolDir, "codex")
-	if err := saveNewCodexAccount(poolDir, accountID, tokens); err != nil {
-		respondJSONError(w, http.StatusInternalServerError, "failed to save account: "+err.Error())
+	canReplace := h.signedInOperator(r) || (h.cfg.adminToken != "" && r.Header.Get("X-Admin-Token") == h.cfg.adminToken)
+	accountID, replaced, err := saveCodexLogin(r.Context(), filepath.Join(h.cfg.poolDir, "codex"), tokens, canReplace)
+	if errors.Is(err, errCodexLoginConflict) {
+		respondJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		respondJSONError(w, http.StatusInternalServerError, "failed to save Codex login")
 		return
 	}
 
@@ -232,7 +236,13 @@ func (h *proxyHandler) handleCodexExchange(w http.ResponseWriter, r *http.Reques
 
 	// Reload accounts
 	h.reloadAccounts()
-	h.auditProviderContribution(r, "codex", accountID)
+	if replaced {
+		if err := h.passport.recordAudit(providerContributionActor(r), "provider.account_reconnected", accountID, "codex"); err != nil {
+			log.Printf("record Codex reconnect audit: %v", err)
+		}
+	} else {
+		h.auditProviderContribution(r, "codex", accountID)
+	}
 
 	respondJSON(w, map[string]any{
 		"success":    true,
@@ -281,38 +291,8 @@ func codexExchangeCode(transport http.RoundTripper, code, verifier string) (*Cod
 	return &tokens, nil
 }
 
-// generateCodexAccountID generates an account ID from the id_token email
-func generateCodexAccountID(idToken string) string {
-	// Parse JWT to get email
-	parts := strings.Split(idToken, ".")
-	if len(parts) < 2 {
-		return fmt.Sprintf("codex_%d", time.Now().Unix())
-	}
-
-	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return fmt.Sprintf("codex_%d", time.Now().Unix())
-	}
-
-	var payload map[string]any
-	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
-		return fmt.Sprintf("codex_%d", time.Now().Unix())
-	}
-
-	// Try to get email from profile claim
-	email := ""
-	if profile, ok := payload["https://api.openai.com/profile"].(map[string]any); ok {
-		if e, ok := profile["email"].(string); ok {
-			email = e
-		}
-	}
-	if email == "" {
-		if e, ok := payload["email"].(string); ok {
-			email = e
-		}
-	}
-
-	if email == "" {
+func generateCodexAccountID(email string) string {
+	if email == "" || strings.ContainsAny(email, "/\\\x00") || strings.HasPrefix(email, "@") {
 		return fmt.Sprintf("codex_%d", time.Now().Unix())
 	}
 
@@ -342,48 +322,116 @@ func generateCodexAccountID(idToken string) string {
 	return localPart
 }
 
-// saveNewCodexAccount saves a new Codex account to the pool directory
-func saveNewCodexAccount(poolDir, accountID string, tokens *CodexTokenResponse) error {
-	// Ensure pool directory exists
-	if err := os.MkdirAll(poolDir, 0755); err != nil {
-		return fmt.Errorf("create pool dir: %w", err)
+var errCodexLoginConflict = errors.New("cannot replace this Codex login automatically; ask an operator to check the account")
+
+// Match the complete login, never the alias, plan, or email alone.
+func findCodexLogin(dir string, identity codexLoginIdentity) (string, *codexLoginIdentity, error) {
+	if identity.email == "" || identity.workspace == "" {
+		return "", nil, nil
 	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	var name string
+	var previous *codexLoginIdentity
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return "", nil, err
+		}
+		var auth CodexAuthJSON
+		if err := json.Unmarshal(raw, &auth); err != nil {
+			return "", nil, err
+		}
+		if auth.Tokens == nil {
+			continue
+		}
+		old := auth.Tokens.loginIdentity()
+		if old.workspace != identity.workspace || !strings.EqualFold(old.email, identity.email) {
+			continue
+		}
+		if previous != nil || (old.user != "" && identity.user != "" && old.user != identity.user) {
+			return "", nil, errCodexLoginConflict
+		}
+		name, previous = entry.Name(), &old
+	}
+	return name, previous, nil
+}
 
-	filePath := filepath.Join(poolDir, accountID+".json")
+// Serialize lookup and allocation across exchanges, even when two aliases differ.
+// Refresh and metadata writers also take the selected file's lock below.
+func saveCodexLogin(ctx context.Context, dir string, tokens *CodexTokenResponse, canReplace bool) (string, bool, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", false, err
+	}
+	unlockDir, err := lockCodexFile(ctx, dir)
+	if err != nil {
+		return "", false, err
+	}
+	defer unlockDir()
 
-	// Check if file already exists
-	if _, err := os.Stat(filePath); err == nil {
-		// File exists, append a number
-		for i := 2; i <= 99; i++ {
-			newPath := filepath.Join(poolDir, fmt.Sprintf("%s_%d.json", accountID, i))
-			if _, err := os.Stat(newPath); os.IsNotExist(err) {
-				filePath = newPath
-				accountID = fmt.Sprintf("%s_%d", accountID, i)
+	identity := codexIdentity(tokens.IDToken, tokens.AccessToken, tokens.AccountID)
+	name, previous, err := findCodexLogin(dir, identity)
+	if err != nil {
+		return "", false, err
+	}
+	if previous != nil && !canReplace {
+		return "", false, errCodexLoginConflict
+	}
+	if previous == nil {
+		base := generateCodexAccountID(identity.email)
+		name = base + ".json"
+		for n := 2; ; n++ {
+			_, err := os.Lstat(filepath.Join(dir, name))
+			if os.IsNotExist(err) {
 				break
 			}
+			if err != nil {
+				return "", false, err
+			}
+			name = fmt.Sprintf("%s_%d.json", base, n)
 		}
 	}
-
-	authJSON := map[string]any{
-		"added_at": time.Now().UTC().Format(time.RFC3339Nano),
-		"tokens": map[string]any{
-			"id_token":      tokens.IDToken,
-			"access_token":  tokens.AccessToken,
-			"refresh_token": tokens.RefreshToken,
-		},
-	}
-
-	data, err := json.MarshalIndent(authJSON, "", "  ")
+	path := filepath.Join(dir, name)
+	unlock, err := lockCodexFile(ctx, path)
 	if err != nil {
-		return fmt.Errorf("marshal json: %w", err)
+		return "", false, err
 	}
-
-	if err := os.WriteFile(filePath, data, 0600); err != nil {
-		return fmt.Errorf("write file: %w", err)
+	defer unlock()
+	root := map[string]any{"added_at": time.Now().UTC()}
+	if previous != nil {
+		current, auth, err := readCodexFile(path)
+		if err != nil {
+			return "", false, err
+		}
+		if auth.Tokens.loginIdentity() != *previous {
+			return "", false, errCodexStale
+		}
+		root = current
+		if _, ok := root["added_at"]; !ok {
+			info, err := os.Stat(path)
+			if err != nil {
+				return "", false, err
+			}
+			root["added_at"] = info.ModTime().UTC()
+		}
+		for _, key := range []string{"dead", "refresh_guard", "last_refresh", "cookies"} {
+			delete(root, key)
+		}
 	}
-
-	log.Printf("Saved new Codex account: %s -> %s", accountID, filePath)
-	return nil
+	fresh := map[string]string{"id_token": tokens.IDToken, "access_token": tokens.AccessToken, "refresh_token": tokens.RefreshToken}
+	if identity.workspace != "" {
+		fresh["account_id"] = identity.workspace
+	}
+	root["tokens"] = fresh
+	if err := writeCodexFile(path, root); err != nil {
+		return "", false, err
+	}
+	return strings.TrimSuffix(name, ".json"), previous != nil, nil
 }
 
 func cleanupOldCodexSessions() {

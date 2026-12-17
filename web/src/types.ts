@@ -427,6 +427,8 @@ export interface SignalAnalytics {
 export interface AdminAccount {
   id: string;
   public_id: string;
+  email?: string;
+  account_id?: string;
   type: Provider;
   plan_type: string;
   disabled: boolean;

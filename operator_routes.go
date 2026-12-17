@@ -274,7 +274,7 @@ var operatorRoutes = []operatorRoute{
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		h.serveAccounts(w, operatorAccessFromRequest(r) != nil)
+		h.serveAccounts(w, r)
 		return
 	}},
 	{http.MethodGet, "/admin/tokens", "operator.read", func(h *proxyHandler, w http.ResponseWriter, r *http.Request) {

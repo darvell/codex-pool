@@ -492,7 +492,7 @@ func (p *CodexProvider) DetectsSSE(path string, contentType string) bool {
 	return path == "/responses" || path == "/v1/responses" || strings.HasPrefix(path, "/responses/compact") || strings.HasPrefix(path, "/v1/responses/compact")
 }
 
-// parseCodexClaims extracts claims from a Codex JWT ID token.
+// parseCodexClaims reads metadata from a Codex ID or access token.
 func parseCodexClaims(idToken string) codexJWTClaims {
 	var out codexJWTClaims
 	parts := strings.Split(idToken, ".")
@@ -508,6 +508,11 @@ func parseCodexClaims(idToken string) codexJWTClaims {
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
 		return out
 	}
+	out.Email, _ = payload["email"].(string)
+	if profile, ok := payload["https://api.openai.com/profile"].(map[string]any); ok && out.Email == "" {
+		out.Email, _ = profile["email"].(string)
+	}
+	out.Email = strings.TrimSpace(out.Email)
 	if exp, ok := payload["exp"].(float64); ok {
 		out.ExpiresAt = time.Unix(int64(exp), 0)
 	}
@@ -532,6 +537,7 @@ func parseCodexClaims(idToken string) codexJWTClaims {
 }
 
 type codexJWTClaims struct {
+	Email            string
 	ExpiresAt        time.Time
 	ChatGPTAccountID string
 	ChatGPTUserID    string

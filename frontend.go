@@ -623,11 +623,7 @@ func quotaPaceRatio(usedPercent float64, resetMinutes, windowMinutes int) float6
 
 func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
-	showNames := false
-	if h.passport != nil && operatorAccessFromRequest(r) == nil {
-		pr, _ := h.passport.authenticate(r)
-		showNames = pr != nil && pr.Kind == PrincipalOperator
-	}
+	showNames := h.signedInOperator(r)
 	accounts := h.pool.allAccounts()
 
 	stats := PoolStats{

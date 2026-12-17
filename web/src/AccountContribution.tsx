@@ -104,7 +104,7 @@ export function AccountContribution({ initialProvider, onClose, onAdded }: { ini
     <div className="operator-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <form className="operator-dialog contribution-dialog" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="contribution-title">
         <h2 id="contribution-title">Add a pool account</h2>
-        <p>Other pool members will be able to use this account.</p>
+        <p>Other pool members will be able to use this account.{provider === "codex" && " Signing in again with the same email and workspace updates the existing login."}</p>
         {(["Sign in", "API key", "Auth file"] as const).map(group=><div className="contribution-providers" key={group} role="group" aria-label={group}>
           <span>{group}</span>
           {CONTRIBUTION_PROVIDERS.filter(({mode})=>(mode==="key"?"API key":mode==="json"?"Auth file":"Sign in")===group).map(candidate=><button type="button" key={candidate.id} className={provider===candidate.id?"active":""} disabled={busy} aria-pressed={provider===candidate.id} onClick={()=>choose(candidate.id)}>{candidate.label}</button>)}

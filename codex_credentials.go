@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -102,6 +104,35 @@ func readCodexFile(path string) (map[string]any, CodexAuthJSON, error) {
 		return nil, auth, errors.New("invalid Codex credential file")
 	}
 	return root, auth, nil
+}
+
+type codexLoginIdentity struct {
+	email, workspace, user string
+}
+
+func codexIdentity(idToken, accessToken, accountID string) codexLoginIdentity {
+	id, access := parseCodexClaims(idToken), parseCodexClaims(accessToken)
+	identity := codexLoginIdentity{
+		email:     cmp.Or(id.Email, access.Email),
+		workspace: cmp.Or(strings.TrimSpace(accountID), id.ChatGPTAccountID, access.ChatGPTAccountID),
+		user:      cmp.Or(id.ChatGPTUserID, access.ChatGPTUserID),
+	}
+	for _, c := range []codexJWTClaims{id, access} {
+		if (c.ChatGPTAccountID != "" && c.ChatGPTAccountID != identity.workspace) ||
+			(c.ChatGPTUserID != "" && c.ChatGPTUserID != identity.user) ||
+			(c.Email != "" && !strings.EqualFold(c.Email, identity.email)) {
+			return codexLoginIdentity{}
+		}
+	}
+	return identity
+}
+
+func (t *TokenData) loginIdentity() codexLoginIdentity {
+	var workspace string
+	if t.AccountID != nil {
+		workspace = *t.AccountID
+	}
+	return codexIdentity(t.IDToken, t.AccessToken, workspace)
 }
 
 func applyCodexGuard(a *Account, auth CodexAuthJSON) {
