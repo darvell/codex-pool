@@ -290,6 +290,7 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 }
 
 type codexRelayTurn struct {
+	started         time.Time
 	request         []byte
 	model           string
 	conversationID  string
@@ -398,7 +399,9 @@ func (s *codexRelayState) run() (int, error) {
 				if status, done := s.surfaceRelayErr(retryErr); done {
 					return status, retryErr
 				}
-				s.writeClientFrame(retry.frame)
+				if len(retry.frame) > 0 {
+					s.writeClientFrame(retry.frame)
+				}
 				return 101, retryErr
 			}
 			continue
@@ -866,11 +869,15 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		}
 	}
 	conversationID := extractConversationIDFromJSON(data)
+	if s.contextEnabled() {
+		conversationID = codexPinKey(s.opts.UserID, conversationID)
+	}
 	if conversationID == "" {
 		conversationID = s.activeConversationID
 	}
 	model = extractCodexWebSocketRequestedModel(data)
 	turn := &codexRelayTurn{
+		started:        time.Now(),
 		request:        append([]byte(nil), data...),
 		model:          model,
 		conversationID: conversationID,
@@ -883,8 +890,21 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	}
 	s.turns = append(s.turns, turn)
 	tier := serviceTierFromJSON(data)
-	waiting := s.activeAccount.upstreamWait() > 0
-	if s.h != nil && s.h.pool != nil && (waiting || (s.h.pool.discoveredModelRequiresEntitlement(AccountTypeCodex, model) && !accountSupportsDiscoveredModel(s.activeAccount, model)) || !accountSupportsTier(s.activeAccount, model, tier)) {
+	var current *Account
+	unavailable, unsupported := false, false
+	if s.h != nil && s.h.pool != nil && s.activeAccount != nil {
+		current = s.h.pool.currentCodexSeat(s.activeAccount)
+		unavailable = current == nil || !s.h.pool.codexTurnEligible(current, s.opts.RequiredPlan, s.opts.ClientIP, false)
+		unsupported = !unavailable && !s.h.pool.codexSupportsTurn(current, model, tier)
+		// The handshake may not carry any ID. Honor an established owner
+		// before forwarding an independent first frame, never mid-chain.
+		if s.contextEnabled() && len(s.turns) == 1 && !turn.hasPrevID && conversationID != "" && conversationID != s.activeConversationID {
+			if owner := s.h.pool.warmCodexOwner(conversationID, s.opts.RequiredPlan, s.opts.ClientIP, model, tier); owner != nil && owner != current {
+				return nil, &seatRetry{turn: turn, next: owner, reason: "affinity"}
+			}
+		}
+	}
+	if unavailable || unsupported {
 		if len(s.turns) > 1 {
 			s.failTurn(turn, "busy_swap")
 			return nil, fmt.Errorf("cannot change websocket account while responses are pending")
@@ -893,8 +913,8 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		next := s.h.pool.candidateForTier(conversationID, exclude, AccountTypeCodex, s.opts.RequiredPlan, s.opts.ClientIP, model, tier)
 		if next == nil {
 			s.failTurn(turn, "no_account")
-			if waiting {
-				s.writeClientFrame([]byte(`{"type":"error","status":503,"error":{"type":"server_error","code":"server_error","message":"Upstream requested a wait and no other eligible account is available."}}`))
+			if unavailable {
+				s.writeClientFrame([]byte(`{"type":"error","status":503,"error":{"type":"server_error","code":"server_error","message":"No eligible account is currently available."}}`))
 				return []byte{}, nil
 			}
 			if tierNeedsDiscovery(tier) && s.clientWriter != nil {
@@ -908,6 +928,9 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 				_ = s.clientWriter.Write(s.ctx, websocket.MessageText, payload)
 			}
 			return nil, fmt.Errorf("no Codex account is entitled to websocket model %q with service tier %q", model, tier)
+		}
+		if unavailable {
+			return nil, &seatRetry{turn: turn, next: next, reason: "seat_unavailable"}
 		}
 		return nil, &swapPendingErr{next: next}
 	}
@@ -946,15 +969,6 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		return data, nil
 	}
 	s.activeConversationID = conversationID
-	if s.h == nil || s.h.pool == nil || s.activeAccount == nil {
-		return data, nil
-	}
-
-	// Response IDs are scoped to the upstream account that minted them. A
-	// downstream websocket may carry multiple logical conversations, but every
-	// one of those conversations must remain on this socket's active account so
-	// previous_response_id continues to resolve.
-	s.h.pool.pin(conversationID, s.activeAccount.ID)
 	return data, nil
 }
 
@@ -1002,6 +1016,9 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 	for i, turn := range s.turns {
 		if turn == done {
 			if turn.completedOK {
+				if s.h != nil && s.h.pool != nil {
+					s.h.pool.commitPin(turn.conversationID, turn.account, turn.started)
+				}
 				turn.account.completedCodexTurn(turn.sentAt)
 				if turn.responseID != "" && turn.astraEffort.selected != "" {
 					if s.astraOverrides == nil {
@@ -1656,9 +1673,6 @@ func (s *codexRelayState) replaceTurnUpstream(cand *Account, turn *codexRelayTur
 	if s.opts.SetActiveAccount != nil {
 		s.opts.SetActiveAccount(cand)
 	}
-	if turn.conversationID != "" {
-		s.h.pool.pin(turn.conversationID, cand.ID)
-	}
 	log.Printf("[%s] replacing codex upstream: %s -> %s (reason=%s)", s.opts.ReqID, accountIDForLog(old), cand.ID, reason)
 	s.upstreamConn.CloseNow()
 	s.upstreamConn = newConn
@@ -1741,9 +1755,6 @@ func (s *codexRelayState) doSwap(cand *Account) error {
 
 	if s.opts.SetActiveAccount != nil {
 		s.opts.SetActiveAccount(cand)
-	}
-	if s.activeConversationID != "" {
-		s.h.pool.pin(s.activeConversationID, cand.ID)
 	}
 
 	s.upstreamConn.CloseNow()

@@ -310,8 +310,8 @@ func TestCodexWebSocketPinsEveryConversationToTheResponseChainAccount(t *testing
 	first := &Account{Type: AccountTypeCodex, ID: "first", AccessToken: "first-token", AccountID: "acct_first", PlanType: "pro"}
 	second := &Account{Type: AccountTypeCodex, ID: "second", AccessToken: "second-token", AccountID: "acct_second", PlanType: "pro"}
 	fx := newCodexProxyFixture(t, upURL, []*Account{first, second})
-	fx.handler.pool.pin("conv-first", "first")
-	fx.handler.pool.pin("conv-second", "second")
+	fx.handler.pool.pin(codexPinKey("multi-conversation-user", "conv-first"), "first")
+	fx.handler.pool.pin(codexPinKey("multi-conversation-user", "conv-second"), "second")
 
 	conn := dialClientWS(t, fx, http.Header{
 		"Authorization": []string{"Bearer " + generateClaudePoolToken("test-secret", "multi-conversation-user")},
@@ -344,8 +344,8 @@ func TestCodexWebSocketPinsEveryConversationToTheResponseChainAccount(t *testing
 	}
 
 	fx.handler.pool.mu.RLock()
-	firstPin := fx.handler.pool.convPin["conv-first"]
-	secondPin := fx.handler.pool.convPin["conv-second"]
+	firstPin := fx.handler.pool.convPin[codexPinKey("multi-conversation-user", "conv-first")]
+	secondPin := fx.handler.pool.convPin[codexPinKey("multi-conversation-user", "conv-second")]
 	fx.handler.pool.mu.RUnlock()
 	if firstPin != "first" || secondPin != "first" {
 		t.Fatalf("conversation pins = (%q, %q), want both first", firstPin, secondPin)
@@ -395,7 +395,7 @@ func TestCyberPolicyMidStreamSwapsSilently(t *testing.T) {
 	shiv := &Account{Type: AccountTypeCodex, ID: "shiv", AccessToken: "shiv-token", AccountID: "acct_shiv", PlanType: "pro"}
 	darv := &Account{Type: AccountTypeCodex, ID: "darv", AccessToken: "darv-token", AccountID: "acct_darv", PlanType: "pro", CyberAccess: true}
 	fx := newCodexProxyFixture(t, upURL, []*Account{shiv, darv})
-	fx.handler.pool.pin("conv-mid", "shiv")
+	fx.handler.pool.pin(codexPinKey("mid-user", "conv-mid"), "shiv")
 
 	conn := dialClientWS(t, fx, http.Header{
 		"Authorization": []string{"Bearer " + generateClaudePoolToken("test-secret", "mid-user")},
@@ -414,7 +414,7 @@ func TestCyberPolicyMidStreamSwapsSilently(t *testing.T) {
 	}
 
 	fx.handler.pool.mu.RLock()
-	pinned := fx.handler.pool.convPin["conv-mid"]
+	pinned := fx.handler.pool.convPin[codexPinKey("mid-user", "conv-mid")]
 	fx.handler.pool.mu.RUnlock()
 	if pinned != "darv" {
 		t.Fatalf("conversation pin = %q, want darv", pinned)
@@ -463,7 +463,7 @@ func TestMetadataRecommendationIsNoOp(t *testing.T) {
 	shiv := &Account{Type: AccountTypeCodex, ID: "shiv", AccessToken: "shiv-token", AccountID: "acct_shiv", PlanType: "pro"}
 	darv := &Account{Type: AccountTypeCodex, ID: "darv", AccessToken: "darv-token", AccountID: "acct_darv", PlanType: "pro", CyberAccess: true}
 	fx := newCodexProxyFixture(t, upURL, []*Account{shiv, darv})
-	fx.handler.pool.pin("conv-meta", "shiv")
+	fx.handler.pool.pin(codexPinKey("meta-user", "conv-meta"), "shiv")
 
 	conn := dialClientWS(t, fx, http.Header{
 		"Authorization": []string{"Bearer " + generateClaudePoolToken("test-secret", "meta-user")},
@@ -486,7 +486,7 @@ func TestMetadataRecommendationIsNoOp(t *testing.T) {
 	}
 
 	fx.handler.pool.mu.RLock()
-	pinned := fx.handler.pool.convPin["conv-meta"]
+	pinned := fx.handler.pool.convPin[codexPinKey("meta-user", "conv-meta")]
 	fx.handler.pool.mu.RUnlock()
 	if pinned != "shiv" {
 		t.Fatalf("pin = %q, want shiv (no swap)", pinned)
@@ -513,7 +513,7 @@ func TestCyberPolicyOnCyberAccountForwardsUpstreamFrame(t *testing.T) {
 	upURL, _ := url.Parse(upstream.server.URL)
 	darv := &Account{Type: AccountTypeCodex, ID: "darv", AccessToken: "darv-token", AccountID: "acct_darv", PlanType: "pro", CyberAccess: true}
 	fx := newCodexProxyFixture(t, upURL, []*Account{darv})
-	fx.handler.pool.pin("conv-cy", "darv")
+	fx.handler.pool.pin(codexPinKey("cy-user", "conv-cy"), "darv")
 
 	conn := dialClientWS(t, fx, http.Header{
 		"Authorization": []string{"Bearer " + generateClaudePoolToken("test-secret", "cy-user")},
@@ -530,7 +530,7 @@ func TestCyberPolicyOnCyberAccountForwardsUpstreamFrame(t *testing.T) {
 
 	// Account stayed at darv — no swap occurred.
 	fx.handler.pool.mu.RLock()
-	pinned := fx.handler.pool.convPin["conv-cy"]
+	pinned := fx.handler.pool.convPin[codexPinKey("cy-user", "conv-cy")]
 	fx.handler.pool.mu.RUnlock()
 	if pinned != "darv" {
 		t.Fatalf("pool pin = %q, want darv (no swap)", pinned)
@@ -566,7 +566,7 @@ func TestCyberPolicyWithoutCyberCandidateForwardsUpstreamFrame(t *testing.T) {
 	upURL, _ := url.Parse(upstream.server.URL)
 	shiv := &Account{Type: AccountTypeCodex, ID: "shiv", AccessToken: "shiv-token", AccountID: "acct_shiv", PlanType: "pro"}
 	fx := newCodexProxyFixture(t, upURL, []*Account{shiv})
-	fx.handler.pool.pin("conv-no-cy", "shiv")
+	fx.handler.pool.pin(codexPinKey("nocy-user", "conv-no-cy"), "shiv")
 
 	conn := dialClientWS(t, fx, http.Header{
 		"Authorization": []string{"Bearer " + generateClaudePoolToken("test-secret", "nocy-user")},

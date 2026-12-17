@@ -36,7 +36,7 @@ func TestProMaxRequestRouting(t *testing.T) {
 				max := h.pool.accounts[1]
 				max.Usage = UsageSnapshot{SecondaryUsedPercent: used, SecondaryWindowMinutes: codexWeeklyWindowMinutes,
 					SecondaryResetAt: time.Now().Add(6*24*time.Hour + time.Hour)}
-				h.pool.pin("paced-conversation", max.ID)
+				h.pool.pin(codexPinKey("promax-user", "paced-conversation"), max.ID)
 				req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-5.5","stream":true,"input":"Reply OK","conversation_id":"paced-conversation"}`))
 				req.Header.Set("Authorization", "Bearer "+generateClaudePoolToken("promax-test-secret", "promax-user"))
 				req.Header.Set("Content-Type", "application/json")
@@ -73,7 +73,7 @@ func TestProMaxWebSocketRouting(t *testing.T) {
 		max := h.pool.accounts[1]
 		max.Usage = UsageSnapshot{SecondaryUsedPercent: used, SecondaryWindowMinutes: codexWeeklyWindowMinutes,
 			SecondaryResetAt: time.Now().Add(6*24*time.Hour + time.Hour)}
-		h.pool.pin("paced-conversation", max.ID)
+		h.pool.pin(codexPinKey("promax-user", "paced-conversation"), max.ID)
 		r := httptest.NewRequest(http.MethodGet, "/v1/responses?session_id=paced-conversation", nil).WithContext(context.Background())
 		r.Header.Set("Connection", "Upgrade")
 		r.Header.Set("Upgrade", "websocket")

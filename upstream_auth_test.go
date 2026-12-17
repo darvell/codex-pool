@@ -81,6 +81,7 @@ func TestStreamedPoolAuthRecovery(t *testing.T) {
 				defer upstream.Close()
 				base, _ := url.Parse(upstream.URL)
 				account := &Account{ID: "expired", Type: AccountTypeCodex, AccessToken: "old-access", RefreshToken: "refresh", AccountID: "upstream", PlanType: "pro", File: filepath.Join(t.TempDir(), "account.json")}
+				account.Models = map[string]DiscoveredModel{defaultCodexModel: {ID: defaultCodexModel}}
 				credential, _ := json.Marshal(CodexAuthJSON{Tokens: &TokenData{AccessToken: account.AccessToken, RefreshToken: account.RefreshToken, AccountID: &account.AccountID}})
 				if err := os.WriteFile(account.File, credential, 0o600); err != nil {
 					t.Fatal(err)
@@ -192,7 +193,7 @@ func TestWebSocketPoolAuthRecovery(t *testing.T) {
 			fx.handler.cfg.disableRefresh = false
 			fx.handler.cfg.maxAttempts = 2
 			fx.handler.refreshTransport = http.DefaultTransport
-			fx.handler.pool.pin("auth-test", expired.ID)
+			fx.handler.pool.pin(codexPinKey("test-user", "auth-test"), expired.ID)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			conn, resp, err := websocket.Dial(ctx, fx.server.URL+"/v1/responses?session_id=auth-test", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + generateClaudePoolToken("test-secret", "test-user")}}})

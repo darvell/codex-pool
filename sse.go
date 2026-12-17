@@ -80,6 +80,7 @@ type limitedWriter struct {
 }
 
 func (lw *limitedWriter) Write(p []byte) (int, error) {
+	accepted := len(p)
 	if lw.n <= 0 {
 		return len(p), nil
 	}
@@ -88,7 +89,10 @@ func (lw *limitedWriter) Write(p []byte) (int, error) {
 	}
 	n, err := lw.w.Write(p)
 	lw.n -= int64(n)
-	return len(p), err
+	if err != nil {
+		return n, err
+	}
+	return accepted, nil
 }
 
 type loggingReadCloser struct {

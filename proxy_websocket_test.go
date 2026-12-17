@@ -563,7 +563,7 @@ func TestProxyWebSocketUsesPinnedAccountBeforeCyberPolicy(t *testing.T) {
 	ordinary := &Account{Type: AccountTypeCodex, ID: "ordinary", AccessToken: "ordinary-token", AccountID: "acct_ordinary", PlanType: "pro"}
 	cyber := &Account{Type: AccountTypeCodex, ID: "cyber", AccessToken: "cyber-token", AccountID: "acct_cyber", PlanType: "pro", CyberAccess: true}
 	pool := newPoolState([]*Account{ordinary, cyber}, false)
-	pool.pin("thread-ws-cyber", "ordinary")
+	pool.pin(codexPinKey("ws-user", "thread-ws-cyber"), "ordinary")
 
 	h := &proxyHandler{
 		cfg:       &config{requestTimeout: 5 * time.Second, maxInMemoryBodyBytes: 1024},

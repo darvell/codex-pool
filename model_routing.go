@@ -158,7 +158,11 @@ func extractConversationIDFromJSON(blob []byte) string {
 	if err := json.Unmarshal(blob, &obj); err != nil {
 		return ""
 	}
-	return extractConversationIDFromObject(obj)
+	if id := extractConversationIDFromObject(obj); id != "" {
+		return id
+	}
+	nested, _ := obj["response"].(map[string]any)
+	return extractConversationIDFromObject(nested)
 }
 
 func extractConversationIDFromObject(obj map[string]any) string {

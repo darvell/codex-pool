@@ -125,7 +125,7 @@ func TestNativeContextHTTPRoundTrip(t *testing.T) {
 	defer upstream.Close()
 	h, proxy := contextProxyFixture(t, upstream.URL, a, b)
 	// Stick only inference to A, then B; native notes must remain owned by A.
-	h.pool.pin(contextProxySession, a.ID)
+	h.pool.pin(codexPinKey("context-user", contextProxySession), a.ID)
 	inferenceHeaders := http.Header{"Conversation_id": {"context-conversation"}}
 	status, body := contextProxyCall(t, proxy, http.MethodPost, "/v1/responses", "context-user", contextProxyInference(""), inferenceHeaders)
 	if status != http.StatusOK {
@@ -134,7 +134,7 @@ func TestNativeContextHTTPRoundTrip(t *testing.T) {
 	a.mu.Lock()
 	a.RateLimitUntil = time.Now().Add(time.Hour)
 	a.mu.Unlock()
-	h.pool.pin(contextProxySession, b.ID)
+	h.pool.pin(codexPinKey("context-user", contextProxySession), b.ID)
 	status, body = contextProxyCall(t, proxy, http.MethodPost, "/backend-api/codex/responses", "context-user", contextProxyInference(""), inferenceHeaders)
 	if status != http.StatusOK {
 		t.Fatalf("second inference %d %s", status, body)
@@ -333,7 +333,7 @@ func TestNativeContextHTTPRefresh(t *testing.T) {
 			wham, _ := url.Parse(upstream.URL + "/backend-api")
 			refresh, _ := url.Parse(upstream.URL)
 			h.registry = NewProviderRegistry(NewCodexProvider(base, wham, refresh), NewClaudeProvider(base), NewGeminiProvider(base, base))
-			h.pool.pin(contextProxySession, a.ID)
+			h.pool.pin(codexPinKey("context-user", contextProxySession), a.ID)
 			nativeBody := []byte(`{"context":{"session_id":"` + contextProxySession + `","current_agent_name":"/root"}}`)
 			status, data := contextProxyCall(t, proxy, http.MethodPost, "/alpha/notes/v2/read_file", "context-user", nativeBody, nil)
 			if status != http.StatusOK {

@@ -46,6 +46,9 @@ func (h *proxyHandler) proxyRequestWebSocket(
 		}
 	}
 
+	if accountType == AccountTypeCodex && isCodexResponsesPath(r.URL.Path) {
+		conversationID = codexPinKey(userID, conversationID)
+	}
 	requiredPlan := requiredPlanForRequest(accountType, r, "")
 	clientIP := getClientIP(r)
 	selectionConversationID := conversationID
@@ -276,7 +279,7 @@ func (h *proxyHandler) applyWebSocketStatusEffects(reqID string, acc *Account, c
 			}
 		}
 	case statusCode == http.StatusSwitchingProtocols || (statusCode >= 200 && statusCode < 300):
-		if conversationID != "" && !cyberPinned {
+		if acc.Type != AccountTypeCodex && conversationID != "" && !cyberPinned {
 			h.pool.pin(conversationID, acc.ID)
 		}
 		acc.mu.Lock()

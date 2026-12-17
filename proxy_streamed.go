@@ -20,20 +20,23 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 	start := time.Now()
 	accountType := provider.Type()
 	spooled, _ := r.Context().Value(contextSpoolKey{}).(*streamedResponsesRequest)
-	contextSession, requestedTier := "", ""
+	conversationID, requestedTier := requestConversationID(nil, r.Header), ""
 	if spooled != nil {
-		contextSession = contextSessionID(spooled.contextMetadata)
+		conversationID = requestConversationID(spooled.routingFields, r.Header)
 		requestedModel, requestedTier = spooled.Model, spooled.ServiceTier
 	}
 
+	if accountType == AccountTypeCodex {
+		conversationID = codexPinKey(userID, conversationID)
+	}
 	requiredPlan := requiredPlanForRequest(accountType, r, requestedModel)
 	clientIP := getClientIP(r)
 	exclude := h.pool.tierExclusions(nil, accountType, requestedModel, requestedTier)
 	var acc *Account
-	if accountType == AccountTypeKimi || accountType == AccountTypeSubQ {
-		acc = h.pool.candidateForModel(contextSession, exclude, accountType, requiredPlan, clientIP, requestedModel)
+	if accountType == AccountTypeCodex || accountType == AccountTypeKimi || accountType == AccountTypeSubQ {
+		acc = h.pool.candidateForModel(conversationID, exclude, accountType, requiredPlan, clientIP, requestedModel)
 	} else {
-		acc = h.pool.candidate(contextSession, exclude, accountType, requiredPlan, clientIP)
+		acc = h.pool.candidate(conversationID, exclude, accountType, requiredPlan, clientIP)
 	}
 	if acc == nil {
 		http.Error(w, fmt.Sprintf("no live %s accounts", accountType), http.StatusServiceUnavailable)
@@ -149,7 +152,7 @@ retryAccount:
 	removeConflictingProxyHeaders(outReq.Header)
 	// The next attempt or request may pin this
 	// session elsewhere; never hand this account a known foreign echo.
-	h.guardCodexTurnStateEcho(userID, extractConversationIDFromHeaders(r.Header), acc, outReq.Header)
+	h.guardCodexTurnStateEcho(userID, conversationID, acc, outReq.Header)
 	if r.ContentLength >= 0 {
 		outReq.ContentLength = r.ContentLength
 	}
@@ -239,7 +242,7 @@ retryAccount:
 				exclude = make(map[string]bool)
 			}
 			exclude[acc.ID] = true
-			if next := h.pool.candidateForTier(contextSession, exclude, accountType, requiredPlan, clientIP, requestedModel, requestedTier); next != nil {
+			if next := h.pool.candidateForTier(conversationID, exclude, accountType, requiredPlan, clientIP, requestedModel, requestedTier); next != nil {
 				resp.Body.Close()
 				acc.changeInflight(-1)
 				acc = next
@@ -329,7 +332,7 @@ retryAccount:
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		// The selected account commits here; every exit below writes to the
 		// client, so the blob (if any) is confirmedly downstream-held.
-		h.noteCodexTurnState(userID, extractConversationIDFromHeaders(r.Header), acc, resp.Header.Get("x-codex-turn-state"))
+		h.noteCodexTurnState(userID, conversationID, acc, resp.Header.Get("x-codex-turn-state"))
 	}
 	flusher, _ := w.(http.Flusher)
 	if isSSE {
@@ -365,17 +368,7 @@ retryAccount:
 
 	var claudeAccum2 *RequestUsage
 	cyberPinned := false
-	conversationID := extractConversationIDFromHeaders(r.Header)
-
-	if conversationID == "" {
-		for _, key := range []string{"X-Claude-Code-Session-Id", "x-claude-code-session-id"} {
-			if v := strings.TrimSpace(r.Header.Get(key)); v != "" {
-				conversationID = v
-				break
-			}
-		}
-	}
-
+	var codexFailed bool
 	if isSSE {
 		usageCallback := func(data []byte, add func(RequestUsage)) {
 			if accountType == AccountTypeCodex && !acc.CyberAccess && isCyberPolicyError(data) {
@@ -394,6 +387,7 @@ retryAccount:
 				obj = arr[0]
 			}
 			if accountType == AccountTypeCodex {
+				codexFailed = codexFailed || codexFailedEvent(obj)
 				acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 			}
 			ru := provider.ParseUsage(obj)
@@ -505,6 +499,9 @@ retryAccount:
 		return
 	}
 
+	if codexFailed {
+		return
+	}
 	respSample := sampleBuf.Bytes()
 	if h.cfg.logBodies && len(respSample) > 0 {
 		if accountType == AccountTypeCodex {
@@ -519,9 +516,12 @@ retryAccount:
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if conversationID == "" && len(respSample) > 0 {
 			conversationID = extractConversationIDFromSSE(respSample)
+			if accountType == AccountTypeCodex {
+				conversationID = codexPinKey(userID, conversationID)
+			}
 		}
 		if conversationID != "" && !cyberPinned {
-			h.pool.pin(conversationID, acc.ID)
+			h.pool.commitPin(conversationID, acc, start)
 		}
 		acc.mu.Lock()
 		acc.LastUsed = time.Now()

@@ -84,7 +84,7 @@ func TestNativeContextWSSwap(t *testing.T) {
 			defer upstream.Close()
 			h, proxy := contextProxyFixture(t, upstream.URL, a, b)
 			h.cfg.websocketReadLimit = 4 << 20
-			h.pool.pin(contextProxySession, a.ID)
+			h.pool.pin(codexPinKey("context-user", contextProxySession), a.ID)
 			nativeBody := []byte(`{"context":{"session_id":"` + contextProxySession + `","current_agent_name":"/root"}}`)
 			status, body := contextProxyCall(t, proxy, http.MethodPost, "/alpha/notes/v2/read_file", "context-user", nativeBody, nil)
 			if status != http.StatusOK {
@@ -146,7 +146,9 @@ func TestNativeContextWSSwap(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			if revoke {
-				if len(seenA) != 2 || len(seenB) != 0 || len(stored.Participants) != 1 {
+				// The rejected replay must not reach B. Only the subsequent
+				// independent empty turn may move there after A is disabled.
+				if len(seenA) != 1 || len(seenB) != 1 || !bytes.Contains(seenB[0], []byte(`"input":[]`)) || bytes.Contains(seenB[0], []byte("native-a")) || len(stored.Participants) != 1 {
 					t.Fatalf("rejected replay dispatched: a=%d b=%d participants=%v", len(seenA), len(seenB), stored.Participants)
 				}
 				return

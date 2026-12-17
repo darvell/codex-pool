@@ -12,6 +12,7 @@ type streamedResponsesRequest struct {
 	ClientWantsNonStreaming bool
 	hasPreviousResponseID   bool
 	contextMetadata         map[string]any
+	routingFields           map[string]any
 }
 
 func (s *streamedResponsesRequest) Close() {

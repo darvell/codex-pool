@@ -160,7 +160,7 @@ func TestWebSocketCompressedSwap(t *testing.T) {
 	fixture := newCodexProxyFixture(t, base, []*Account{ordinary, cyber})
 	fixture.handler.cfg.websocketCompression = true
 	fixture.handler.cfg.debug.Store(false)
-	fixture.handler.pool.pin("compressed-swap-session", ordinary.ID)
+	fixture.handler.pool.pin(codexPinKey("swap-user", "compressed-swap-session"), ordinary.ID)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, fixture.server.URL+"/responses", &websocket.DialOptions{

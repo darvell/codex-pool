@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -465,6 +466,28 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 		}
 		seenKeys[key] = true
 		first = false
+		// Capture only bounded routing hints, including metadata stripped from
+		// the wire. Forward large or non-string values without buffering them.
+		if !opts.passthrough && (key == "prompt_cache_key" || key == "session_id" || key == "conversation_id" || key == "conversation" || key == "metadata" || key == "meta") {
+			var sample bytes.Buffer
+			capture := &limitedWriter{w: &sample, n: 64 << 10}
+			if codexResponsesDroppedFields[key] {
+				x = lex.copyValue(capture)
+			} else {
+				x = writeField(key, func() error { return lex.copyValue(io.MultiWriter(bw, capture)) })
+			}
+			if x != nil {
+				return nil, x
+			}
+			var value any
+			if capture.n > 0 && json.Unmarshal(sample.Bytes(), &value) == nil {
+				if res.routingFields == nil {
+					res.routingFields = make(map[string]any)
+				}
+				res.routingFields[key] = value
+			}
+			continue
+		}
 		if !opts.passthrough && codexResponsesDroppedFields[key] {
 			if x = lex.copyValue(io.Discard); x != nil {
 				return nil, x
@@ -532,6 +555,10 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 						res.contextMetadata = make(map[string]any)
 					}
 					res.contextMetadata[key] = value
+					if res.routingFields == nil {
+						res.routingFields = make(map[string]any)
+					}
+					res.routingFields[key] = value
 					x = writeField(key, func() error { _, z := bw.Write(raw); return z })
 				}
 			}

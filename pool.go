@@ -478,6 +478,8 @@ type poolState struct {
 	antigravityModels   antigravityModelRegistry
 	chatGPTReservations map[string]chatGPTReservation
 	convPin             map[string]string // conversation_id -> account ID
+	pinTimes            map[string]pinTime
+	pinSweep            time.Time
 	debug               bool
 	rr                  uint64
 	tierThreshold       float64 // secondary usage % at which we stop preferring a tier (default 0.50)
@@ -509,6 +511,7 @@ func (p *poolState) replace(accs []*Account) {
 	defer p.mu.Unlock()
 	p.accounts = accs
 	p.convPin = map[string]string{}
+	p.pinTimes = nil
 	p.rr = 0
 	p.generation++
 	p.antigravityModels.ReplaceAll(antigravityRegistryStateFromAccounts(accs))
@@ -944,7 +947,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 
 	// Relative headroom changes the share of new work, not the owner of warm work.
 	if conversationID != "" {
-		if id, ok := p.convPin[conversationID]; ok {
+		if id := p.pinOwnerLocked(conversationID, now); id != "" {
 			if exclude != nil && exclude[id] {
 				// pinned excluded; fall through to selection
 			} else if a := p.getLocked(id); a != nil {
@@ -1594,7 +1597,7 @@ func (p *poolState) pin(conversationID, accountID string) {
 		return
 	}
 	p.mu.Lock()
-	p.convPin[conversationID] = accountID
+	p.setPinLocked(conversationID, accountID, time.Now())
 	p.mu.Unlock()
 }
 
@@ -2651,6 +2654,10 @@ func (a *Account) healthSnapshotLocked() accountHealth {
 func (p *poolState) currentCodexSeat(a *Account) *Account {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
+	return p.currentCodexSeatLocked(a)
+}
+
+func (p *poolState) currentCodexSeatLocked(a *Account) *Account {
 	current := p.getLocked(a.ID)
 	if current == nil || current == a {
 		return current

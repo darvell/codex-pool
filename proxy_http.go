@@ -356,19 +356,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	originalModel = strings.TrimSpace(originalModel)
 	originalStream, _ := originalObject["stream"].(bool)
 	intent := requestIntent{stream: originalStream, image: valueHasImageGenerationTool(originalObject)}
-	conversationID := extractConversationIDFromObject(originalObject)
-	if conversationID == "" {
-		conversationID = extractConversationIDFromHeaders(r.Header)
-	}
-
-	if conversationID == "" {
-		for _, key := range []string{"X-Claude-Code-Session-Id", "x-claude-code-session-id"} {
-			if v := strings.TrimSpace(r.Header.Get(key)); v != "" {
-				conversationID = v
-				break
-			}
-		}
-	}
+	conversationID := requestConversationID(originalObject, r.Header)
 	if h.cfg.debug.Load() && conversationID == "" && originalJSONErr == nil {
 		keys := make([]string, 0, len(originalObject))
 		for key := range originalObject {
@@ -625,6 +613,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	requiredPlan := requiredPlanForRequest(accountType, r, requestedModel)
 	requestedTier := serviceTierFromJSON(bodyBytes)
 	nativeCodex := accountType == AccountTypeCodex && translateDir == TranslateNone && isCodexResponsesPath(r.URL.Path)
+	if accountType == AccountTypeCodex {
+		conversationID = codexPinKey(userID, conversationID)
+	}
 	var tracked *codexAttempt
 	if accountType == AccountTypeCodex && isCodexResponsesPath(r.URL.Path) {
 		tracked = h.requestTracker().begin(codexClientName(r.Header), bodyBytes, r.Header, conversationID)
@@ -1059,6 +1050,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		isSSE := provider.DetectsSSE(r.URL.Path, respContentType)
 		var idleReader *idleTimeoutReader
 		var streamShed bool
+		var codexFailed bool
 		if nativeCodex && isSSE && resp.StatusCode == http.StatusOK && !clientWantsNonStreaming && !prelude.started() {
 			if h.cfg.streamIdleTimeout > 0 {
 				idleReader = newIdleTimeoutReader(resp.Body, h.cfg.streamIdleTimeout, cancel)
@@ -1156,6 +1148,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				acc.completedCodexTurn(attemptStart)
 			}
 			if bufWriter.status == "failed" {
+				codexFailed = true
 				failure := mustJSON(bufWriter.failure)
 				if codexSeatQuota(failure) && retryQuota(acc, resp.Header, failure, attempt) {
 					continue
@@ -1514,6 +1507,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					obj = arr[0]
 				}
 				if accountType == AccountTypeCodex {
+					codexFailed = codexFailed || codexFailedEvent(obj)
 					acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 				}
 				ru := provider.ParseUsage(obj)
@@ -1696,6 +1690,10 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			}
 		}
 
+		if codexFailed {
+			h.requestTracker().failed(tracked, "http_stream")
+			return
+		}
 		if streamShed {
 			h.requestTracker().failed(tracked, "http_stream_overload")
 			return
@@ -1704,10 +1702,13 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			if conversationID == "" {
 				if sampleBuf != nil && sampleBuf.Len() > 0 {
 					conversationID = extractConversationIDFromSSE(sampleBuf.Bytes())
+					if accountType == AccountTypeCodex {
+						conversationID = codexPinKey(userID, conversationID)
+					}
 				}
 			}
 			if conversationID != "" && !cyberPinned {
-				h.pool.pin(conversationID, acc.ID)
+				h.pool.commitPin(conversationID, acc, start)
 			}
 			// The client now holds this account's turn-state blob. Record it
 			// so a later failover to another account strips the echo instead
