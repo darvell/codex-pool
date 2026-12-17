@@ -53,6 +53,55 @@ func operatorBearerRequest(method, path, token string, body ...string) *http.Req
 	return r
 }
 
+func TestOperatorAccountSession(t *testing.T) {
+	h, passport, _, _ := testOperatorAPI(t)
+	operator := addAuthorityPrincipal(t, passport, "signed-in", PrincipalOperator)
+	h.cfg.poolDir = t.TempDir()
+	h.registry = NewProviderRegistry(nil, nil, nil, &KimiProvider{})
+	dir := filepath.Join(h.cfg.poolDir, "kimi")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "seat.json"), []byte(`{"api_key":"fixture"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(req *http.Request, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s: got %d, want %d: %s", req.URL.Path, w.Code, want, w.Body.String())
+		}
+	}
+	const disable = "/admin/accounts/seat/disable"
+	for _, kind := range []PrincipalKind{PrincipalMember, PrincipalGuest} {
+		s := addAuthorityPrincipal(t, passport, string(kind), kind)
+		check(authorityRequest("GET", "/admin/accounts", s, ""), 403)
+		check(authorityRequest("POST", disable, s, ""), 403)
+		check(authorityRequest("POST", "/admin/reload", s, ""), 403)
+	}
+	for _, path := range []string{disable, "/admin/reload"} {
+		r := authorityRequest("POST", path, operator, "")
+		r.Header.Del("X-CSRF-Token")
+		check(r, 403)
+		r.Header.Set("X-CSRF-Token", "mismatch")
+		check(r, 403)
+	}
+	check(authorityRequest("POST", "/admin/reload", operator, ""), 200)
+	check(authorityRequest("GET", "/admin/accounts", operator, ""), 200)
+	check(authorityRequest("POST", disable, operator, ""), 200)
+	check(authorityRequest("POST", "/admin/reload", operator, ""), 200)
+	if a := h.pool.accountByID("seat"); a == nil || !a.Disabled {
+		t.Fatal("session action did not survive a pool reload")
+	}
+	h.cfg.adminToken = "fixture-admin"
+	legacy := httptest.NewRequest("POST", "/admin/accounts/seat/enable", nil)
+	legacy.Header.Set("X-Admin-Token", h.cfg.adminToken)
+	check(legacy, 200)
+	if h.pool.accountByID("seat").Disabled {
+		t.Fatal("legacy enable failed")
+	}
+}
 func TestOperatorTokenDigestLifecycleAndOwnerAuthority(t *testing.T) {
 	_, passport, operator, _ := testOperatorAPI(t)
 	token, secret, err := passport.createOperatorToken(operator.ID, operator.ID, "diagnostics", operatorScopeRead, time.Now().Add(90*24*time.Hour))

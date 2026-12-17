@@ -368,8 +368,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .conservation-board span { color: var(--faint); font-size: .48rem; }.conservation-board b { color: var(--success); font-size: .83rem; }.conservation-board p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .52rem; line-height: 1.5; }
 .conservation-board .review { background: rgba(255,178,63,.035); box-shadow: inset 2px 0 #ffb23f; }.conservation-board .review b { color: #ffb23f; }.conservation-board .neutral b { color: var(--gold-hot); }
 .account-title-actions { display: flex; gap: 7px; }
-.unlock-button, .operator-badge, .contribute-button { border: 1px solid var(--gold); color: var(--gold-hot); background: transparent; min-height: 40px; padding: 0 13px; cursor: pointer; font: .6875rem "IBM Plex Mono", monospace; letter-spacing: .05em; white-space: nowrap; }
-.unlock-button:hover, .operator-badge:hover, .contribute-button:hover { background: var(--gold-hot); color: var(--void); }
+.operator-badge, .contribute-button { border: 1px solid var(--gold); color: var(--gold-hot); background: transparent; min-height: 40px; padding: 0 13px; cursor: pointer; font: .6875rem "IBM Plex Mono", monospace; letter-spacing: .05em; white-space: nowrap; }
+.operator-badge:hover, .contribute-button:hover { background: var(--gold-hot); color: var(--void); }
 .contribute-button { background: rgba(200,155,54,.07); }
 .operator-badge { background: rgba(200,155,54,.07); }
 
@@ -439,15 +439,14 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .inspector-reset-credits > div span { overflow-wrap: anywhere; }
 .inspector-reset-credits > small { display: block; color: var(--muted); font-size: .6875rem; }
 .inspector-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin-top: 24px; }
-.operator-section { display: block; margin-top: 21px; }
 .operator-metrics { margin-top: 8px; }
 .inspector-metrics .instrument { padding: 8px 0; }
 .score-trace { color: var(--muted); margin: 20px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .7rem/1.65 "IBM Plex Mono", monospace; }
-.operator-actions { display: grid; gap: 7px; }
-.operator-actions button { min-height: 38px; border: 1px solid var(--rule-hot); background: transparent; color: var(--gold); cursor: pointer; font: .59rem "IBM Plex Mono", monospace; }
+.operator-actions { display: grid; gap: 7px; margin: 16px 0; }
+.operator-actions button { min-height: 38px; border: 1px solid var(--rule-hot); background: transparent; color: var(--gold); cursor: pointer; font: 500 13px var(--ui); }
 .operator-actions button:hover { border-color: var(--gold-hot); color: var(--gold-hot); }
 .operator-actions button.confirm { background: var(--gold-hot); color: var(--void); }
-.account-message { margin: -8px 0 14px; padding: 9px 11px; border-left: 2px solid var(--success); background: rgba(87,230,123,.045); color: var(--success); font: .68rem "IBM Plex Mono", monospace; }
+.account-message { margin: -8px 0 14px; padding: 9px 11px; border-left: 2px solid var(--success); background: rgba(87,230,123,.045); color: var(--success); font: 13px var(--ui); overflow-wrap: anywhere; }
 .account-message.error { border-color: var(--danger); background: rgba(255,91,77,.055); color: #ff8b80; }
 .account-filters { min-height: 62px; display: grid; grid-template-columns: minmax(260px,1fr) max-content; gap: 20px; align-items: center; margin-bottom: 20px; }
 .account-filters label { min-width: 0; display: grid; grid-template-columns: max-content minmax(0,1fr); align-items: center; gap: 12px; padding: 8px 0; }
@@ -458,11 +457,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .account-filters > div button b { margin-left: 5px; color: var(--gold-dim); font-family: "IBM Plex Mono", monospace; }
 .account-filters > div button.active { background: var(--gold); color: var(--void); }
 
-.locked-inspector { min-height: 300px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px; color: var(--muted); }
-.locked-inspector > span { color: var(--gold-hot); font-size: 2rem; }
-.locked-inspector b { color: var(--gold); font: .68rem "IBM Plex Mono", monospace; }
-.locked-inspector p { max-width: 26ch; font-size: .8rem; }
-.locked-inspector button { border: 1px solid var(--gold); background: transparent; color: var(--gold); padding: 9px 20px; cursor: pointer; }
 
 .model-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-bottom: 20px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 .model-summary .instrument:last-child { border-right: 0; }
@@ -651,7 +645,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 	.model-row { min-width: 980px; }
   .account-inspector { position: fixed; inset: calc(var(--rail-height) + 56px) 0 0; z-index: 18; max-height: none; background: var(--void); padding: 20px 17px 28px; }
   .inspector-close { min-width: 58px; height: 44px; right: 2px; top: 1px; }
-  .operator-actions button, .locked-inspector button { min-height: 44px; }
+  .operator-actions button { min-height: 44px; }
   .signal-skeleton { grid-template-columns: 1fr; }
 }
 
@@ -1125,7 +1119,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .gold-button,
 .contribute-button,
-.unlock-button,
 .operator-badge,
 .quiet-button,
 .danger-action,

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { View } from "./navigation";
-import { loadPoolStats, loadSignalAnalytics, loadFailureInsights, loadModelCatalog, loadQuotaWaste } from "./api";
+import { loadAdminAccounts, loadPoolStats, loadSignalAnalytics, loadFailureInsights, loadModelCatalog, loadQuotaWaste } from "./api";
 import type {
   PassportPrincipal,
+  AdminAccount,
   PoolStats,
   SignalAnalytics,
   FailureInsightsResponse,
@@ -12,6 +13,7 @@ import type {
 
 export function usePoolData(passport: PassportPrincipal | null, view: View) {
   const [stats, setStats] = useState<PoolStats | null>(null);
+  const [adminAccounts, setAdminAccounts] = useState<AdminAccount[] | null>(null);
   const [signal, setSignal] = useState<SignalAnalytics | null>(null);
   const [failureInsights, setFailureInsights] = useState<FailureInsightsResponse | null>(null);
   const [failureInsightsError, setFailureInsightsError] = useState("");
@@ -36,7 +38,18 @@ export function usePoolData(passport: PassportPrincipal | null, view: View) {
       setLoading(true);
       setError("");
       try {
-        if (view === "pulse" || view === "accounts") {
+        if (view === "accounts" && passport?.kind === "operator") {
+          const [summary, roster] = await Promise.all([
+            loadPoolStats(),
+            loadAdminAccounts().then(accounts => ({accounts, error: ""})).catch(() => ({
+              accounts: null, error: "Could not load account controls. Refresh to try again.",
+            })),
+          ]);
+          if (current !== version.current) return;
+          setStats(summary);
+          setAdminAccounts(roster.accounts);
+          setError(roster.error);
+        } else if (view === "pulse") {
           const result = await loadPoolStats();
           if (current === version.current) setStats(result);
         } else if (view === "models" || view === "setup") {
@@ -68,6 +81,7 @@ export function usePoolData(passport: PassportPrincipal | null, view: View) {
       } catch (cause) {
         if (current !== version.current) return;
         const message = cause instanceof Error ? cause.message : "Unable to refresh pool data. Try again.";
+        if (view === "accounts") setAdminAccounts(null);
         if (view === "quota-waste") {
           setQuotaWaste(null);
           setQuotaWasteError(message);
@@ -89,6 +103,7 @@ export function usePoolData(passport: PassportPrincipal | null, view: View) {
     setLoading(false);
     setError("");
     setStats(null);
+    setAdminAccounts(null);
     setSignal(null);
     setFailureInsights(null);
     setFailureInsightsError("");
@@ -99,6 +114,7 @@ export function usePoolData(passport: PassportPrincipal | null, view: View) {
 
   return {
     stats,
+    adminAccounts: passport?.kind === "operator" && view === "accounts" ? adminAccounts : null,
     signal,
     failureInsights,
     failureInsightsError,

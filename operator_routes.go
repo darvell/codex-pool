@@ -289,7 +289,7 @@ var operatorRoutes = []operatorRoute{
 		return
 	}},
 	{http.MethodPost, "/admin/reload", "operator.write", func(h *proxyHandler, w http.ResponseWriter, r *http.Request) {
-		if !h.checkAdminAuth(w, r) {
+		if !h.checkAccountWrite(w, r) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -411,7 +411,7 @@ func (h *proxyHandler) dispatchOperatorRoute(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *proxyHandler) handleAdminAccount(w http.ResponseWriter, r *http.Request) {
-	if !h.checkAdminAuth(w, r) {
+	if !h.checkAccountWrite(w, r) {
 		return
 	}
 	if r.Method != http.MethodPost {

@@ -191,14 +191,25 @@ func serveNoopCodexAppsMCP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// checkAdminAuth verifies the admin token from its request header.
-// Returns true if authorized, false if not (and sends 401 response).
+// checkAdminAuth accepts an operator session or an authorized API credential.
 func (h *proxyHandler) checkAdminAuth(w http.ResponseWriter, r *http.Request) bool {
+	return h.authorizeAdmin(w, r, false)
+}
+
+func (h *proxyHandler) checkAccountWrite(w http.ResponseWriter, r *http.Request) bool {
+	return h.authorizeAdmin(w, r, true)
+}
+
+func (h *proxyHandler) authorizeAdmin(w http.ResponseWriter, r *http.Request, requireCSRF bool) bool {
 	if operatorAccessFromRequest(r) != nil {
 		return true // The explicit route registry already checked this token's capability.
 	}
-	if h.passport != nil {
-		if principal, _ := h.passport.authenticate(r); principal != nil && principal.Kind == PrincipalOperator {
+	if h.passport != nil && (!requireCSRF || r.Header.Get("X-Admin-Token") == "") {
+		if principal, session := h.passport.authenticate(r); principal != nil && principal.Kind == PrincipalOperator {
+			if requireCSRF && !h.passportCSRF(r, session) {
+				respondJSONError(w, http.StatusForbidden, "csrf validation failed")
+				return false
+			}
 			return true
 		}
 	}

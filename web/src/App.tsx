@@ -1,4 +1,4 @@
-import { Activity, Boxes, ChevronDown, Terminal, ChartNoAxesCombined, Database, KeyRound, Laptop, LayoutDashboard, LockKeyhole, LogOut, Plug, RefreshCw, Search, Server, Ticket, Users } from "lucide-react";
+import { Activity, Boxes, ChevronDown, Terminal, ChartNoAxesCombined, Database, KeyRound, Laptop, LayoutDashboard, LogOut, Plug, RefreshCw, Search, Server, Ticket, Users } from "lucide-react";
 import can from "./assets/can.webp";
 import piMark from "@lobehub/icons-static-svg/icons/pi.svg";
 import { ArrowUpRight, Check, ChevronRight, CodeXml, ShieldCheck } from "lucide-react";
@@ -61,7 +61,6 @@ import {
   mutateAccount,
   reloadAccounts,
   storedFriendSession,
-  unlockOperator,
   loadAuthConfig,
   operatorBootstrap,
 } from "./api";
@@ -194,7 +193,7 @@ function classNames(...values: Array<string | false | null | undefined>) {
 }
 
 export function App() {
-  const { passport, setPassport, booting, view, setView, pendingJoin, setPendingJoin, recoveryToken, setRecoveryToken, joinError, setJoinError, goToView, refresh, signOut, operatorToken, adminAccounts, lock, unlocked, accountsChanged, stats, signal, failureInsights, failureInsightsError, quotaWaste, quotaWasteError, quotaWasteDays, setQuotaWasteDays, models, loading, error } = useAppSession();
+  const { passport, setPassport, booting, view, setView, pendingJoin, setPendingJoin, recoveryToken, setRecoveryToken, joinError, setJoinError, goToView, refresh, signOut, adminAccounts, stats, signal, failureInsights, failureInsightsError, quotaWaste, quotaWasteError, quotaWasteDays, setQuotaWasteDays, models, loading, error } = useAppSession();
 
   if (booting) return <BootScreen />;
   if (recoveryToken && !passport) return <MemberRecovery token={recoveryToken} onAccess={(next) => { setRecoveryToken(""); setPassport(next); setView("mine"); }} />;
@@ -225,7 +224,6 @@ export function App() {
           stats={["pulse", "accounts", "insights"].includes(view) ? stats : null}
           loading={loading}
           onRefresh={["pulse", "accounts", "models", "insights", "quota-waste"].includes(view) ? refresh : undefined}
-          onLock={operatorToken ? lock : undefined}
         />
         <main className="signal-main" id="main-content">
           {error && <div className="signal-error" role="alert"> {error}</div>}
@@ -235,13 +233,12 @@ export function App() {
           {view === "mine" && <PassportMine onSetup={()=>goToView("setup")} principal={passport} onPrincipal={setPassport} />}
           {view === "passes" && passport && passport.kind !== "guest" && <Passes />}
           {view === "console" && passport && passport.kind !== "guest" && <PassportConsole principal={passport} />}
-          {view === "accounts" && (
+          {view === "accounts" && passport.kind === "operator" && (
             <Providers navigate={goToView}
               stats={stats}
               adminAccounts={adminAccounts}
-              operatorToken={operatorToken}
-              onUnlocked={unlocked}
-              onAccountsChanged={accountsChanged}
+              loading={loading}
+              onAccountsChanged={refresh}
             />
           )}
 		  {view === "models" && <Models models={models} onUse={id=>goToView("setup",{model:id})} />}
@@ -1509,7 +1506,7 @@ const navIcons = {
   console: Users, passes: Ticket, "operator-api": KeyRound, setup: Plug, models: Boxes, mine: Activity,
 };
 
-function Navigation({ view, principal, onChange, onSignOut, stats, loading, onRefresh, onLock }: {
+function Navigation({ view, principal, onChange, onSignOut, stats, loading, onRefresh }: {
   view: View;
   principal: PassportPrincipal;
   onChange: (view: View) => void;
@@ -1517,7 +1514,6 @@ function Navigation({ view, principal, onChange, onSignOut, stats, loading, onRe
   stats: PoolStats | null;
   loading: boolean;
   onRefresh?: () => void;
-  onLock?: () => void;
 }) {
   const groups = navigationGroups(principal.kind);
   const name = principal.display_name || principal.username || principal.email || "Pool member";
@@ -1531,7 +1527,6 @@ function Navigation({ view, principal, onChange, onSignOut, stats, loading, onRe
           </select><ChevronDown size={14}/>
         </label>
         <div className="rail-readouts">
-          {onLock && <button onClick={onLock} aria-label="Lock operator" title="Lock operator"><LockKeyhole size={16}/></button>}
           {onRefresh && <button onClick={onRefresh} disabled={loading} aria-label="Refresh" title="Refresh">
             <RefreshCw size={14}/><span>{loading ? "Refreshing…" : stats ? `Updated ${new Date(stats.generated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Refresh"}</span>
           </button>}
@@ -1586,19 +1581,17 @@ function providerScope() {
   };
 }
 
-function Providers({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsChanged, navigate }: {
+function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate }: {
   navigate: (view: View, params?: Record<string, string | null>) => void;
   stats: PoolStats | null;
-  adminAccounts: AdminAccount[];
-  operatorToken: string;
-  onUnlocked: (token: string, accounts: AdminAccount[]) => void;
+  adminAccounts: AdminAccount[] | null;
+  loading: boolean;
   onAccountsChanged: () => Promise<void>;
 }) {
   const [selected, setSelected] = useState<string | null>(() => queryValue("account"));
   const [query, setQuery] = useState("");
   const [attentionOnly, setAttentionOnly] = useState(() => queryValue("accounts") === "attention");
   const [mobileInspector, setMobileInspector] = useState(() => window.matchMedia("(max-width: 760px)").matches);
-  const [unlocking, setUnlocking] = useState(false);
   const [contributing, setContributing] = useState(() => queryValue("add") === "1");
   const [scope, setScope] = useState(providerScope);
   const {provider: providerFilter, panel, hours} = scope;
@@ -1609,7 +1602,6 @@ function Providers({ stats, adminAccounts, operatorToken, onUnlocked, onAccounts
   const inspectorRef = useRef<HTMLElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const previousOperatorToken = useRef(operatorToken);
 
   const closeInspector = useCallback(() => {
     updateURL({ account: null }, "replace");
@@ -1618,10 +1610,6 @@ function Providers({ stats, adminAccounts, operatorToken, onUnlocked, onAccounts
   }, []);
 
   useEffect(() => { setAction(null); setMessage(null); }, [selected]);
-  useEffect(() => {
-    if (previousOperatorToken.current && !operatorToken) setSelected(null);
-    previousOperatorToken.current = operatorToken;
-  }, [operatorToken]);
   useEffect(() => updateURL({ account: selected }, "replace"), [selected]);
   useEffect(() => updateURL({ accounts: attentionOnly ? "attention" : null }, "replace"), [attentionOnly]);
   useEffect(() => {
@@ -1677,7 +1665,7 @@ function Providers({ stats, adminAccounts, operatorToken, onUnlocked, onAccounts
 
   if (!stats) return <SignalSkeleton />;
 
-  const byPublicID = new Map(operatorToken ? adminAccounts.map(a=>[a.public_id,a]) : []);
+  const byPublicID = new Map(adminAccounts?.map(a => [a.public_id, a]));
   const nameOf = (a:AccountStats) => byPublicID.get(a.id)?.id ?? a.alias ?? a.id;
   const {groups} = groupTraffic(stats);
   const active = groups.find(g => g.type === providerFilter);
@@ -1708,17 +1696,20 @@ function Providers({ stats, adminAccounts, operatorToken, onUnlocked, onAccounts
   const selectedAccount = stats.accounts.find(a=>a.id === selected || nameOf(a) === selected) ?? null;
   const selectedAdmin = selectedAccount ? byPublicID.get(selectedAccount.id) : null;
   const toggleAction: AccountAction | null = selectedAdmin ? selectedAdmin.disabled ? "enable" : "disable" : null;
+  const feedback = message && <div className={classNames("account-message", message.tone)} role="status" aria-live="polite">{message.text}</div>;
 
   const perform = async (nextAction: AccountAction) => {
     if (!selectedAdmin) return;
     if (!isArmedAccountAction(action, selectedAdmin.id, nextAction)) {
+      setMessage(null);
       setAction({ accountID: selectedAdmin.id, kind: nextAction });
       return;
     }
     setBusy(true);
     try {
       await mutateAccount(selectedAdmin.id, nextAction);
-      setMessage({ tone: "success", text: `${selectedAdmin.id} ${nextAction} complete` });
+      const result = {disable: "disabled", enable: "enabled", resurrect: "restored", refresh: "credentials refreshed"};
+      setMessage({ tone: "success", text: `${selectedAdmin.id} ${result[nextAction]}` });
       setAction(null);
       await onAccountsChanged();
     } catch (cause) {
@@ -1748,11 +1739,10 @@ function Providers({ stats, adminAccounts, operatorToken, onUnlocked, onAccounts
         <h1>Providers</h1>
         <div className="account-title-actions">
           <button className="contribute-button" onClick={() => { updateURL({add:"1"},"push"); setContributing(true); }}>+ Add account</button>
-          {!operatorToken && <button className="unlock-button" onClick={() => setUnlocking(true)}>Unlock controls</button>}
-          {operatorToken && <button className="operator-badge" disabled={busy} onClick={reloadPool}>{busy ? "Reloading…" : "Reload pool"}</button>}
+          <button className="operator-badge" disabled={busy} onClick={reloadPool}>{busy ? "Reloading…" : "Reload pool"}</button>
         </div>
       </div>
-      {message && <div className={classNames("account-message", message.tone)} role="status" aria-live="polite">{message.text}</div>}
+      {!selectedAccount && feedback}
       <div className="provider-tools">
         <label className="provider-choice">
           {active && <ProviderIcon type={active.type}/>}
@@ -1831,6 +1821,24 @@ function Providers({ stats, adminAccounts, operatorToken, onUnlocked, onAccounts
                 <p className="account-note">{accountNote(selectedAccount)}</p>
                 <div className="inspector-provider"><ProviderIcon type={selectedAccount.type} />{providerDisplay(selectedAccount.type).label} · {selectedAccount.plan_type}</div>
                 <div className="account-admission">{selectedAccount.account_added_at && <>Added {formatAdmission(selectedAccount.account_added_at)} · </>}Spend {money.format(selectedAccount.subscription_spend)}</div>
+                {selectedAdmin ? (
+                  <>
+                    {selectedAdmin.needs_verification && selectedAdmin.verification_url && (
+                      <a className="verification-link" href={selectedAdmin.verification_url} target="_blank" rel="noreferrer">Verify Google account</a>
+                    )}
+                    <div className="operator-actions">
+                      {toggleAction && <button disabled={busy} className={isArmedAccountAction(action, selectedAdmin.id, toggleAction) ? "confirm" : ""} onClick={() => perform(toggleAction)}>{isArmedAccountAction(action, selectedAdmin.id, toggleAction) ? `Confirm ${selectedAdmin.disabled ? "enable" : "disable"}` : selectedAdmin.disabled ? "Enable account" : "Disable account"}</button>}
+                      {selectedAdmin.dead && <button disabled={busy} className={isArmedAccountAction(action, selectedAdmin.id, "resurrect") ? "confirm" : ""} onClick={() => perform("resurrect")}>{isArmedAccountAction(action, selectedAdmin.id, "resurrect") ? "Confirm restore" : "Restore offline account"}</button>}
+                      <button disabled={busy || !!selectedAccount.frozen_until} className={isArmedAccountAction(action, selectedAdmin.id, "refresh") ? "confirm" : ""} onClick={() => perform("refresh")}>{isArmedAccountAction(action, selectedAdmin.id, "refresh") ? "Confirm refresh" : "Refresh credentials"}</button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="operator-actions">
+                    {loading ? <span role="status">Loading controls…</span> :
+                      <button onClick={() => void onAccountsChanged()}>Retry loading account controls</button>}
+                  </div>
+                )}
+                {feedback}
                 <div className="inspector-windows" aria-label="Account usage reset windows">
                   <AccountWindows account={selectedAccount} />
                 </div>
@@ -1848,64 +1856,19 @@ function Providers({ stats, adminAccounts, operatorToken, onUnlocked, onAccounts
                   <Instrument label="API-equivalent value" value={money.format(selectedAccount.api_cost_estimate)} />
                   <Instrument label="Return on cost" value={selectedAccount.subscription_spend ? `${selectedAccount.roi.toFixed(2)}×` : "—"} />
                 </div>
-                {selectedAdmin ? (
-                  <>
-                    <span className="inspector-code operator-section">Operator controls · {selectedAdmin.id}</span>
-                    <div className="inspector-metrics operator-metrics">
-                      <Instrument label="Score" value={selectedAccount.score.toFixed(2)} accent />
-                      <Instrument label="Penalty" value={selectedAccount.penalty.toFixed(1)} danger={selectedAccount.penalty > 2} />
-                      <Instrument label="Recorded output tokens" value={formatTokens(selectedAccount.total_output_tokens)} />
-                      <Instrument label="Primary" value={selectedAccount.is_primary ? "Yes" : "No"} />
-                    </div>
-                    <details><summary>How routing is calculated</summary><pre className="score-trace">{selectedAccount.score_tooltip || selectedAdmin.score_tooltip}</pre></details>
-                    {selectedAdmin.needs_verification && selectedAdmin.verification_url && (
-                      <a className="verification-link" href={selectedAdmin.verification_url} target="_blank" rel="noreferrer">Verify Google account</a>
-                    )}
-                    <div className="operator-actions">
-                      {toggleAction && <button disabled={busy} className={isArmedAccountAction(action, selectedAdmin.id, toggleAction) ? "confirm" : ""} onClick={() => perform(toggleAction)}>{isArmedAccountAction(action, selectedAdmin.id, toggleAction) ? `Confirm ${selectedAdmin.disabled ? "enable" : "disable"}` : selectedAdmin.disabled ? "Enable account" : "Disable account"}</button>}
-                      <button disabled={busy || !selectedAdmin.dead} className={isArmedAccountAction(action, selectedAdmin.id, "resurrect") ? "confirm" : ""} onClick={() => perform("resurrect")}>{isArmedAccountAction(action, selectedAdmin.id, "resurrect") ? "Confirm restore" : "Restore offline account"}</button>
-                      <button disabled={busy || !!selectedAccount.frozen_until} className={isArmedAccountAction(action, selectedAdmin.id, "refresh") ? "confirm" : ""} onClick={() => perform("refresh")}>{isArmedAccountAction(action, selectedAdmin.id, "refresh") ? "Confirm refresh" : "Refresh credentials"}</button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="locked-inspector"><b>Operator controls are locked</b><p>Usage windows and account economics remain visible. Unlock only when you need to change pool state.</p><button onClick={() => setUnlocking(true)}>Unlock controls</button></div>
-                )}
+                <div className="inspector-metrics operator-metrics">
+                  <Instrument label="Score" value={selectedAccount.score.toFixed(2)} accent />
+                  <Instrument label="Penalty" value={selectedAccount.penalty.toFixed(1)} danger={selectedAccount.penalty > 2} />
+                  <Instrument label="Recorded output tokens" value={formatTokens(selectedAccount.total_output_tokens)} />
+                  <Instrument label="Primary" value={selectedAccount.is_primary ? "Yes" : "No"} />
+                </div>
+                <details><summary>How routing is calculated</summary><pre className="score-trace">{selectedAccount.score_tooltip || selectedAdmin?.score_tooltip}</pre></details>
               </>
             ) : <p role="status">This account is no longer in the pool.</p>}
           </aside>
         )}
       </div>
       {contributing && <AccountContribution initialProvider={providerFilter} onClose={closeAdd} onAdded={async () => { await onAccountsChanged(); closeAdd(); }} />}
-      {unlocking && <OperatorUnlock onClose={() => setUnlocking(false)} onUnlocked={(token, accounts) => { onUnlocked(token, accounts); setUnlocking(false); }} />}
-    </div>
-  );
-}
-
-function OperatorUnlock({ onClose, onUnlocked }: { onClose: () => void; onUnlocked: (token: string, accounts: AdminAccount[]) => void }) {
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      onUnlocked(token, await unlockOperator(token));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unlock failed");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="operator-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <form className="operator-dialog" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="operator-title">
-        <h2 id="operator-title">Unlock operator controls</h2>
-        <p>The admin token stays in this tab and is cleared when you lock operator controls or sign out.</p>
-        <input type="password" value={token} onChange={(event) => setToken(event.target.value)} autoFocus aria-label="Admin token" required />
-        {error && <div className="access-error" role="alert">{error}</div>}
-        <div><button type="button" onClick={onClose}>Cancel</button><button className="gold-button" disabled={busy}>{busy ? "Verifying…" : "Unlock controls"}</button></div>
-      </form>
     </div>
   );
 }

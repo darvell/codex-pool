@@ -2,7 +2,6 @@ import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON
 import type { AdminAccount, ClientCredential, ConsolePrincipal, FailureInsightsResponse, FriendSession, GuestPass, ModelCatalog, OperatorAPIToken, PasskeyCredential, PassportAuditEntry, PassportPrincipal, PassportUsagePoint, PoolStats, SignalAnalytics, VibeLoginSession, VibeLoginStatus } from "./types";
 
 const FRIEND_SESSION_KEY = "friendSession";
-const ADMIN_TOKEN_KEY = "operatorToken";
 
 export const storedFriendSession = (): FriendSession | null => {
   try {
@@ -12,7 +11,6 @@ export const storedFriendSession = (): FriendSession | null => {
     return null;
   }
 };
-export const storedAdminToken = () => sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? "";
 
 function csrfToken() {
   return document.cookie.split("; ").find((part) => part.startsWith("pool_csrf="))?.split("=").slice(1).join("=") ?? "";
@@ -186,7 +184,6 @@ export function clearFriendSession() {
   localStorage.removeItem("friendCode");
   localStorage.removeItem("friendEmail");
   localStorage.removeItem(FRIEND_SESSION_KEY);
-  sessionStorage.removeItem(ADMIN_TOKEN_KEY);
 }
 
 export async function loadPoolStats(): Promise<PoolStats> {
@@ -222,32 +219,19 @@ export async function loadModelCatalog(personal = false): Promise<ModelCatalog> 
   return { models: catalog.models ?? [] };
 }
 
-export async function unlockOperator(token: string): Promise<AdminAccount[]> {
-  const accounts = await decode<AdminAccount[]>(await fetch("/admin/accounts", {
-    headers: { "X-Admin-Token": token },
-    cache: "no-store",
-  }));
-  sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
-  return accounts;
-}
-
-export function lockOperator() {
-  sessionStorage.removeItem(ADMIN_TOKEN_KEY);
-}
-
 export async function loadAdminAccounts(): Promise<AdminAccount[]> {
-  const token = storedAdminToken();
-  if (!token) throw new Error("Operator controls are locked");
-  return decode(await fetch("/admin/accounts", { headers: { "X-Admin-Token": token }, cache: "no-store" }));
+  return decode(await fetch("/admin/accounts", { credentials: "same-origin", cache: "no-store" }));
 }
 
-export async function mutateAccount(accountID: string, action: "enable" | "disable" | "resurrect" | "refresh") {
-  const token = storedAdminToken();
-  if (!token) throw new Error("Operator controls are locked");
-  return decode<Record<string, unknown>>(await fetch(`/admin/accounts/${encodeURIComponent(accountID)}/${action}`, {
-    method: "POST",
-    headers: { "X-Admin-Token": token },
-  }));
+async function accountPost(path: string) {
+  const response = await fetch(path, {
+    method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken() },
+  });
+  if (!response.ok) await decode(response);
+}
+
+export function mutateAccount(accountID: string, action: "enable" | "disable" | "resurrect" | "refresh") {
+  return accountPost(`/admin/accounts/${encodeURIComponent(accountID)}/${action}`);
 }
 
 export interface AccountContributionResult {
@@ -341,8 +325,5 @@ export async function exchangeAntigravityOAuth(sessionID: string, value: string,
 }
 
 export async function reloadAccounts() {
-  const token = storedAdminToken();
-  if (!token) throw new Error("Operator controls are locked");
-  const response = await fetch("/admin/reload", { method: "POST", headers: { "X-Admin-Token": token } });
-  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  await accountPost("/admin/reload");
 }

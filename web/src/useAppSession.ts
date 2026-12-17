@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { loadAdminAccounts, storedAdminToken, lockOperator, passportJoin, loadPassportMe, exchangeLegacySession, storedFriendSession, clearFriendSession, passportLogout } from "./api";
-import type { PassportPrincipal, AdminAccount } from "./types";
+import { useCallback, useEffect, useState } from "react";
+import { passportJoin, loadPassportMe, exchangeLegacySession, storedFriendSession, clearFriendSession, passportLogout } from "./api";
+import type { PassportPrincipal } from "./types";
 import { allowedViews, updateURL, viewChanges, viewFromSearch, type View } from "./navigation";
 import { usePoolData } from "./usePoolData";
 
@@ -13,9 +13,6 @@ export function useAppSession() {
   const [joinError, setJoinError] = useState("");
   const data = usePoolData(passport, view);
   const { refresh } = data;
-  const [operatorToken, setOperatorToken] = useState(storedAdminToken());
-  const [adminAccounts, setAdminAccounts] = useState<AdminAccount[]>([]);
-  const adminLoadVersion = useRef(0);
 
   const goToView = useCallback((nextView: View, params: Record<string, string | null> = {}) => {
     if (nextView === view && !Object.keys(params).length) return;
@@ -25,6 +22,7 @@ export function useAppSession() {
   }, [view]);
 
   useEffect(() => {
+    sessionStorage.removeItem("operatorToken"); // Retire credentials cached by the old unlock dialog.
     const boot = async () => {
       const memberToken = window.location.pathname === "/recover" ? decodeURIComponent(window.location.hash.replace(/^#/, "")) : "";
       if (memberToken) {
@@ -103,48 +101,12 @@ export function useAppSession() {
     };
   }, [passport, view, refresh]);
 
-  useEffect(() => {
-    const version = ++adminLoadVersion.current;
-    if (!operatorToken) {
-      setAdminAccounts([]);
-      return;
-    }
-    loadAdminAccounts()
-      .then((accounts) => {
-        if (version === adminLoadVersion.current && storedAdminToken() === operatorToken) setAdminAccounts(accounts);
-      })
-      .catch(() => {
-        if (version !== adminLoadVersion.current) { return; }
-        lockOperator();
-        setOperatorToken("");
-        setAdminAccounts([]);
-      });
-    return () => { adminLoadVersion.current++; };
-  }, [operatorToken]);
-
   const signOut = async () => {
     if (passport) await passportLogout().catch(() => undefined);
-    adminLoadVersion.current++;
     clearFriendSession();
-    lockOperator();
-    setOperatorToken("");
-    setAdminAccounts([]);
     setPassport(null);
     data.clear();
     updateURL({ ...viewChanges("pulse"), view: null }, "replace");
   };
-  const lock = () => { adminLoadVersion.current++; lockOperator(); setOperatorToken(""); setAdminAccounts([]); };
-  const unlocked = (token: string, accounts: AdminAccount[]) => { setOperatorToken(token); setAdminAccounts(accounts); };
-  const accountsChanged = async () => {
-    const version = ++adminLoadVersion.current;
-    const token = operatorToken;
-    if (!token) {
-      await refresh();
-      return;
-    }
-    const [accounts] = await Promise.all([loadAdminAccounts(), refresh()]);
-    if (version === adminLoadVersion.current && storedAdminToken() === token) { setAdminAccounts(accounts); }
-  };
-
-  return { passport, setPassport, booting, view, setView, pendingJoin, setPendingJoin, recoveryToken, setRecoveryToken, joinError, setJoinError, goToView, signOut, operatorToken, adminAccounts, lock, unlocked, accountsChanged, ...data };
+  return { passport, setPassport, booting, view, setView, pendingJoin, setPendingJoin, recoveryToken, setRecoveryToken, joinError, setJoinError, goToView, signOut, ...data };
 }

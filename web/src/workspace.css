@@ -228,10 +228,6 @@
 .inspector-reset-credits { font-family: var(--ui); }
 .account-inspector .quota-limit { margin-top: 14px; font-family: var(--ui); gap: 4px; }
 .account-inspector .quota-limit :is(b, small, em) { font-size: 13px; }
-.account-inspector .locked-inspector { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--rule); min-height: 0; align-items: start; text-align: left; }
-.account-inspector .locked-inspector b { color: var(--ink); font: 540 14px var(--ui); }
-.account-inspector .locked-inspector p { max-width: none; }
-.account-inspector .locked-inspector button { font-size: 13px; }
 .account-row:not(.account-head):hover, .account-row.selected { background: var(--console-2); box-shadow: none; }
 .account-row.selected { box-shadow: inset 2px 0 var(--gold); }
 .inspector-reset-credits > div { font-size: 13px; padding-block: 2px; }
