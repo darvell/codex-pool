@@ -651,6 +651,17 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	var retryAccount *Account
 	firstByteFailedOver := false
 
+	// Only before committing output. Unlike overload, a seat quota never
+	// permits another attempt on the same account.
+	retryQuota := func(acc *Account, header http.Header, body []byte, attempt int) bool {
+		acc.holdCodexQuota(header, body)
+		if imageGenerationRequest || cyberAccessRetry || hasPreviousResponseID(bodyBytes) || attempt >= attempts {
+			return false
+		}
+		retryAccount = h.pool.candidateForTier(conversationID, exclude, accountType, requiredPlan, originIP, requestedModel, requestedTier)
+		return retryAccount != nil
+	}
+
 	// A first shed retries on the same account or moves, as the overload
 	// policy decides. A repeat shed always moves and cools the account down.
 	retryOverload := func(acc *Account, header http.Header, body []byte) bool {
@@ -919,7 +930,11 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 
 			switch errClass {
 			case ErrorClassRateLimit:
-				h.applyRateLimitResponse(acc, resp.Header, errBody)
+				if nativeCodex && codexSeatQuota(errBody) {
+					acc.holdCodexQuota(resp.Header, errBody)
+				} else {
+					h.applyRateLimitResponse(acc, resp.Header, errBody)
+				}
 				acc.mu.Lock()
 				acc.Penalty += 0.2
 				acc.mu.Unlock()
@@ -1041,7 +1056,12 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			}
 			var shed []byte
 			resp.Body, shed = stageCodexSSE(resp.Body)
-			if shed != nil {
+			if shed != nil && codexSeatQuota(shed) {
+				if retryQuota(acc, resp.Header, shed, attempt) {
+					resp.Body.Close()
+					continue
+				}
+			} else if shed != nil {
 				streamShed = true
 				acc.observeHealth(healthFailure, 0)
 				if serverOverloadRetries < maxOverloadRetries {
@@ -1124,6 +1144,12 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			// client yet, so recover exactly like a pre-stream overload.
 			if bufWriter.status == "completed" {
 				acc.completedCodexTurn(attemptStart)
+			}
+			if bufWriter.status == "failed" {
+				failure := mustJSON(bufWriter.failure)
+				if codexSeatQuota(failure) && retryQuota(acc, resp.Header, failure, attempt) {
+					continue
+				}
 			}
 			if bufWriter.overloaded {
 				acc.observeHealth(healthFailure, 0)

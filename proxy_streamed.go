@@ -213,9 +213,28 @@ retryAccount:
 			return
 		}
 	}
-	if spooled != nil && r.GetBody != nil && resp.StatusCode == http.StatusBadRequest && requestedModel == astraSlug {
-		prefix, readErr := readBodyPrefix(resp.Body, 2048)
-		if readErr == nil && astraPersistentRejected(requestedModel, bodyForInspection(nil, prefix)) {
+	var idleReader *idleTimeoutReader
+	quotaRejected, persistentRejected := false, false
+	if accountType == AccountTypeCodex && spooled != nil && r.GetBody != nil {
+		var failure []byte
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusBadRequest && requestedModel == astraSlug):
+			prefix, _ := readBodyPrefix(resp.Body, 2048)
+			resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
+			failure = bodyForInspection(nil, prefix)
+			persistentRejected = resp.StatusCode == http.StatusBadRequest && astraPersistentRejected(requestedModel, failure)
+		case resp.StatusCode == http.StatusOK && strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream"):
+			if h.cfg.streamIdleTimeout > 0 {
+				idleReader = newIdleTimeoutReader(resp.Body, h.cfg.streamIdleTimeout, cancel)
+				resp.Body = idleReader
+			}
+			resp.Body, failure = stageCodexSSE(resp.Body)
+		}
+		quotaRejected = len(failure) > 0 && codexSeatQuota(failure)
+		if quotaRejected {
+			acc.holdCodexQuota(resp.Header, failure)
+		}
+		if (persistentRejected || quotaRejected) && !spooled.hasPreviousResponseID {
 			if exclude == nil {
 				exclude = make(map[string]bool)
 			}
@@ -228,7 +247,6 @@ retryAccount:
 				goto retryAccount
 			}
 		}
-		resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
 	}
 	defer resp.Body.Close()
 
@@ -249,7 +267,7 @@ retryAccount:
 		log.Printf("[%s] request body sample (%d bytes): %s", reqID, reqSample.Len(), safeText(reqSample.Bytes()))
 	}
 
-	if resp.StatusCode == http.StatusTooManyRequests {
+	if resp.StatusCode == http.StatusTooManyRequests && !quotaRejected {
 		h.applyRateLimit(acc, resp.Header)
 		acc.mu.Lock()
 		acc.Penalty += 0.2
@@ -438,8 +456,7 @@ retryAccount:
 		writer = newUsageStream(writer, usageCallback, func(usage RequestUsage) { h.recordUsage(acc, usage) })
 	}
 
-	var idleReader *idleTimeoutReader
-	if isSSE && h.cfg.streamIdleTimeout > 0 {
+	if idleReader == nil && isSSE && h.cfg.streamIdleTimeout > 0 {
 		idleReader = newIdleTimeoutReader(resp.Body, h.cfg.streamIdleTimeout, cancel)
 		resp.Body = idleReader
 	}

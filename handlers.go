@@ -616,12 +616,7 @@ func (h *proxyHandler) handleAggregatedUsage(w http.ResponseWriter, reqID string
 	codexSnap := h.pool.timeWeightedUsageByType(AccountTypeCodex)
 	codexSlots := codexUsageSlotsFromSnapshot(codexSnap)
 	poolStats := h.pool.getPoolStats()
-	codexHealthy := 0
-	codexWeeklyUsed := 0.0
-	if poolStats.Providers != nil && poolStats.Providers.Codex != nil {
-		codexHealthy = poolStats.Providers.Codex.HealthyCount
-		codexWeeklyUsed = poolStats.Providers.Codex.Weekly.AvgUsedPct / 100.0
-	}
+	allowed, limitReached := h.pool.codexQuotaStatus(now)
 
 	resp := map[string]any{
 		"plan_type": "pool", // Indicate this is a pool, not a single account
@@ -629,8 +624,8 @@ func (h *proxyHandler) handleAggregatedUsage(w http.ResponseWriter, reqID string
 			"available_count": 0,
 		},
 		"rate_limit": map[string]any{
-			"allowed":          codexHealthy > 0,
-			"limit_reached":    codexWeeklyUsed > 0.9,
+			"allowed":          allowed,
+			"limit_reached":    limitReached,
 			"primary_window":   codexUsageWindowResponse(codexSlots.Primary, now),
 			"secondary_window": codexUsageWindowResponse(codexSlots.Secondary, now),
 		},

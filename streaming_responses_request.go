@@ -499,6 +499,9 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 		case "instructions":
 			instructions = true
 			x = writeField(key, func() error { return lex.copyValue(bw) })
+		case "previous_response_id":
+			res.hasPreviousResponseID = true
+			x = writeField(key, func() error { return lex.copyValue(bw) })
 		case "model":
 			model, z := lex.readControlString()
 			x = z

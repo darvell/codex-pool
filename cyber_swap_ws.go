@@ -290,14 +290,14 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 }
 
 type codexRelayTurn struct {
-	request            []byte
-	model              string
-	conversationID     string
-	account            *Account
-	responseID         string
-	outputStarted      bool
-	overloadRetries    int
-	persistentRejected map[string]bool
+	request         []byte
+	model           string
+	conversationID  string
+	account         *Account
+	responseID      string
+	outputStarted   bool
+	overloadRetries int
+	rejectedSeats   map[string]bool
 
 	// inputItems is the turn's normalized input sequence; hasPrevID records
 	// whether the client anchored this turn to a prior response. The replay
@@ -392,13 +392,13 @@ func (s *codexRelayState) run() (int, error) {
 			}
 			continue
 		}
-		var persistent *persistentRetry
-		if errors.As(err, &persistent) {
-			if retryErr := s.replaceTurnUpstream(persistent.next, persistent.turn, "astra_persistent"); retryErr != nil {
+		var retry *seatRetry
+		if errors.As(err, &retry) {
+			if retryErr := s.replaceTurnUpstream(retry.next, retry.turn, retry.reason); retryErr != nil {
 				if status, done := s.surfaceRelayErr(retryErr); done {
 					return status, retryErr
 				}
-				s.writeClientFrame(persistent.frame)
+				s.writeClientFrame(retry.frame)
 				return 101, retryErr
 			}
 			continue
@@ -715,18 +715,28 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 			s.serveTurn(turn)
 		}
 	}
-	// Bare validation errors precede response.created and have no response ID.
-	if len(s.turns) == 1 && !s.turns[0].outputStarted && s.activeAccount != nil && s.contextEnabled() && codexEventType(data) == "error" && astraPersistentRejected(s.turns[0].model, data) {
-		turn = s.turns[0]
-		if turn.persistentRejected == nil {
-			turn.persistentRejected = make(map[string]bool)
+	// A quota rejection belongs to the serving seat, not the whole pool.
+	// Bare errors can precede response.created and have no response ID.
+	if s.activeAccount != nil && isCodexErrorEvent("", data) {
+		reason := ""
+		if codexSeatQuota(data) {
+			s.activeAccount.holdCodexQuota(nil, data)
+			reason = "usage_limit"
+		} else if len(s.turns) == 1 && s.contextEnabled() && codexEventType(data) == "error" && astraPersistentRejected(s.turns[0].model, data) {
+			reason = "astra_persistent"
 		}
-		turn.persistentRejected[s.activeAccount.ID] = true
-		if next := s.h.pool.candidateForTier(turn.conversationID, turn.persistentRejected, AccountTypeCodex, s.opts.RequiredPlan, s.opts.ClientIP, turn.model, serviceTierFromJSON(turn.request)); next != nil {
-			return []byte{}, &persistentRetry{turn: turn, next: next, frame: data}
+		if reason != "" && len(s.turns) == 1 && !s.turns[0].outputStarted {
+			turn = s.turns[0]
+			if turn.rejectedSeats == nil {
+				turn.rejectedSeats = make(map[string]bool)
+			}
+			turn.rejectedSeats[s.activeAccount.ID] = true
+			if next := s.h.pool.candidateForTier(turn.conversationID, turn.rejectedSeats, AccountTypeCodex, s.opts.RequiredPlan, s.opts.ClientIP, turn.model, serviceTierFromJSON(turn.request)); next != nil {
+				return []byte{}, &seatRetry{turn: turn, next: next, frame: data, reason: reason}
+			}
+			s.failTurn(turn, reason+"_unavailable")
+			return data, nil
 		}
-		s.failTurn(turn, "persistent_unavailable")
-		return data, nil
 	}
 	overloaded := isServerOverloadedError(data)
 	if overloaded {

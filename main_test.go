@@ -2610,3 +2610,25 @@ func mapToHeader(m map[string]string) http.Header {
 	}
 	return h
 }
+
+func TestHandleAggregatedUsageRequiresActualExhaustion(t *testing.T) {
+	full := &Account{ID: "full", Type: AccountTypeCodex, Usage: UsageSnapshot{SecondaryUsed: 1}}
+	peer := &Account{ID: "peer", Type: AccountTypeCodex, Usage: UsageSnapshot{SecondaryUsed: .94}}
+	h := &proxyHandler{cfg: &config{}, pool: newPoolState([]*Account{full, peer}, false)}
+	check := func(allowed, reached bool) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.handleAggregatedUsage(rec, "test")
+		var payload struct {
+			Limits map[string]any `json:"rate_limit"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || payload.Limits["allowed"] != allowed || payload.Limits["limit_reached"] != reached {
+			t.Fatalf("want allowed=%t reached=%t, got %s", allowed, reached, rec.Body.String())
+		}
+	}
+	check(true, false)
+	applyOverloadWait(peer, time.Minute)
+	check(false, false)
+	peer.Usage.SecondaryUsed = 1
+	check(false, true)
+}

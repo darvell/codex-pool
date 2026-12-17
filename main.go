@@ -295,6 +295,9 @@ func main() {
 		}
 		h.chatGPT.refresh = h.refreshAccountAfterAuthFailure
 	}
+	if err := h.restoreCodexQuotaHolds(time.Now()); err != nil {
+		log.Printf("warning: could not restore Codex quota holds: %v", err)
+	}
 	h.startUsagePoller()
 	// Quota-waste sampling is independent of request-derived quota intelligence;
 	// it records idle and unhealthy accounts from provider-owned snapshots.

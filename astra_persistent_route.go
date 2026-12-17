@@ -21,10 +21,11 @@ func astraPersistentRejected(model string, data []byte) bool {
 	return e.Error.Code == "unsupported_value" && e.Error.Param == "reasoning.effort" && strings.HasPrefix(e.Error.Message, "Unsupported value: 'disabled' is not supported with the '"+astraSlug+"' model.")
 }
 
-type persistentRetry struct {
-	turn  *codexRelayTurn
-	next  *Account
-	frame []byte
+type seatRetry struct {
+	reason string
+	turn   *codexRelayTurn
+	next   *Account
+	frame  []byte
 }
 
-func (e *persistentRetry) Error() string { return "Astra Persistent account mismatch" }
+func (e *seatRetry) Error() string { return "retry Codex seat: " + e.reason }

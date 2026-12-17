@@ -31,7 +31,7 @@ func stageCodexSSE(body io.ReadCloser) (io.ReadCloser, []byte) {
 		case "response.created", "response.in_progress", "keepalive":
 			continue
 		case "error", "response.failed":
-			if isServerOverloadedError(data) {
+			if isServerOverloadedError(data) || codexSeatQuota(data) {
 				return staged, data
 			}
 		}

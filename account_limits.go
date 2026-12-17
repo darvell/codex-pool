@@ -117,9 +117,11 @@ const (
 // Codex requests may finish after a pool reload. Keep only scheduling state
 // shared between generations of the same seat, never credentials or usage.
 type codexRouting struct {
-	credit   float64    // protected by poolState.mu
-	mu       sync.Mutex // protects recovery across old and new account locks
-	recovery overloadRecovery
+	credit        float64    // protected by poolState.mu
+	mu            sync.Mutex // protects recovery across old and new account locks
+	recovery      overloadRecovery
+	quotaUntil    time.Time
+	quotaObserved time.Time
 }
 
 // The caller holds Account.mu. Lock order: pool -> account -> routing.
@@ -136,7 +138,11 @@ func (a *Account) recoveryLocked() overloadRecovery {
 	}
 	a.routing.mu.Lock()
 	defer a.routing.mu.Unlock()
-	return a.routing.recovery
+	r := a.routing.recovery
+	if a.routing.quotaUntil.After(r.retryAt) {
+		r.retryAt = a.routing.quotaUntil
+	}
+	return r
 }
 
 func (a *Account) clearRecoveryLocked() {
@@ -146,6 +152,8 @@ func (a *Account) clearRecoveryLocked() {
 	a.routing.mu.Lock()
 	defer a.routing.mu.Unlock()
 	a.routing.recovery = overloadRecovery{}
+	a.routing.quotaUntil = time.Time{}
+	a.routing.quotaObserved = time.Time{}
 }
 
 type overloadRecovery struct {
@@ -247,7 +255,9 @@ func (a *Account) observeCodexStreamOutcome(started time.Time, obj map[string]an
 	case "response.completed", "response.done":
 		a.completedCodexTurn(started)
 	case "error", "response.failed":
-		if isServerOverloadedError(data) {
+		if codexSeatQuota(data) {
+			a.holdCodexQuota(headers, data)
+		} else if isServerOverloadedError(data) {
 			hint, _ := overloadRetryHint(headers, data)
 			applyOverloadWait(a, hint)
 		}

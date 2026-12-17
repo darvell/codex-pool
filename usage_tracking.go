@@ -468,6 +468,13 @@ func (h *proxyHandler) fetchCodexUsage(now time.Time, a *Account) error {
 	log.Printf("usage fetch %s: 5hr=%.1f%% weekly=%.1f%%", a.ID, usagePrimaryUsed(whamSnap)*100, usageSecondaryUsed(whamSnap)*100)
 	a.mu.Lock()
 	a.Usage = mergeUsage(a.Usage, whamSnap)
+	if allowed, _ := firstMap(payload, "rate_limit")["allowed"].(bool); allowed && !accountUsageExhaustedLocked(a) && a.routing != nil {
+		a.routing.mu.Lock()
+		if !a.routing.quotaObserved.After(now) {
+			a.routing.quotaUntil = time.Time{}
+		}
+		a.routing.mu.Unlock()
+	}
 	a.mu.Unlock()
 	// A successful authenticated WHAM response is provider-authoritative
 	// evidence that stale dead state is wrong.

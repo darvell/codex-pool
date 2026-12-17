@@ -183,3 +183,53 @@ func TestQuotaWasteCandidatesRedistributeCompatibleSeats(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexQuotaStartup(t *testing.T) {
+	store, err := newAnalyticsStore(filepath.Join(t.TempDir(), "analytics.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	a := &Account{ID: "old", Type: AccountTypeCodex, AccountID: "workspace", ChatGPTUserID: "user", PlanType: "pro"}
+	b := &Account{ID: "spare", Type: AccountTypeCodex, AccountID: "workspace", ChatGPTUserID: "other", PlanType: "pro"}
+	h := &proxyHandler{cfg: &config{usageRefresh: 5 * time.Minute}, analyticsStore: store, pool: newPoolState([]*Account{a, b}, false)}
+	record := func(at time.Time, used float64) {
+		a.Usage = UsageSnapshot{RetrievedAt: at, SecondaryUsed: used, SecondaryResetAt: now.Add(time.Hour), secondarySet: true, Source: "wham"}
+		if err := h.recordQuotaWasteSnapshot(at); err != nil {
+			t.Fatal(err)
+		}
+		a.Usage = UsageSnapshot{}
+	}
+	record(now.Add(-time.Minute), 1)
+	restore := func() {
+		if err := h.restoreCodexQuotaHolds(now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.ChatGPTUserID = "replacement"
+	restore()
+	if quotaHeld(a) {
+		t.Fatal("carried over another user's quota")
+	}
+	a.ChatGPTUserID = "user"
+	restore()
+	if !quotaHeld(a) || quotaHeld(b) || !a.Usage.RetrievedAt.IsZero() {
+		t.Fatal("expected temporary hold only on exhausted seat")
+	}
+	if got := h.pool.candidate("", nil, AccountTypeCodex, "pro", ""); got != b {
+		t.Fatal("routed to exhausted seat at startup")
+	}
+	a.mu.Lock()
+	held := accountCoolingDownLocked(a, now.Add(6*time.Minute))
+	a.mu.Unlock()
+	if held {
+		t.Fatal("temporary hold outlived next poll")
+	}
+	h.pool.clearRateLimits()
+	record(now.Add(-time.Second), 0)
+	restore()
+	if quotaHeld(a) {
+		t.Fatal("ignored newer reset")
+	}
+}

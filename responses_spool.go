@@ -10,6 +10,7 @@ type streamedResponsesRequest struct {
 	Model                   string
 	ServiceTier             string
 	ClientWantsNonStreaming bool
+	hasPreviousResponseID   bool
 	contextMetadata         map[string]any
 }
 
