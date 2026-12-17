@@ -418,7 +418,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					r.ContentLength = int64(len(bodyBytes))
 					r.Header.Del("Content-Length")
 				}
-				log.Printf("[%s] effort cap: %s -> %s (user=%s origin=%s model=%s)", reqID, previous, limit, userID, originID, requestedModel)
+				if shouldLogEffortCap(previous, limit) {
+					log.Printf("[%s] effort cap: %s -> %s (user=%s origin=%s model=%s)", reqID, previous, limit, userID, originID, requestedModel)
+				}
 			}
 		}
 	}

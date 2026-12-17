@@ -144,8 +144,12 @@ func translateChatCompletionsToResponses(body []byte) ([]byte, error) {
 	// temperature/top_p are intentionally not forwarded. The ChatGPT Codex
 	// backend rejects those OpenAI API fields instead of ignoring them.
 	sanitizeCodexResponsesParams(out)
-	if effort, _ := req["reasoning_effort"].(string); strings.EqualFold(strings.TrimSpace(effort), "auto") {
-		out["reasoning"] = map[string]any{"effort": "medium"}
+	if effort, ok := req["reasoning_effort"].(string); ok {
+		model, _ := out["model"].(string)
+		reasoning := map[string]any{"effort": effort}
+		if _, changed := resolveCodexEffort(reasoning, model, ""); changed {
+			out["reasoning"] = reasoning
+		}
 	}
 
 	// tools/functions -> Responses tools

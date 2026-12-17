@@ -685,7 +685,7 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 				}
 				reasoning["effort"] = updatedEffort
 			}
-			resolveCodexEffort(reasoning, opts.effortLimit)
+			resolveCodexEffort(reasoning, res.Model, opts.effortLimit)
 			encoded, marshalErr := json.Marshal(reasoningValue)
 			if marshalErr != nil {
 				return nil, marshalErr

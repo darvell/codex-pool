@@ -1302,7 +1302,7 @@ func applyEffortCapToJSONFrame(h *proxyHandler, reqID, userID, clientIP string, 
 	if !changed {
 		return data
 	}
-	if previous != "auto" {
+	if shouldLogEffortCap(previous, limit) {
 		log.Printf("[%s] ws effort cap: %s -> %s (user=%s ip=%s)", reqID, previous, limit, userID, clientIP)
 	}
 	return capped
