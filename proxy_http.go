@@ -713,7 +713,18 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	imageFanoutChild := r.Header.Get("X-Codex-Pool-Image-Fanout") != ""
 	imageFanoutIndex, _ := strconv.Atoi(r.Header.Get("X-Codex-Pool-Image-Fanout-Index"))
 
+	// A streamed attempt is still occupying the seat after its headers arrive.
+	var serving *Account
+	releaseAttempt := func() {
+		if serving != nil {
+			serving.changeInflight(-1)
+			atomic.AddInt64(&h.inflight, -1)
+			serving = nil
+		}
+	}
+	defer releaseAttempt()
 	for attempt := 1; attempt <= attempts; attempt++ {
+		releaseAttempt()
 		acc := retryAccount
 		retryAccount = nil
 		candidateExclude := h.pool.tierExclusions(exclude, accountType, requestedModel, requestedTier)
@@ -784,7 +795,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		}
 		exclude[acc.ID] = true
 
-		atomic.AddInt64(&acc.Inflight, 1)
+		acc.changeInflight(1)
 		atomic.AddInt64(&h.inflight, 1)
 
 		prelude.startWait()
@@ -793,8 +804,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		firstResponseLatency := time.Since(attemptStart)
 		prelude.stopWait()
 
-		atomic.AddInt64(&acc.Inflight, -1)
-		atomic.AddInt64(&h.inflight, -1)
+		serving = acc
 
 		if err != nil {
 			if !isContextError(err) {

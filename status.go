@@ -148,7 +148,7 @@ func (h *proxyHandler) serveStatusPage(w http.ResponseWriter, r *http.Request) {
 			EffectiveSecondary: effectiveSecondary * 100,
 			Score:              scoreBreakdown.Score,
 			ScoreTooltip:       scoreTooltipFromBreakdownLocked(a, now, scoreBreakdown),
-			Inflight:           a.Inflight,
+			Inflight:           a.liveInflightLocked(),
 			TotalTokens:        a.Totals.TotalBillableTokens,
 		}
 

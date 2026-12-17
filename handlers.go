@@ -10,7 +10,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -90,7 +89,7 @@ func (h *proxyHandler) serveAccounts(w http.ResponseWriter, sanitized ...bool) {
 			VerificationURL:         verificationURL,
 			HealthError:             healthError,
 			CyberAccess:             cyberAccess,
-			Inflight:                atomic.LoadInt64(&a.Inflight),
+			Inflight:                a.liveInflight(),
 			ExpiresAt:               expiresAt,
 			LastRefresh:             lastRefresh,
 			Penalty:                 penalty,
@@ -200,9 +199,9 @@ func preserveUsageSnapshots(current, loaded []*Account) {
 		resetCreditsAvailable := previous.ResetCreditsAvailable
 		resetCreditsRetrievedAt := previous.ResetCreditsRetrievedAt
 		limitedUntil := previous.RateLimitUntil
-		health := previous.health
+		health := previous.healthSnapshotLocked()
 		nativeCatalog := previous.codexCatalog
-		penalty := previous.Penalty
+		penalty, lastPenalty := previous.Penalty, previous.LastPenalty
 		previous.mu.Unlock()
 		account.mu.Lock()
 		account.Usage = mergeUsage(account.Usage, usage)
@@ -217,6 +216,7 @@ func preserveUsageSnapshots(current, loaded []*Account) {
 		account.codexCatalog = nativeCatalog
 		if penalty > account.Penalty {
 			account.Penalty = penalty
+			account.LastPenalty = lastPenalty
 		}
 		account.mu.Unlock()
 	}

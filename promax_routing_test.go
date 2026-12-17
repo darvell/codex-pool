@@ -125,7 +125,7 @@ func TestProMaxGetsWeightedLoadAwareShare(t *testing.T) {
 	}
 
 	// A busy Pro Max sheds new work to the idle account.
-	max.Inflight = 5
+	max.changeInflight(5)
 	if maxN, proN := count(); proN <= maxN {
 		t.Fatalf("busy split max=%d pro=%d, want new work moved to the idle account", maxN, proN)
 	}

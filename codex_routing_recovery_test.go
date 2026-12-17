@@ -174,3 +174,43 @@ func TestCodexRoutingReloadPins(t *testing.T) {
 		t.Fatal("replacement user inherited a conversation pin")
 	}
 }
+
+func TestCodexRoutingLiveLoadReload(t *testing.T) {
+	a, b := contextTestAccount("a", "u1"), contextTestAccount("b", "u2")
+	a.ChatGPTUserID = "u1"
+	b.ChatGPTUserID = "u2"
+	p := newPoolState([]*Account{a, b}, false)
+	h := &proxyHandler{pool: p, cfg: &config{}}
+	a.changeInflight(8)
+	reloadRoutingPool(t, p)
+	reloadRoutingPool(t, p)
+	current := p.accountByID("a")
+	if current.liveInflight() != 8 {
+		t.Fatal("lost reservations")
+	}
+	n := 0
+	for range 100 {
+		if p.candidate("", nil, AccountTypeCodex, "pro", "") == current {
+			n++
+		}
+	}
+	if n != 10 {
+		t.Fatalf("busy account got %d/100", n)
+	}
+	a.changeInflight(-8)
+	a.observeHealth(healthFailure, 0)
+	h.recordUsage(a, RequestUsage{InputTokens: 100, Timestamp: time.Now()})
+	if current.liveInflight() != 0 || current.Totals.TotalInputTokens != 100 || healthFactorLocked(current, time.Now()) >= 1 {
+		t.Fatal("lost late result")
+	}
+	replacement := &Account{ID: a.ID, Type: AccountTypeCodex, AccountID: a.AccountID, ChatGPTUserID: "other"}
+	preserveUsageSnapshots(p.allAccounts(), []*Account{replacement})
+	if err := p.replaceWithAntigravityRegistry([]*Account{replacement}); err != nil {
+		t.Fatal(err)
+	}
+	a.changeInflight(1)
+	defer a.changeInflight(-1)
+	if p.currentCodexSeat(a) != nil || replacement.liveInflight() != 0 {
+		t.Fatal("replacement inherited live connection")
+	}
+}

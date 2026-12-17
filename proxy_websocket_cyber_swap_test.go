@@ -1109,7 +1109,7 @@ func waitForZeroInflight(t *testing.T, h *proxyHandler, accts []*Account) {
 	for time.Now().Before(deadline) {
 		ok := atomic.LoadInt64(&h.inflight) == 0
 		for _, a := range accts {
-			if atomic.LoadInt64(&a.Inflight) != 0 {
+			if a.liveInflight() != 0 {
 				ok = false
 			}
 		}
@@ -1119,7 +1119,7 @@ func waitForZeroInflight(t *testing.T, h *proxyHandler, accts []*Account) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	for _, a := range accts {
-		if got := atomic.LoadInt64(&a.Inflight); got != 0 {
+		if got := a.liveInflight(); got != 0 {
 			t.Errorf("account %s inflight = %d, want 0", a.ID, got)
 		}
 	}

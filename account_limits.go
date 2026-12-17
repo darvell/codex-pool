@@ -117,6 +117,8 @@ const (
 // Codex requests may finish after a pool reload. Keep only scheduling state
 // shared between generations of the same seat, never credentials or usage.
 type codexRouting struct {
+	inflight      int64
+	health        accountHealth
 	credit        float64    // protected by poolState.mu
 	mu            sync.Mutex // protects recovery across old and new account locks
 	recovery      overloadRecovery
@@ -127,7 +129,7 @@ type codexRouting struct {
 // The caller holds Account.mu. Lock order: pool -> account -> routing.
 func (a *Account) routingLocked() *codexRouting {
 	if a.routing == nil {
-		a.routing = &codexRouting{}
+		a.routing = &codexRouting{health: a.health}
 	}
 	return a.routing
 }

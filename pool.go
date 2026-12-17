@@ -814,7 +814,7 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 			priority = overloadedAccount
 		}
 		a.mu.Unlock()
-		score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
+		score -= float64(a.liveInflight()) * 0.02
 		if best == nil || priority > bestPriority || (priority == bestPriority && score > bestScore) {
 			best = a
 			bestScore = score
@@ -1051,7 +1051,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			score := scoreAccountLocked(a, now)
 			a.mu.Unlock()
 			// Prefer less-loaded accounts
-			score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
+			score -= float64(a.liveInflight()) * 0.02
 			rateLimited = append(rateLimited, scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score})
 			if p.debug {
 				log.Printf("skipping account %s: rate limited until %s", a.ID, a.RateLimitUntil.Format(time.RFC3339))
@@ -1091,7 +1091,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		isOverloaded := recovery.until.After(now)
 		a.mu.Unlock()
 		// Prefer less-loaded accounts
-		score -= float64(atomic.LoadInt64(&a.Inflight)) * 0.02
+		score -= float64(a.liveInflight()) * 0.02
 		sa := scoredAccount{acc: a, tier: tier, secondaryPct: secondaryUsed, score: score, weight: weight, route: route, recovery: recovery}
 		if isOverloaded {
 			overloaded = append(overloaded, sa)
@@ -1159,7 +1159,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			weights := make([]float64, len(candidates))
 			var total float64
 			for i, candidate := range candidates {
-				load := max(0, float64(atomic.LoadInt64(&candidate.acc.Inflight)))
+				load := max(0, float64(candidate.acc.liveInflight()))
 				weights[i] = candidate.weight / ((1 + load) * float64(int(1)<<candidate.recovery.steps))
 				total += weights[i]
 			}
@@ -1255,7 +1255,7 @@ func (p *poolState) excludeInflightWhenIdleAvailable(accountType AccountType, ex
 
 	hasIdle := false
 	for _, account := range p.accounts {
-		if account != nil && account.Type == accountType && atomic.LoadInt64(&account.Inflight) == 0 {
+		if account != nil && account.Type == accountType && account.liveInflight() == 0 {
 			hasIdle = true
 			break
 		}
@@ -1264,7 +1264,7 @@ func (p *poolState) excludeInflightWhenIdleAvailable(accountType AccountType, ex
 		return
 	}
 	for _, account := range p.accounts {
-		if account != nil && account.Type == accountType && atomic.LoadInt64(&account.Inflight) > 0 {
+		if account != nil && account.Type == accountType && account.liveInflight() > 0 {
 			exclude[account.ID] = true
 		}
 	}
@@ -2615,4 +2615,53 @@ func (p *poolState) debugf(format string, args ...any) {
 		return
 	}
 	log.Printf(format, args...)
+}
+
+// A reloaded seat shares scheduling state, not its credentials. Both ends of
+// a reservation must use the same counter even when a reload intervenes.
+func (a *Account) liveCounterLocked() *int64 {
+	if a.Type == AccountTypeCodex {
+		return &a.routingLocked().inflight
+	}
+	return &a.Inflight
+}
+func (a *Account) liveInflightLocked() int64 { return atomic.LoadInt64(a.liveCounterLocked()) }
+func (a *Account) liveInflight() int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.liveInflightLocked()
+}
+func (a *Account) changeInflight(delta int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	atomic.AddInt64(a.liveCounterLocked(), delta)
+}
+
+func (a *Account) healthSnapshotLocked() accountHealth {
+	if a.Type != AccountTypeCodex || a.routing == nil {
+		return a.health
+	}
+	a.routing.mu.Lock()
+	defer a.routing.mu.Unlock()
+	return a.routing.health
+}
+
+// preserveUsageSnapshots shares this pointer only across a matching alias,
+// workspace and user. A reused filename is not sufficient.
+func (p *poolState) currentCodexSeat(a *Account) *Account {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	current := p.getLocked(a.ID)
+	if current == nil || current == a {
+		return current
+	}
+	a.mu.Lock()
+	route := a.routing
+	a.mu.Unlock()
+	current.mu.Lock()
+	defer current.mu.Unlock()
+	if route != nil && current.routing == route {
+		return current
+	}
+	return nil
 }

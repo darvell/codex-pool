@@ -295,6 +295,11 @@ func (h *proxyHandler) recordUsage(a *Account, ru RequestUsage) {
 	if a == nil {
 		return
 	}
+	if h.pool != nil && a.Type == AccountTypeCodex {
+		if current := h.pool.currentCodexSeat(a); current != nil {
+			a = current
+		}
+	}
 	a.mu.Lock()
 	if ru.PrimaryResetAt.IsZero() {
 		ru.PrimaryResetAt = a.Usage.PrimaryResetAt

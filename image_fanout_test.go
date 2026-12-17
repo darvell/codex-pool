@@ -8,7 +8,7 @@ import (
 func TestImageFanoutExcludesBusyAccountsWhenIdleCapacityExists(t *testing.T) {
 	busy := &Account{ID: "busy", Type: AccountTypeCodex}
 	idle := &Account{ID: "idle", Type: AccountTypeCodex}
-	atomic.StoreInt64(&busy.Inflight, 1)
+	busy.changeInflight(1)
 	pool := newPoolState([]*Account{busy, idle}, false)
 
 	exclude := map[string]bool{}
@@ -38,8 +38,8 @@ func TestImageFanoutCandidateRotatesAcrossAccounts(t *testing.T) {
 func TestImageFanoutAllowsBusyAccountsWhenAllCapacityIsBusy(t *testing.T) {
 	first := &Account{ID: "first", Type: AccountTypeCodex}
 	second := &Account{ID: "second", Type: AccountTypeCodex}
-	atomic.StoreInt64(&first.Inflight, 1)
-	atomic.StoreInt64(&second.Inflight, 1)
+	first.changeInflight(1)
+	second.changeInflight(1)
 	pool := newPoolState([]*Account{first, second}, false)
 
 	exclude := map[string]bool{}

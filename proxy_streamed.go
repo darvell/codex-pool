@@ -40,10 +40,10 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	atomic.AddInt64(&acc.Inflight, 1)
+	acc.changeInflight(1)
 	atomic.AddInt64(&h.inflight, 1)
 	defer func() {
-		atomic.AddInt64(&acc.Inflight, -1)
+		acc.changeInflight(-1)
 		atomic.AddInt64(&h.inflight, -1)
 	}()
 
@@ -241,9 +241,9 @@ retryAccount:
 			exclude[acc.ID] = true
 			if next := h.pool.candidateForTier(contextSession, exclude, accountType, requiredPlan, clientIP, requestedModel, requestedTier); next != nil {
 				resp.Body.Close()
-				atomic.AddInt64(&acc.Inflight, -1)
+				acc.changeInflight(-1)
 				acc = next
-				atomic.AddInt64(&acc.Inflight, 1)
+				acc.changeInflight(1)
 				goto retryAccount
 			}
 		}

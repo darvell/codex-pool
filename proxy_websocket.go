@@ -86,7 +86,7 @@ func (h *proxyHandler) proxyRequestWebSocket(
 		return
 	}
 
-	atomic.AddInt64(&acc.Inflight, 1)
+	acc.changeInflight(1)
 	atomic.AddInt64(&h.inflight, 1)
 	// inflightAcc tracks the account that currently owns the inflight
 	// credit. The codex websocket relay swaps it to a cyber-access
@@ -94,7 +94,7 @@ func (h *proxyHandler) proxyRequestWebSocket(
 	// so the deferred decrement still touches the right account.
 	inflightAcc := acc
 	defer func() {
-		atomic.AddInt64(&inflightAcc.Inflight, -1)
+		inflightAcc.changeInflight(-1)
 		atomic.AddInt64(&h.inflight, -1)
 	}()
 
@@ -196,8 +196,8 @@ func (h *proxyHandler) proxyRequestWebSocket(
 				if prev == next || next == nil {
 					return
 				}
-				atomic.AddInt64(&next.Inflight, 1)
-				atomic.AddInt64(&prev.Inflight, -1)
+				next.changeInflight(1)
+				prev.changeInflight(-1)
 				inflightAcc = next
 			},
 		})

@@ -60,6 +60,12 @@ func (a *Account) observeHealth(outcome healthOutcome, latency time.Duration) {
 	defer a.mu.Unlock()
 
 	h := &a.health
+	if a.Type == AccountTypeCodex {
+		route := a.routingLocked()
+		route.mu.Lock()
+		defer route.mu.Unlock()
+		h = &route.health
+	}
 	h.errorRate = h.decayedErrorRate(now)
 	sample := 0.0
 	if outcome == healthFailure {
@@ -100,8 +106,9 @@ func (h accountHealth) currentLatency(now time.Time) (time.Duration, bool) {
 // healthFactorLocked returns the multiplier, in (0, 1], that selection
 // applies to an account's score and routing weight. The caller holds a.mu.
 func healthFactorLocked(a *Account, now time.Time) float64 {
-	factor := math.Max(1-a.health.decayedErrorRate(now), minHealthErrorFactor)
-	if latency, ok := a.health.currentLatency(now); ok && latency > healthyLatency {
+	health := a.healthSnapshotLocked()
+	factor := math.Max(1-health.decayedErrorRate(now), minHealthErrorFactor)
+	if latency, ok := health.currentLatency(now); ok && latency > healthyLatency {
 		factor *= math.Max(float64(healthyLatency)/float64(latency), minHealthLatencyFactor)
 	}
 	return factor
@@ -111,6 +118,7 @@ func healthFactorLocked(a *Account, now time.Time) float64 {
 // leave this account. Moving loses the warm prompt cache, so only a clearly
 // failing or slow account sheds its pins. The caller holds a.mu.
 func healthEscapesStickyLocked(a *Account, now time.Time) bool {
-	latency, hasLatency := a.health.currentLatency(now)
-	return a.health.decayedErrorRate(now) > stickyEscapeErrorRate || (hasLatency && latency > stickyEscapeLatency)
+	health := a.healthSnapshotLocked()
+	latency, hasLatency := health.currentLatency(now)
+	return health.decayedErrorRate(now) > stickyEscapeErrorRate || (hasLatency && latency > stickyEscapeLatency)
 }
