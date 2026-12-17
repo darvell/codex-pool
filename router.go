@@ -430,6 +430,24 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/me/avatar":
 		h.handlePassportAvatarUpload(w, r)
 		return
+	case "/api/me/models":
+		noStore(w)
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if principal, _ := h.passport.authenticate(r); principal == nil {
+			respondJSONError(w, 401, "unauthorized")
+			return
+		}
+		// Setup is available to guests too. Do not include seat counts, upstream
+		// identifiers, remaining quotas or provider reset times in this projection.
+		models := poolModelsForClients(h.pool)
+		for i, m := range models {
+			models[i] = poolModelDescriptor{ID: m.ID, Name: m.Name, Provider: m.Provider, Protocol: m.Protocol, Protocols: m.Protocols, AvailableNow: m.AvailableNow, Aliases: m.Aliases, Stale: m.Stale}
+		}
+		respondJSON(w, map[string]any{"models": models})
+		return
 	case "/api/me/clients":
 		h.handlePassportClients(w, r)
 		return

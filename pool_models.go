@@ -190,7 +190,9 @@ func discoveredMetadataForPool(pool *poolState, accountType AccountType, model s
 	if pool == nil {
 		return DiscoveredModel{}, false
 	}
-	for _, account := range pool.allAccounts() {
+	pool.mu.RLock()
+	defer pool.mu.RUnlock()
+	for _, account := range pool.accounts {
 		if account.Type != accountType {
 			continue
 		}
@@ -218,7 +220,9 @@ func poolModelAvailability(pool *poolState, accountType AccountType, modelIDs ..
 	now := time.Now()
 	supportingAccounts := 0
 	availableAccounts := 0
-	for _, account := range pool.allAccounts() {
+	pool.mu.RLock()
+	defer pool.mu.RUnlock()
+	for _, account := range pool.accounts {
 		if account.Type != accountType {
 			continue
 		}
@@ -230,7 +234,7 @@ func poolModelAvailability(pool *poolState, accountType AccountType, modelIDs ..
 			}
 		}
 		supportingAccounts++
-		if accountAvailableForRoutingLocked(account, now) && !account.NeedsVerification {
+		if accountAvailableForRoutingLocked(account, now) && !account.NeedsVerification && !pool.chatGPTReservedLocked(account) {
 			availableAccounts++
 		}
 		account.mu.Unlock()

@@ -1,0 +1,669 @@
+:root {
+  --void: #101214;
+  --console: #15181b;
+  --console-2: #1b1f22;
+  --gunmetal: #24282d;
+  --graphite: #2b3036;
+  --rule: #31363b;
+  --rule-hot: #505862;
+  --ink: #f2f4f6;
+  --muted: #b0b8c1;
+  --faint: #939da7;
+  --gold: #f2ba61;
+  --gold-hot: #ffd18a;
+  --gold-dim: #c49757;
+  --success: #6dd6ac;
+  --danger: #ff928e;
+  --ui: system-ui, -apple-system, sans-serif;
+  font-family: var(--ui);
+}
+.command-rail,
+.signal-nav {
+  background: var(--console);
+}
+.signal-nav {
+  overflow-y: auto;
+}
+.nav-item,
+.nav-account span,
+.nav-account button,
+.nav-group h2,
+.rail-readouts button,
+.rail-readouts span,
+.command-brand-copy > span {
+  font: 500 14px var(--ui);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.nav-item {
+  border-radius: 6px;
+  padding: 0 12px;
+  margin: 2px 0;
+}
+.nav-item.active {
+  background: #342a1d;
+  box-shadow: none;
+}
+.nav-group h2 {
+  font-size: 12px;
+  margin: 8px 12px;
+}
+.command-brand-copy em {
+  display: none;
+}
+.command-brand {
+  gap: 6px;
+  padding-inline: 12px;
+}
+.command-mark {
+  width: 32px;
+}
+.command-brand-copy > span {
+  font-weight: 650;
+  font-size: 16px;
+}
+.rail-readouts > span {
+  font-size: 13px;
+}
+.signal-main :is(.view-title h1, .work-heading h1) {
+  font: 650 30px/1.25 var(--ui);
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  text-transform: none;
+  margin: 0;
+}
+.signal-main .view-title p,
+.account-note,
+.overview p,
+.connection p {
+  font: 14px/1.6 var(--ui);
+  color: var(--muted);
+}
+.work-heading,
+.work-actions,
+.overview-columns header,
+.shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.work-actions {
+  gap: 8px;
+  justify-content: flex-start;
+}
+.work-actions button,
+.work-select,
+.signal-main .account-title-actions button,
+.signal-main .account-filters button,
+.signal-main .account-filters input,
+.connection button,
+.connection select {
+  font: 500 14px var(--ui);
+  padding: 9px 13px;
+  min-height: 40px;
+  border: 1px solid var(--rule-hot);
+  background: var(--console);
+  border-radius: 7px;
+  color: var(--ink);
+  cursor: pointer;
+  max-width: 100%;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.work-actions .primary,
+.signal-main .account-title-actions .contribute-button,
+.signal-main .account-filters button.active,
+.connection button[aria-pressed="true"] {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #20180e;
+}
+.overview-totals {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 24px 14px;
+  padding: 24px 0;
+  border-block: 1px solid var(--rule);
+  margin: 26px 0 34px;
+}
+.overview-totals div {
+  display: grid;
+  gap: 6px;
+}
+.overview-totals span,
+.coverage.labels {
+  color: var(--muted);
+  font: 13px var(--ui);
+}
+.overview-totals b {
+  font: 600 30px var(--ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+.overview-totals small {
+  font: 400 18px var(--ui);
+  color: var(--muted);
+}
+.overview-columns {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  gap: clamp(28px, 4vw, 72px);
+}
+.overview-columns section {
+  min-width: 0;
+}
+.overview-columns header {
+  margin-bottom: 15px;
+}
+.overview-columns header:not(:first-child) {
+  margin: 36px 0 8px;
+}
+.overview-columns h2,
+.connection h2 {
+  font: 600 19px var(--ui);
+  letter-spacing: -0.02em;
+}
+.overview-columns header button,
+.model-route .use-model {
+  font: 500 14px var(--ui);
+  color: var(--gold-hot);
+  cursor: pointer;
+}
+.coverage,
+.issue,
+.shortcut {
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--rule);
+  padding: 14px 2px;
+  font: 14px var(--ui);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.overview-columns button:hover,
+.work-actions button:hover,
+.connection button:hover {
+  background-color: var(--gunmetal);
+  color: var(--ink);
+}
+.coverage {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1.25fr 1fr 65px 18px;
+  gap: 12px;
+}
+.coverage strong,
+.coverage-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.coverage.labels {
+  cursor: auto;
+  padding: 5px 2px 11px;
+}
+.coverage strong {
+  font-weight: 500;
+}
+.coverage i {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+}
+.coverage > span:nth-child(3) {
+  text-align: right;
+}
+.coverage-meter {
+  white-space: nowrap;
+}
+.coverage-meter meter {
+  width: 50%;
+  height: 12px;
+  min-width: 0;
+  accent-color: var(--success);
+}
+meter::-webkit-meter-bar {
+  background: var(--rule);
+  border: none;
+}
+meter::-webkit-meter-optimum-value {
+  background: var(--success);
+}
+.coverage span:last-child,
+.shortcut span {
+  color: var(--faint);
+}
+.issue {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+.issue strong {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.issue small,
+.account-row .route-note small,
+.account-row .account-identity small {
+  font: 13px/1.4 var(--ui);
+  color: var(--muted);
+}
+.issue small {
+  grid-column: 1/-1;
+}
+.health {
+  color: var(--gold-hot);
+  font: 550 13px var(--ui);
+}
+.health.healthy {
+  color: var(--success);
+}
+.health.dead,
+.health.verify {
+  color: var(--danger);
+}
+.health.disabled,
+.health.reserved {
+  color: var(--muted);
+}
+.accounts-view .account-filters {
+  grid-template-columns: minmax(150px, 1fr) minmax(135px, 190px) auto;
+  gap: 12px;
+  margin: 12px 0;
+}
+.accounts-view .account-filters label span {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.accounts-view .account-filters label {
+  display: block;
+}
+.accounts-view .account-filters input {
+  cursor: text;
+}
+.accounts-view .account-filters button b {
+  color: inherit;
+}
+.accounts-view .account-row {
+  grid-template-columns: minmax(145px, 1fr) minmax(130px, 1fr) minmax(175px, 1.3fr) 82px 88px;
+  font: 14px var(--ui);
+  min-height: 68px;
+  border-radius: 0;
+}
+.accounts-view .account-head {
+  min-height: 40px;
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.account-row .account-identity b {
+  font: 550 14px var(--ui);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.account-row .account-identity {
+  grid-template-columns: 17px minmax(0, 1fr);
+}
+.account-row .route-note {
+  display: grid;
+  gap: 4px;
+}
+.account-row .reset-window.compact :is(b, small, strong) {
+  font: 13px var(--ui);
+}
+.account-row .reset-window.compact strong {
+  color: var(--ink);
+}
+.account-row .reset-window.compact {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.accounts-view .account-inspector {
+  background: var(--console);
+  overflow: auto;
+}
+.account-note {
+  padding-block: 8px;
+}
+.accounts-view .accounts-layout.inspecting {
+  grid-template-columns: minmax(0, 1fr) 335px;
+}
+.account-inspector details {
+  margin: 12px 0;
+}
+.account-inspector summary {
+  cursor: pointer;
+  color: var(--gold);
+}
+.insight-tabs {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.insight-tabs button {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+}
+.insight-tabs button > b {
+  align-self: center;
+  font: 600 14px system-ui, sans-serif;
+  letter-spacing: normal;
+}
+.flow-row, .routing-calls {
+  font-family: system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.flow-row > span b, .routing-calls span b, .routing-calls p {
+  font-size: 13px;
+}
+.flow-head > span:first-child {
+  display: block;
+}
+.flow-row > span:nth-child(4) {
+  padding-inline: 3px;
+}
+.flow-head, .flow-row > span small, .routing-calls span small {
+  font-size: 11px;
+}
+@media (max-width: 1220px) {
+  .accounts-view .inspecting .account-row {
+    grid-template-columns: minmax(115px, 1fr) 1fr;
+  }
+  .accounts-view .inspecting .account-row > :nth-child(n + 3) {
+    display: none;
+  }
+  .coverage-meter meter {
+    display: none;
+  }
+  .coverage {
+    grid-template-columns: 1.4fr 1fr 60px 14px;
+  }
+  .accounts-view .account-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .accounts-view .account-filters > div {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 980px) {
+  .overview-columns {
+    grid-template-columns: 1fr;
+  }
+  .overview-columns section:last-child {
+    order: -1;
+  }
+  .overview-columns .shortcut,
+  .overview-columns header:not(:first-child) {
+    display: none;
+  }
+  .insight-tabs {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .accounts-view .account-row {
+    grid-template-columns: 1fr 1fr 1.3fr;
+  }
+  .accounts-view .account-row > :nth-child(n + 4) {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .overview-totals {
+    grid-template-columns: 1fr 1fr;
+  }
+  .work-actions button {
+    font-size: 13px;
+    padding: 9px;
+  }
+  .work-actions {
+    gap: 6px;
+  }
+  .overview-totals b {
+    font-size: 25px;
+  }
+  .accounts-view .accounts-layout.inspecting {
+    display: block;
+  }
+  .accounts-view .account-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .accounts-view .account-row .account-windows {
+    grid-column: 1/-1;
+  }
+  .accounts-view .account-row > :nth-child(n + 4) {
+    display: block;
+  }
+  .accounts-view .account-row .account-identity {
+    grid-column: auto;
+  }
+  .accounts-view .account-row .account-identity small {
+    white-space: normal;
+  }
+  .accounts-view .account-filters {
+    grid-template-columns: 1fr;
+  }
+  .signal-main .account-filters button {
+    padding-inline: 6px;
+  }
+  .account-title-actions {
+    flex-wrap: wrap;
+  }
+  .coverage {
+    gap: 6px;
+    font-size: 13px;
+    grid-template-columns: 1.4fr 1fr 56px 14px;
+  }
+  .signal-nav {
+    overflow: visible;
+  }
+  .rail-readouts span {
+    font-size: 12px;
+  }
+  .rail-readouts > span {
+    display: none;
+  }
+}
+
+.catalog-filters,
+.recipe-pickers,
+.connection-info {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 24px 0;
+  color: var(--muted);
+  font: 14px var(--ui);
+}
+.catalog-filters > input {
+  min-width: 160px;
+  flex: 1;
+  padding: 11px 14px;
+  background: var(--console);
+  border: 1px solid var(--rule-hot);
+  color: var(--ink);
+}
+.catalog-filters input[type="checkbox"] {
+  accent-color: var(--gold);
+}
+.catalog-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px auto;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--rule);
+  font: 14px var(--ui);
+}
+.catalog-row strong {
+  font:
+    500 14px "IBM Plex Mono",
+    monospace;
+  overflow-wrap: anywhere;
+}
+.catalog-row small {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+  font: 13px/1.5 var(--ui);
+  overflow-wrap: anywhere;
+}
+.catalog-row .work-actions button:last-child {
+  color: var(--gold-hot);
+}
+.setup-page .setup-client-bar {
+  display: block;
+  padding: 22px 0;
+}
+.setup-page .setup-client-bar > div:first-child span,
+.setup-page .client-pill {
+  font: 500 14px var(--ui);
+}
+.setup-clients {
+  margin-top: 10px;
+}
+.setup-mode {
+  border-top: 1px solid var(--rule);
+  padding-top: 24px;
+}
+.recipe-pickers {
+  align-items: end;
+}
+.recipe-pickers label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 270px;
+}
+.recipe-pickers select {
+  width: 100%;
+  min-width: 0;
+}
+.connection h2 {
+  margin: 28px 0 8px;
+}
+.connection p {
+  margin-bottom: 12px;
+}
+.connection a,
+.connection summary {
+  color: var(--gold-hot);
+  font: 14px var(--ui);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.connection .manual-setup {
+  margin: 18px 0;
+}
+.connection .code-block {
+  background: #0b0e10;
+  border-radius: 8px;
+  min-height: 58px;
+}
+.connection .code-block pre {
+  font-size: 13px;
+}
+.connection-info > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.connection-info code {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.connection-info button {
+  min-height: 34px;
+  padding: 6px 10px;
+}
+.connection .copy-btn {
+  font-size: 13px;
+}
+.connection button:hover {
+  background: #31363b;
+  color: white;
+}
+.signal-main .contribution-dialog {
+  max-height: 90dvh;
+  overflow: auto;
+}
+.signal-main .contribution-providers button,
+.signal-main .contribution-field,
+.signal-main .pass-form label,
+.signal-main .pass-form input {
+  font: 14px var(--ui);
+}
+@media (max-width: 900px) {
+  .catalog-row {
+    grid-template-columns: 1fr auto;
+  }
+  .catalog-row .work-actions {
+    grid-column: 1/-1;
+  }
+  .catalog-row > span {
+    max-width: 120px;
+  }
+  .setup-page .work-actions button {
+    font-size: 13px;
+    padding: 8px;
+  }
+  .recipe-pickers {
+    gap: 12px;
+  }
+  .setup-page .tool-detail {
+    min-height: 0;
+  }
+  .catalog-filters {
+    gap: 10px;
+  }
+  .catalog-filters > input {
+    flex-basis: 100%;
+  }
+}
+
+.signal-main .contribution-dialog {
+  background: var(--console);
+  border-radius: 14px;
+}
+.contribution-providers span {
+  width: 100%;
+  color: var(--muted);
+  font: 13px var(--ui);
+}
+.signal-main .contribution-providers button {
+  flex: 0 1 auto;
+  padding-inline: 12px;
+  min-height: 38px;
+}
+.contribution-dialog h2 {
+  font: 600 22px var(--ui);
+}
+.contribution-dialog .oauth-launch {
+  font: 550 15px var(--ui);
+}
+.signal-main :is(.setup-page, .models-view, .passes-page) .view-title {
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+}
+.signal-main :is(.setup-page, .models-view, .passes-page) .view-title p {
+  max-width: 75ch;
+  margin: 0;
+}
+.account-identity b {
+  min-width: 0;
+}
+.account-row .account-identity small {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.signal-main .work-actions button:focus-visible {
+  outline-offset: 3px;
+}

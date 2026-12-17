@@ -76,7 +76,7 @@ const open = async (path = '/?view=mine', mode = 'signed-in') => {
     else if (url.pathname === '/api/console/analytics-health') body = { health: { state: 'CURRENT', outbox_depth: 0 }, accounting_gaps: [] };
     else if (url.pathname === '/api/pool/stats') body = stats;
     else if (url.pathname === '/api/pool/signal') body = { hourly: [], economics: [], origin_weekly: [] };
-    else if (url.pathname === '/api/pool/catalog') body = { models: [] };
+    else if (url.pathname === '/api/pool/catalog' || url.pathname === '/api/me/models') body = { models: [] };
     else { status = 503; body = { error: 'Request failed. Try again.' }; }
     await request.respond({ status, contentType: 'application/json', body: JSON.stringify(body) });
   });
@@ -230,7 +230,7 @@ try {
   });
   await check('pool account forms preserve credentials on failure', async () => {
     const { page, errors } = await open('/?view=accounts');
-    await clickText(page, 'button', 'Add pool account');
+    await clickText(page, 'button', '+ Add account');
     await clickText(page, '.contribution-providers button', 'Kimi');
     await page.type('.contribution-field input', 'fixture-provider-key');
     await page.click('.contribution-dialog .gold-button');

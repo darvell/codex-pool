@@ -223,6 +223,8 @@ type RequestUsage struct {
 
 // AccountUsage stores aggregates for an account with time windows.
 type AccountUsage struct {
+	ClassifiedReads      int64   `json:"classified_reads,omitempty"`
+	SeparateInput        int64   `json:"separate_input,omitempty"`
 	TotalInputTokens     int64   `json:"total_input_tokens"`
 	TotalCachedTokens    int64   `json:"total_cached_tokens"`
 	TotalOutputTokens    int64   `json:"total_output_tokens"`
@@ -264,11 +266,29 @@ type TokenCapacity struct {
 	ReasoningMultiplier float64 `json:"reasoning_multiplier,omitempty"` // How much reasoning costs vs input
 }
 
+// Keep raw provider counters intact for billing. Only exclusive formats
+// need the cache reads and writes added back to measure the full prompt.
+func (a *AccountUsage) addInput(u RequestUsage) {
+	a.TotalInputTokens += u.InputTokens
+	a.TotalCachedTokens += u.CachedInputTokens
+	a.ClassifiedReads += u.CachedInputTokens
+	if inputTokensExcludeCached(u) {
+		a.SeparateInput += u.CachedInputTokens + u.CacheCreationTokens
+	}
+}
+func (a AccountUsage) promptTokens(provider AccountType) int64 {
+	n := a.TotalInputTokens + a.SeparateInput
+	// Older aggregates lack mode and cache creation counters.
+	if inputTokensExcludeCached(RequestUsage{AccountType: provider}) {
+		n += a.TotalCachedTokens - a.ClassifiedReads
+	}
+	return n
+}
+
 // applyRequestUsage increments aggregate counters for the account.
 func (a *Account) applyRequestUsage(u RequestUsage) {
 	a.mu.Lock()
-	a.Totals.TotalInputTokens += u.InputTokens
-	a.Totals.TotalCachedTokens += u.CachedInputTokens
+	a.Totals.addInput(u)
 	a.Totals.TotalOutputTokens += u.OutputTokens
 	a.Totals.TotalReasoningTokens += u.ReasoningTokens
 	a.Totals.TotalBillableTokens += u.BillableTokens

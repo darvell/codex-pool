@@ -1,0 +1,114 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestDashboardAvailability(t *testing.T) {
+	a, b, c, d := contextTestAccount("a", "1"), contextTestAccount("b", "2"), contextTestAccount("c", "3"), contextTestAccount("d", "4")
+	h := &proxyHandler{pool: newPoolState([]*Account{a, b, c, d}, false), cfg: &config{}}
+	freezeForTest(a)
+	b.Disabled = true
+	h.pool.chatGPTReservations = map[string]chatGPTReservation{c.ID: {Alias: c.ID, Enabled: true}}
+	rec := httptest.NewRecorder()
+	h.handlePoolStats(rec, httptest.NewRequest("GET", "/api/pool/stats", nil))
+	var stats PoolStats
+	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]int{}
+	for _, row := range stats.Accounts {
+		states[row.Status]++
+		if row.Status == "frozen" && row.FrozenUntil == "" {
+			t.Fatal("missing expiry")
+		}
+	}
+	if stats.ActiveAccounts != 1 || states["frozen"] != 1 || states["disabled"] != 1 || states["reserved"] != 1 {
+		t.Fatal(states)
+	}
+	if _, n, _ := poolModelAvailability(h.pool, AccountTypeCodex); n != 1 {
+		t.Fatal(n)
+	}
+}
+func TestDashboardGuestCatalog(t *testing.T) {
+	t.Setenv("POOL_AUTH_ENCRYPTION_KEY", "test-passport-encryption-key")
+	store := testUsageStore(t)
+	p, err := newPassportStore(store.db, nil, passportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := addAuthorityPrincipal(t, p, "guest", PrincipalGuest)
+	h := &proxyHandler{cfg: &config{}, passport: p, pool: newPoolState([]*Account{contextTestAccount("a", "one")}, false), metrics: newMetrics()}
+	for _, s := range []authoritySession{{}, guest} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, authorityRequest("GET", "/api/me/models", s, ""))
+		if s.token == "" {
+			if rec.Code != 401 {
+				t.Fatal(rec.Code)
+			}
+			continue
+		}
+		var response struct {
+			Models []poolModelDescriptor `json:"models"`
+		}
+		if json.Unmarshal(rec.Body.Bytes(), &response) != nil || len(response.Models) == 0 {
+			t.Fatal(rec.Code)
+		}
+		for _, m := range response.Models {
+			if m.SupportingAccounts != 0 || m.AvailableAccounts != 0 || m.UpstreamID != "" || m.QuotaRemaining != nil {
+				t.Fatal(m.ID)
+			}
+		}
+	}
+}
+
+func TestDashboardPromptTotals(t *testing.T) {
+	store := testUsageStore(t)
+	a := &Account{ID: "mixed", Type: AccountTypeKimi}
+	for _, mode := range []string{"exclusive", "inclusive"} {
+		u := RequestUsage{AccountID: a.ID, AccountType: a.Type, Timestamp: time.Now(), RequestID: mode, InputTokenMode: mode, InputTokens: 10, CachedInputTokens: 8}
+		if mode == "exclusive" {
+			u.CacheCreationTokens = 2
+		}
+		a.applyRequestUsage(u)
+		if err := store.record(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, err := store.loadAccountUsage(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Totals.promptTokens(a.Type) != 30 || saved.promptTokens(a.Type) != 30 || saved.TotalInputTokens != 20 || saved.TotalCachedTokens != 16 {
+		t.Fatal(saved)
+	}
+	legacy := AccountUsage{TotalInputTokens: 100, TotalCachedTokens: 90}
+	if legacy.promptTokens(AccountTypeCodex) != 100 || legacy.promptTokens(AccountTypeClaude) != 190 {
+		t.Fatal("wrong historical cache convention")
+	}
+}
+
+func TestDashboardOperatorNames(t *testing.T) {
+	t.Setenv("POOL_AUTH_ENCRYPTION_KEY", "test-passport-encryption-key")
+	store := testUsageStore(t)
+	p, err := newPassportStore(store.db, nil, passportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &proxyHandler{cfg: &config{}, passport: p, pool: newPoolState([]*Account{contextTestAccount("seat-name", "one")}, false), metrics: newMetrics()}
+	for _, kind := range []PrincipalKind{PrincipalMember, PrincipalOperator} {
+		s := addAuthorityPrincipal(t, p, string(kind), kind)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, authorityRequest("GET", "/api/pool/stats", s, ""))
+		var stats PoolStats
+		if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+			t.Fatal(err)
+		}
+		if len(stats.Accounts) != 1 || (stats.Accounts[0].Alias == "seat-name") != (kind == PrincipalOperator) {
+			t.Fatal(kind)
+		}
+	}
+}

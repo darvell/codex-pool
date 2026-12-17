@@ -1,7 +1,8 @@
 import { AccountContribution } from "./AccountContribution";
+import { apiStyle, recipe, languages, type Language } from "./recipes";
 import { navigationGroups, queryValue, updateURL, type View } from "./navigation";
 import { setupCommands } from "./setupCommands";
-import { accountThroughput, tokenThroughput } from "./throughput";
+import { tokenThroughput } from "./throughput";
 import { useSignedCredential } from "./useSignedCredential";
 import { useAppSession } from "./useAppSession";
 import { isUnclaimedLegacy, memberName as accountDisplayName, memberOrigin, memberRole } from "./memberIdentity";
@@ -16,7 +17,6 @@ import {
   Legend,
   Line,
   LineChart,
-  Sparkline,
   Tooltip,
   XAxis,
   YAxis,
@@ -104,8 +104,8 @@ import type {
   SignalAnalytics,
 } from "./types";
 
-type InsightMode = "overview" | "capacity" | "flow" | "demand" | "failures";
-const INSIGHT_MODES: InsightMode[] = ["overview", "capacity", "flow", "demand", "failures"];
+type InsightMode = "overview" | "capacity" | "flow" | "demand" | "failures" | "costs";
+const INSIGHT_MODES: InsightMode[] = ["overview", "capacity", "flow", "demand", "failures", "costs"];
 
 const PROVIDERS: Record<Provider, { label: string; color: string; dither: DitherColor; glyph: string }> = {
   codex: { label: "Codex", color: "#39e75f", dither: "green", glyph: "◎" },
@@ -137,7 +137,7 @@ function formatTokens(value: number) {
 }
 
 function formatReset(minutes: number) {
-  if (!minutes) return "now";
+  if (!minutes) return "—";
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
   return days ? `${days}d ${hours}h` : `${hours}h ${minutes % 60}m`;
@@ -259,7 +259,7 @@ export function App() {
   const { passport, setPassport, booting, view, setView, pendingJoin, setPendingJoin, recoveryToken, setRecoveryToken, joinError, setJoinError, goToView, refresh, signOut, operatorToken, adminAccounts, lock, unlocked, accountsChanged, stats, signal, failureInsights, failureInsightsError, quotaWaste, quotaWasteError, quotaWasteDays, setQuotaWasteDays, models, loading, error } = useAppSession();
 
   if (booting) return <BootScreen />;
-  if (recoveryToken && !passport) return <MemberRecovery token={recoveryToken} onAccess={(next) => { setRecoveryToken(""); setPassport(next); setView("mine"); refresh(); }} />;
+  if (recoveryToken && !passport) return <MemberRecovery token={recoveryToken} onAccess={(next) => { setRecoveryToken(""); setPassport(next); setView("mine"); }} />;
   if (pendingJoin) {
     return <JoinSwitch current={pendingJoin.current} onCancel={() => { setPassport(pendingJoin.current); setView("mine"); setPendingJoin(null); }} onConfirm={async () => {
       try {
@@ -267,7 +267,7 @@ export function App() {
         if (result.principal) {
           setPassport(result.principal);
           setPendingJoin(null);
-          setView("mine");
+          setView("setup");
         }
       } catch (cause) {
         setPendingJoin(null);
@@ -276,26 +276,26 @@ export function App() {
     }} />;
   }
   if (!passport) {
-    return joinError ? <JoinUnavailable /> : <AccessGate onAccess={(next) => { setPassport(next); setView(next.kind === "guest" ? "mine" : "pulse"); if (next.kind !== "guest") refresh(); }} />;
+    return joinError ? <JoinUnavailable /> : <AccessGate onAccess={(next) => { setPassport(next); setView(next.kind === "operator" ? "pulse" : "mine"); }} />;
   }
 
   return (
     <div className="signal-app">
       <Header
-        stats={stats}
+        stats={["pulse", "accounts", "insights"].includes(view) ? stats : null}
         loading={loading}
         operator={Boolean(operatorToken)}
-        onRefresh={passport?.kind === "guest" ? undefined : refresh}
+        onRefresh={["pulse","accounts","models","setup","insights","quota-waste"].includes(view) ? refresh : undefined}
         onLock={lock}
       />
       <div className="app-grid">
         <Navigation view={view} principal={passport} onChange={goToView} onSignOut={signOut} />
         <main className="signal-main" id="main-content">
           {error && <div className="signal-error" role="alert"> {error}</div>}
-          {view === "pulse" && <Pulse stats={stats} signal={signal} onAccounts={() => goToView("accounts", { accounts: "attention" })} onMember={(id) => goToView("console", { member: id })} />}
-          {view === "insights" && <Insights stats={stats} signal={signal} failures={failureInsights} failuresError={failureInsightsError} onAccounts={() => goToView("accounts", { accounts: null })} />}
+          {view === "pulse" && <Overview stats={stats} navigate={goToView} admins={adminAccounts} />}
+          {view === "insights" && <Insights onMember={(id) => goToView("console", {member:id})} stats={stats} signal={signal} failures={failureInsights} failuresError={failureInsightsError} onAccounts={() => goToView("accounts", { accounts: null })} />}
           {view === "quota-waste" && <QuotaWasteInsights data={quotaWaste} error={quotaWasteError} days={quotaWasteDays} onDaysChange={setQuotaWasteDays} />}
-          {view === "mine" && <PassportMine principal={passport} onPrincipal={setPassport} />}
+          {view === "mine" && <PassportMine onSetup={()=>goToView("setup")} principal={passport} onPrincipal={setPassport} />}
           {view === "passes" && passport && passport.kind !== "guest" && <Passes />}
           {view === "console" && passport && passport.kind !== "guest" && <PassportConsole principal={passport} />}
           {view === "accounts" && (
@@ -307,9 +307,9 @@ export function App() {
               onAccountsChanged={accountsChanged}
             />
           )}
-		  {view === "models" && <Models models={models} />}
+		  {view === "models" && <Models models={models} onUse={id=>goToView("setup",{model:id})} />}
           {view === "operator-api" && passport.kind === "operator" && <OperatorAPIKeys />}
-          {view === "setup" && <SetupPage />}
+          {view === "setup" && <SetupPage models={models} />}
         </main>
       </div>
     </div>
@@ -518,7 +518,7 @@ export function AccessGate({ onAccess }: { onAccess: (principal: PassportPrincip
   );
 }
 
-function PassportMine({ principal, onPrincipal }: { principal: PassportPrincipal; onPrincipal: (principal: PassportPrincipal) => void }) {
+function PassportMine({ principal, onPrincipal,onSetup }: { onSetup:()=>void; principal: PassportPrincipal; onPrincipal: (principal: PassportPrincipal) => void }) {
   const [clients, setClients] = useState<ClientCredential[]>([]);
   const [passkeys, setPasskeys] = useState<PasskeyCredential[]>([]);
   const [usage, setUsage] = useState<PassportUsagePoint[]>([]);
@@ -735,7 +735,7 @@ function PassportMine({ principal, onPrincipal }: { principal: PassportPrincipal
   return <section className="view-stack mine-page">
     {error && <div className="signal-error" role="alert">{error}</div>}
     {notice && <div className="signal-success" role="status">{notice}</div>}
-    <div className="view-title"><h1>Your usage</h1></div>
+    <div className="work-heading"><h1>Your usage</h1><div className="work-actions"><button className="primary" onClick={onSetup}>Connect a device or app</button></div></div>
     <div className="identity-strip">
       <div className="passport-avatar">{principal.avatar_url ? <img src={principal.avatar_url} alt="" /> : <span>{(principal.display_name || principal.email || "G").slice(0, 2).toUpperCase()}</span>}</div>
       <div><strong>{principal.display_name || principal.email || `Guest ${principal.id.slice(0, 8)}`}</strong><small>{principal.kind}</small></div>
@@ -843,11 +843,116 @@ function CopyButton({ text, label = "Copy", className }: { text: string; label?:
   </>;
 }
 
-function SetupPage() {
+function CodeSample({ text }: { text: string }) {
+  return (
+    <div className="code-wrapper">
+      <div className="code-block">
+        <pre>{text}</pre>
+      </div>
+      <CopyButton className="copy-btn" text={text} />
+    </div>
+  );
+}
+
+function ApiExample({ models, token }: { models: ModelDescriptor[]; token: string }) {
+  const [id, setID] = useState(() => queryValue("model") || "");
+  const [language, setLanguage] = useState<Language>("Python");
+  const { apiKey, error, retry } = useSignedCredential(token);
+  const choices = models.filter((m) => apiStyle(m)).sort((a, b) => Number(b.available_now) - Number(a.available_now));
+  const selected = id ? choices.find((m) => m.id === id) : choices[0];
+  const example = selected && recipe(selected, window.location.origin, language);
+  return (
+    <div className="connection tool-detail">
+      <div className="recipe-pickers">
+        <label>
+          Model
+          <select
+            value={selected?.id ?? ""}
+            onChange={(e) => {
+              setID(e.target.value);
+              updateURL({ model: e.target.value });
+            }}
+          >
+            {!selected && (
+              <option value="" disabled>
+                {choices.length ? "Choose a model" : "No models loaded"}
+              </option>
+            )}
+            {choices.map((m) => (
+              <option key={m.provider + ":" + m.id} value={m.id}>
+                {m.id} · {providerDisplay(m.provider).label}
+                {m.available_now ? "" : " · unavailable"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="work-actions">
+          {languages.map((l) => (
+            <button key={l} aria-pressed={language === l} onClick={() => setLanguage(l)}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+      {id && !selected && choices.length > 0 && (
+        <p role="alert">This model is no longer listed. Choose another model.</p>
+      )}
+      {selected && example && (
+        <>
+          {!selected.available_now && (
+            <p className="signal-error">No capacity for this model right now. You can still save the example.</p>
+          )}
+          <div className="connection-info">
+            <div>
+              <span>Base URL</span>
+              <code>{example.url}</code>
+              <CopyButton label="Copy URL" text={example.url} />
+            </div>
+            <div>
+              <span>{example.style}</span>
+              <code>POST {example.endpoint}</code>
+              <CopyButton label="Copy ID" text={selected.id} />
+            </div>
+          </div>
+          <h2>1. Set your API key</h2>
+          <p>
+            Copy the key into your app’s secret store as <code>POOL_API_KEY</code>, or paste the export into a private
+            terminal. The sample file never contains your key.
+          </p>
+          {error ? (
+            <button onClick={retry}>Retry API key</button>
+          ) : apiKey ? (
+            <div className="work-actions">
+              <CopyButton text={apiKey} label="Copy API key" />
+              <CopyButton text={`export POOL_API_KEY='${apiKey}'`} label="Copy shell export" />
+              <CopyButton text={`$env:POOL_API_KEY='${apiKey}'`} label="Copy PowerShell export" />
+            </div>
+          ) : (
+            <p role="status">Loading API key…</p>
+          )}
+          <h2>2. {language === "curl" ? "Send a request" : `Save ${example.file}`}</h2>
+          <CodeSample text={example.code} />
+          <a download={example.file} href={`data:text/plain;charset=utf-8,${encodeURIComponent(example.code + "\n")}`}>
+            Download {example.file}
+          </a>
+          {language !== "curl" && (
+            <>
+              <h2>3. Run in the same directory</h2>
+              <CodeSample text={[example.install, example.run].filter(Boolean).join("\n")} />
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function SetupPage({ models }: { models: ModelDescriptor[] }) {
   const [clients, setClients] = useState<ClientCredential[]>([]);
   const [selected, setSelected] = useState("");
   const [setupToken, setSetupToken] = useState("");
-  const [tool, setTool] = useState("codex");
+  const [tool, setTool] = useState(queryValue("model") ? "api" : "codex");
+  const [windows, setWindows] = useState(() => /Windows/i.test(navigator.userAgent));
   const [label, setLabel] = useState("");
   const [showMint, setShowMint] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -855,8 +960,7 @@ function SetupPage() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const revealVersion = useRef(0);
-  const { apiKey, error: sdkFailed } = useSignedCredential(setupToken);
-  const sdkError = sdkFailed ? "Couldn't load the API key. Retry setup." : "";
+
   const base = window.location.origin;
 
   const reveal = useCallback(async (id: string) => {
@@ -869,7 +973,8 @@ function SetupPage() {
       const result = await revealMyClient(id);
       if (version === revealVersion.current) setSetupToken(result.setup_token);
     } catch (cause) {
-      if (version === revealVersion.current) setError(cause instanceof Error ? cause.message : "Unable to load setup. Select the client to retry.");
+      if (version === revealVersion.current)
+        setError(cause instanceof Error ? cause.message : "Unable to load setup. Select the client to retry.");
     } finally {
       if (version === revealVersion.current) setRevealing(false);
     }
@@ -881,7 +986,7 @@ function SetupPage() {
     try {
       const items = await loadMyClients();
       setClients(items);
-      const target = items.find(client => client.status === "active");
+      const target = items.find((client) => client.status === "active");
       if (target) await reveal(target.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load clients. Try again.");
@@ -889,7 +994,12 @@ function SetupPage() {
       setLoading(false);
     }
   }, [reveal]);
-  useEffect(() => { void refresh(); return () => { revealVersion.current++; }; }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    return () => {
+      revealVersion.current++;
+    };
+  }, [refresh]);
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
@@ -899,7 +1009,7 @@ function SetupPage() {
     try {
       const result = await createMyClient(label);
       revealVersion.current++;
-      setClients(current => [...current, result]);
+      setClients((current) => [...current, result]);
       setSelected(result.id);
       setSetupToken(result.setup_token);
       setRevealing(false);
@@ -914,73 +1024,159 @@ function SetupPage() {
 
   const token = setupToken || "…";
   const cliTools = setupCommands(base, token);
-  const sdkTools: Record<string, { name: string; summary: string; examples: { label: string; code: string }[] }> = {
-    anthropic: {
-      name: "Anthropic API",
-      summary: "Use your client API key with the Anthropic SDK or /v1/messages.",
-      examples: [
-        { label: "Python SDK", code: `pip install anthropic\n\nfrom anthropic import Anthropic\nclient = Anthropic(base_url="${base}", api_key="${apiKey}")\nmsg = client.messages.create(model="claude-sonnet-5", max_tokens=1024, messages=[{"role": "user", "content": "hello"}])` },
-        { label: "Env + curl", code: `export ANTHROPIC_BASE_URL="${base}"\nexport ANTHROPIC_API_KEY="${apiKey}"\n\ncurl "$ANTHROPIC_BASE_URL/v1/messages" \\\n  -H "x-api-key: $ANTHROPIC_API_KEY" \\\n  -H "anthropic-version: 2023-06-01" \\\n  -H "content-type: application/json" \\\n  -d '{"model":"claude-sonnet-5","max_tokens":1024,"messages":[{"role":"user","content":"hello"}]}'` },
-      ],
-    },
-    openai: {
-      name: "OpenAI SDK",
-      summary: "Works with the official OpenAI SDK, Cursor, Continue, Aider, LiteLLM, and any OpenAI-compatible client. Chat Completions and Responses both work; model names route automatically.",
-      examples: [
-        { label: "Python SDK", code: `pip install openai\n\nfrom openai import OpenAI\nclient = OpenAI(base_url="${base}/v1", api_key="${apiKey}")\nresp = client.responses.create(model="gpt-6-astra", input="hello")` },
-        { label: "TypeScript SDK", code: `npm install openai\n\nimport OpenAI from "openai";\nconst client = new OpenAI({ baseURL: "${base}/v1", apiKey: "${apiKey}" });\nconst resp = await client.responses.create({ model: "gpt-6-astra", input: "hello" });` },
-        { label: "curl", code: `curl "${base}/v1/responses" \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "content-type: application/json" \\\n  -d '{"model":"gpt-6-astra","input":"hello"}'` },
-      ],
-    },
-  };
-  const modelPills = ["claude-sonnet-5", "claude-opus-5", "gpt-6-astra", "gpt-5.6-sol", "gpt-5.4", "kimi-for-coding", "MiniMax-M3", "glm-5.3", "grok-4.5", "opencode-go/longcat-2.0"];
-
   const activeTool = cliTools[tool];
-  const activeSdk = sdkTools[tool];
 
-  return <section className="signal-view setup-page">
-    {error && <div className="signal-error" role="alert">{error}</div>}
-    <div className="view-title"><h1>Set up a client</h1></div>
-    <section className="setup-client-bar" aria-labelledby="setup-client-title">
-      <div><span id="setup-client-title">Client</span></div>
-      <div className="setup-clients">
-      {clients.map((client) => <button key={client.id} className={classNames("client-pill", selected === client.id && "active", client.status !== "active" && "inactive")} disabled={client.status !== "active" || creating} aria-pressed={selected === client.id} onClick={() => reveal(client.id)}>{client.label}</button>)}
-      {!showMint && clients.length > 0 && <button className="client-pill add" onClick={() => setShowMint(true)}>Add client</button>}
-        {showMint && <form className="setup-client-create" onSubmit={create}>
-          <input aria-label="Client name" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Work laptop" maxLength={80} required autoFocus />
-          <button className="gold-button" disabled={creating}>{creating ? "Creating…" : "Add client"}</button>
-          <button type="button" className="quiet-button" onClick={() => setShowMint(false)}>Cancel</button>
-        </form>}
-      </div>
-    </section>
-    {!loading && !error && !clients.some(client => client.status === "active") && !showMint && <div className="empty-state setup-empty"><p>No active clients. Create one to connect a tool.</p><button className="gold-button" onClick={() => setShowMint(true)}>Create a client</button></div>}
-    {loading || revealing ? <div className="empty-state setup-loading" role="status">Loading setup…</div> : error && !setupToken && <button className="quiet-button" onClick={() => selected ? reveal(selected) : refresh()}>Retry setup</button>}
-    {setupToken && <>
-      <nav className="tool-tabs" aria-label="Tool to configure">
-        {Object.keys(cliTools).map((key) => <button key={key} className={classNames("tab", tool === key && "active")} onClick={() => setTool(key)}>{cliTools[key].name}</button>)}
-        <span className="tool-tab-divider" aria-hidden="true" />
-        {Object.keys(sdkTools).map((key) => <button key={key} className={classNames("tab", tool === key && "active")} onClick={() => setTool(key)}>{sdkTools[key].name}</button>)}
-      </nav>
-      {activeTool && <div className="tool-detail">
-        <header className="tool-heading"><h2>{activeTool.name}</h2></header>
-        <section className="setup-step"><span>1</span><div><h3>Install {activeTool.name}</h3><div className="code-wrapper"><div className="code-block"><pre>{activeTool.install}</pre></div><CopyButton className="copy-btn" text={activeTool.install} /></div></div></section>
-        <section className="setup-step"><span>2</span><div><h3>Connect it to Codex Pool</h3><p className="step-note">macOS or Linux</p><div className="code-wrapper"><div className="code-block"><pre>{activeTool.oneliner}</pre></div><CopyButton className="copy-btn" text={activeTool.oneliner} /></div><p className="step-note">Windows PowerShell</p><div className="code-wrapper"><div className="code-block"><pre>{activeTool.powershell}</pre></div><CopyButton className="copy-btn" text={activeTool.powershell} /></div></div></section>
-        <details className="manual-setup"><summary>Configure files manually</summary><p>Fetch the config file directly and place it yourself.</p>{activeTool.manual.map((item) => <div key={item.file} className="code-wrapper"><div className="code-block"><pre>{`curl -sL "${item.url}"\n# → ${item.file}`}</pre></div><CopyButton className="copy-btn" text={`curl -sL "${item.url}"`} /></div>)}</details>
-      </div>}
-      {activeSdk && !apiKey && (sdkError ? <div className="signal-error" role="alert">{sdkError} <button className="quiet-button" onClick={() => reveal(selected)}>Retry setup</button></div> : <div className="empty-state" role="status">Loading API key…</div>)}
-      {activeSdk && apiKey && <div className="tool-detail">
-        <header className="tool-heading"><h2>{activeSdk.name}</h2><p>{activeSdk.summary}</p></header>
-        <div className="api-cards">
-          <div className="api-card"><div className="api-card-title">Base URL</div><code>{tool === "openai" ? `${base}/v1` : base}</code></div>
-          <div className="api-card"><div className="api-card-title">Authentication</div><code>{tool === "openai" ? "Authorization: Bearer <api-key>" : "x-api-key: <api-key>"}</code></div>
-          <div className="api-card"><div className="api-card-title">API key</div><div className="api-key-value"><code>{apiKey}</code><CopyButton text={apiKey} className="quiet-button" /></div></div>
+  return (
+    <section className="signal-view setup-page">
+      {error && (
+        <div className="signal-error" role="alert">
+          {error}
         </div>
-        {activeSdk.examples.map((ex) => <section className="sdk-example" key={ex.label}><h3>{ex.label}</h3><div className="code-wrapper"><div className="code-block"><pre>{ex.code}</pre></div><CopyButton className="copy-btn" text={ex.code} /></div></section>)}
-        <h3 className="models-heading">Model IDs</h3>
-        <div className="model-pills">{modelPills.map((m) => <span key={m} className="model-pill">{m}</span>)}</div>
-      </div>}
-    </>}
-  </section>;
+      )}
+      <div className="view-title">
+        <h1>Connect to the pool</h1>
+        <p>Choose a client for this device or project. Each client has its own key and usage history.</p>
+      </div>
+      <section className="setup-client-bar" aria-labelledby="setup-client-title">
+        <div>
+          <span id="setup-client-title">Client</span>
+        </div>
+        <div className="setup-clients">
+          {clients.map((client) => (
+            <button
+              key={client.id}
+              className={classNames(
+                "client-pill",
+                selected === client.id && "active",
+                client.status !== "active" && "inactive",
+              )}
+              disabled={client.status !== "active" || creating}
+              aria-pressed={selected === client.id}
+              onClick={() => reveal(client.id)}
+            >
+              {client.label}
+            </button>
+          ))}
+          {!showMint && clients.length > 0 && (
+            <button className="client-pill add" onClick={() => setShowMint(true)}>
+              Add client
+            </button>
+          )}
+          {showMint && (
+            <form className="setup-client-create" onSubmit={create}>
+              <input
+                aria-label="Client name"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="Work laptop"
+                maxLength={80}
+                required
+                autoFocus
+              />
+              <button className="gold-button" disabled={creating}>
+                {creating ? "Creating…" : "Add client"}
+              </button>
+              <button type="button" className="quiet-button" onClick={() => setShowMint(false)}>
+                Cancel
+              </button>
+            </form>
+          )}
+        </div>
+      </section>
+      {!loading && !error && !clients.some((client) => client.status === "active") && !showMint && (
+        <div className="empty-state setup-empty">
+          <p>No active clients. Create one to connect a tool.</p>
+          <button className="gold-button" onClick={() => setShowMint(true)}>
+            Create a client
+          </button>
+        </div>
+      )}
+      {loading || revealing ? (
+        <div className="empty-state setup-loading" role="status">
+          Loading setup…
+        </div>
+      ) : (
+        error &&
+        !setupToken && (
+          <button className="quiet-button" onClick={() => (selected ? reveal(selected) : refresh())}>
+            Retry setup
+          </button>
+        )
+      )}
+      {setupToken && (
+        <>
+          <div className="work-actions setup-mode">
+            <button
+              className={tool !== "api" ? "primary" : ""}
+              aria-pressed={tool !== "api"}
+              onClick={() => {
+                setTool("codex");
+                updateURL({ model: null });
+              }}
+            >
+              Coding agents
+            </button>
+            <button
+              className={tool === "api" ? "primary" : ""}
+              aria-pressed={tool === "api"}
+              onClick={() => setTool("api")}
+            >
+              API & SDKs
+            </button>
+          </div>
+          {activeTool && (
+            <div className="connection tool-detail">
+              <div className="recipe-pickers">
+                <label>
+                  Coding agent
+                  <select value={tool} onChange={(e) => setTool(e.target.value)}>
+                    {Object.entries(cliTools).map(([key, t]) => (
+                      <option key={key} value={key}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="work-actions">
+                  <button aria-pressed={!windows} onClick={() => setWindows(false)}>
+                    macOS / Linux
+                  </button>
+                  <button aria-pressed={windows} onClick={() => setWindows(true)}>
+                    Windows
+                  </button>
+                </div>
+              </div>
+              <h2>1. Install {activeTool.name}</h2>
+              <p>Skip this if you already have it installed.</p>
+              <CodeSample text={activeTool.install} />
+              <h2>2. Connect {activeTool.name}</h2>
+              <p>
+                Run in {windows ? "PowerShell" : "your terminal"}. This updates your local configuration. Keep this
+                command private, it contains your setup link.
+              </p>
+              <CodeSample text={windows ? activeTool.powershell : activeTool.oneliner} />
+              <h2>3. Check the connection</h2>
+              <p>
+                Restart {activeTool.name}
+                {tool === "pi" || tool === "codex" ? ", open /model and select a pool model" : ""}. Send a short
+                request, then check this client under Your usage.
+              </p>
+              <details className="manual-setup">
+                <summary>Download configuration manually</summary>
+                {activeTool.manual.map((item) => (
+                  <div key={item.file}>
+                    <p>{item.file}</p>
+                    <CodeSample text={`curl -fsSL "${item.url}"`} />
+                  </div>
+                ))}
+              </details>
+            </div>
+          )}
+          {tool === "api" && <ApiExample models={models} token={setupToken} />}
+        </>
+      )}
+    </section>
+  );
 }
 
 export function shouldShowPassFormOnLoad(passes: GuestPass[]) {
@@ -1051,10 +1247,10 @@ function Passes() {
     {error && <div className="signal-error" role="alert">{error}</div>}
     <div className="view-title">
       <h1>Guest passes</h1>
-      <p>Share access with an optional expiry.</p>
+      <p>Send a guest their own link. They can connect a device and use the shared pool until the pass expires or you revoke it.</p>
       {!showForm && <button className="gold-button" onClick={() => { setEditing(null); setNote(""); setDisplayName(""); setExpiry(""); setShowForm(true); }}>Create a pass</button>}
     </div>
-    {fresh && <div className="setup-secret"><code>{window.location.origin + fresh.link}</code><CopyButton text={window.location.origin + fresh.link} label="Copy link" />{fresh.setupToken && <details><summary>Setup token</summary><code>{fresh.setupToken}</code><CopyButton text={fresh.setupToken} label="Copy token" /></details>}</div>}
+    {fresh && <div className="setup-secret"><strong>Send this link to your guest</strong><code>{window.location.origin + fresh.link}</code><CopyButton text={window.location.origin + fresh.link} label="Copy link" />{fresh.setupToken && <details><summary>Setup token</summary><code>{fresh.setupToken}</code><CopyButton text={fresh.setupToken} label="Copy token" /></details>}</div>}
     {showForm && <form className="pass-form" onSubmit={submit}>
       <label><span>Who is this for?</span><textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Dave from climbing" required /></label>
       <label><span>Name (optional)</span><input value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={48} placeholder="Dave" /></label>
@@ -1284,7 +1480,7 @@ function Header({ stats, loading, operator, onRefresh, onLock }: {
       </div>
       <div className="rail-readouts">
         {stats && <span>{stats.active_accounts} of {stats.total_accounts} accounts live</span>}
-        {stats && <span>{formatTokens(stats.last_24h_tokens)} tokens today</span>}
+        {stats && <span>{formatTokens(stats.last_24h_tokens)} tokens in 24h</span>}
         {generated && <span>Updated {generated.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}
         {onRefresh && <button onClick={onRefresh} disabled={loading}>{loading ? "Refreshing…" : "Refresh"}</button>}
         {operator && <button className="operator-live" onClick={onLock}><span className="desktop-label">Lock operator</span><span className="mobile-label">Lock</span></button>}
@@ -1449,7 +1645,169 @@ function QuotaWasteInsights({ data, error, days, onDaysChange }: { data: QuotaWa
   </section>;
 }
 
-function Pulse({ stats, signal, onAccounts, onMember }: { stats: PoolStats | null; signal: SignalAnalytics | null; onAccounts: () => void; onMember: (id: string) => void }) {
+const canRoute = (a: AccountStats) => a.status === "healthy" || a.status === "degraded";
+const needsAttention = (a: AccountStats) =>
+  !["disabled", "reserved"].includes(a.status) &&
+  (a.status !== "healthy" || (a.secondary_window_available && a.secondary_window_used_pct >= 80));
+const stateName = {
+  healthy: "Ready",
+  degraded: "Degraded",
+  disabled: "Disabled",
+  reserved: "Reserved",
+  verify: "Verify",
+  dead: "Offline",
+  cooldown: "Waiting",
+  frozen: "Frozen",
+};
+function accountNote(a: AccountStats) {
+  switch (a.status) {
+    case "frozen":
+      return a.frozen_until
+        ? `Overload freeze until ${new Date(a.frozen_until).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
+        : "Overload freeze";
+    case "disabled":
+      return "Disabled by an operator";
+    case "reserved":
+      return "Reserved for private use";
+    case "verify":
+      return "Complete provider verification";
+    case "dead":
+      return "Check the provider login";
+    case "degraded":
+      return "Recent errors or overloads";
+    case "cooldown": {
+      const reset =
+        a.secondary_window_used_pct >= 99
+          ? a.secondary_reset_minutes
+          : a.type !== "grok" && a.primary_window_used_pct >= 95
+            ? a.primary_reset_minutes
+            : 0;
+      return reset ? `Quota resets in ${formatReset(reset)}` : "Waiting for provider recovery";
+    }
+    default:
+      return needsAttention(a)
+        ? `${a.secondary_window_used_pct.toFixed(0)}% of long window used`
+        : "Available for routing";
+  }
+}
+function Overview({
+  stats,
+  navigate,
+  admins,
+}: {
+  stats: PoolStats | null;
+  navigate: (view: View, params?: Record<string, string | null>) => void;
+  admins: AdminAccount[];
+}) {
+  if (!stats) return <SignalSkeleton />;
+  const rows = stats.accounts;
+  const review = rows.filter(needsAttention).sort((a, b) => Number(canRoute(a)) - Number(canRoute(b)));
+  const groups = [...new Set(rows.map((a) => a.type))]
+    .map((type) => {
+      const seats = rows.filter((a) => a.type === type);
+      return { type, seats, ready: seats.filter(canRoute).length };
+    })
+    .sort((a, b) => b.seats.length - a.seats.length || a.type.localeCompare(b.type));
+  const load = (seats: AccountStats[]) => seats.reduce((sum, a) => sum + (a.inflight ?? 0), 0);
+  return (
+    <div className="signal-view overview">
+      <div className="work-heading">
+        <h1>Pool overview</h1>
+        <div className="work-actions">
+          <button onClick={() => navigate("setup")}>Connect an app</button>
+          <button onClick={() => navigate("passes")}>Share access</button>
+          <button className="primary" onClick={() => navigate("accounts", { add: "1" })}>
+            + Add account
+          </button>
+        </div>
+      </div>
+      <div className="overview-totals">
+        <div>
+          <span>Ready to route</span>
+          <b>
+            {stats.active_accounts} <small>/ {rows.length}</small>
+          </b>
+        </div>
+        <div>
+          <span>Requests in flight</span>
+          <b>{load(rows)}</b>
+        </div>
+        <div>
+          <span>Providers available</span>
+          <b>
+            {groups.filter((g) => g.ready).length} <small>/ {groups.length}</small>
+          </b>
+        </div>
+        <div>
+          <span>Tokens · last 24h</span>
+          <b>{formatTokens(stats.last_24h_tokens)}</b>
+        </div>
+      </div>
+      <div className="overview-columns">
+        <section>
+          <header>
+            <h2>Provider availability</h2>
+            <button onClick={() => navigate("accounts")}>All accounts →</button>
+          </header>
+          <div className="coverage labels">
+            <span>Provider</span>
+            <span>Ready / total</span>
+            <span>In flight</span>
+            <span />
+          </div>
+          {groups.map(({ type, seats, ready }) => (
+            <button className="coverage" key={type} onClick={() => navigate("accounts", { provider: type })}>
+              <strong>
+                <i style={{ background: providerDisplay(type).color }} />
+                {providerDisplay(type).label}
+              </strong>
+              <span className="coverage-meter">
+                <meter min={0} max={seats.length} value={ready} />
+                {ready} / {seats.length}
+              </span>
+              <span>{load(seats)}</span>
+              <span>→</span>
+            </button>
+          ))}
+          {!groups.length && <p>Add a provider account to start serving requests.</p>}
+        </section>
+        <section>
+          <header>
+            <h2>Needs attention · {review.length}</h2>
+            <button onClick={() => navigate("accounts", { accounts: "attention" })}>Review →</button>
+          </header>
+          {review.map((a) => {
+            const name = admins.find((x) => x.public_id === a.id)?.id;
+            return (
+              <button key={a.id} className="issue" onClick={() => navigate("accounts", { account: a.id })}>
+                <strong>
+                  {providerDisplay(a.type).label} · {name || a.alias || a.plan_type || "Account"}
+                </strong>
+                <span className={`health ${a.status}`}>{stateName[a.status]}</span>
+                <small>{accountNote(a)}</small>
+              </button>
+            );
+          })}
+          {!review.length && <p>No accounts need attention.</p>}
+          <header>
+            <h2>Quick links</h2>
+          </header>
+          <button className="shortcut" onClick={() => navigate("models")}>
+            Find a model and get API code <span>→</span>
+          </button>
+          <button className="shortcut" onClick={() => navigate("console")}>
+            Manage members and usage <span>→</span>
+          </button>
+          <button className="shortcut" onClick={() => navigate("insights", { insight: "flow" })}>
+            Check traffic distribution <span>→</span>
+          </button>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function Economics({ stats, signal, onAccounts, onMember }: { stats: PoolStats | null; signal: SignalAnalytics | null; onAccounts: () => void; onMember: (id: string) => void }) {
   if (!stats || !signal) return <SignalSkeleton />;
   const economics = signal.economics_summary ?? stats.aggregate.economics;
   const historical = economics ?? { ...stats.aggregate, since: "", estimated_cycles: 0, recorded_cycles: 0, unknown_accounts: 0, uncovered_value: 0, api_value: stats.aggregate.total_api_cost, subscription_spend: stats.aggregate.total_subscription_cost, recent_api_value: 0, recent_subscription_cost: 0, current_monthly: stats.aggregate.total_subscription_monthly };
@@ -1457,36 +1815,8 @@ function Pulse({ stats, signal, onAccounts, onMember }: { stats: PoolStats | nul
   const recentSurplus = historical.recent_api_value - historical.recent_subscription_cost;
   const incomplete = historical.unknown_accounts > 0 || historical.uncovered_value > 0;
   const burn = burnSummary(signal.hourly);
-  const intervention = stats.accounts.filter((account) => account.status !== "healthy" || account.secondary_window_used_pct >= 80);
-
-  const generated = new Date(stats.generated_at);
-  const healthCopy = intervention.length === 0
-    ? "All accounts are within their reported windows."
-    : `${intervention.length} ${intervention.length === 1 ? "account needs" : "accounts need"} attention.`;
-
   return (
     <div className="signal-view pulse-view">
-      <header className="pulse-heading">
-        <div>
-          <h1>Pool status</h1>
-          <p>{healthCopy} Data updated {generated.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.</p>
-        </div>
-      </header>
-
-      {intervention.length > 0 && (
-        <button className="intervention-strip" onClick={onAccounts}>
-          <span><strong>{intervention.length}</strong> {intervention.length === 1 ? "account needs attention" : "accounts need attention"}</span>
-          <span className="intervention-items">
-            {intervention.slice(0, 4).map((account) => {
-              const provider = providerDisplay(account.type);
-              const state = account.status === "dead" ? "offline" : account.secondary_window_used_pct >= 80 ? `${account.secondary_window_used_pct.toFixed(0)}% weekly used` : account.status;
-              return <b key={account.id} style={{ color: provider.color }}>{provider.label}: {state}</b>;
-            })}
-          </span>
-          <i>Review accounts</i>
-        </button>
-      )}
-
       <section className="inline-instruments" aria-label="Pool economics and demand">
         <Instrument label="API-equivalent value" value={money.format(historical.api_value)} note={`Since ${historical.since || "tracking began"}; estimated API pricing`} accent />
         <Instrument label="Subscription spend" value={money.format(historical.subscription_spend)} note={`${historical.recorded_cycles} recorded / ${historical.estimated_cycles} estimated cycles`} />
@@ -1619,23 +1949,23 @@ function ProviderLanes({ accounts }: { accounts: AccountStats[] }) {
   return (
     <div className="provider-lanes">
       <div className="provider-head" aria-hidden="true">
-        <span>Provider</span><span>Weekly capacity</span><span>API value</span><span>Spend</span><span>Return</span><span>Trend</span><span>State</span>
+        <span>Provider</span><span>Weekly capacity</span><span>API value</span><span>Spend</span><span>Return</span><span>Ready</span><span>State</span>
       </div>
       {groups.map(({ provider, rows }) => {
         const used = rows.filter((row) => row.secondary_window_available).reduce((sum, row) => sum + row.secondary_window_used_pct, 0) / Math.max(1, rows.filter((row) => row.secondary_window_available).length);
         const value = rows.reduce((sum, row) => sum + row.api_cost_estimate, 0);
         const spend = rows.reduce((sum, row) => sum + row.subscription_spend, 0);
         const roi = spend ? value / spend : 0;
-        const spark = rows.map(accountThroughput);
-        const status = rows.some((row) => row.status === "dead") ? "cooked" : used > 80 ? "leaning hard" : roi > 2 ? "carrying" : roi < 0.5 && spend ? "paid for" : "live";
+        const ready = rows.filter(canRoute).length;
+        const status = ready === 0 ? "Unavailable" : ready === rows.length ? "Available" : "Partial";
         return (
           <div className="provider-lane" key={provider} style={{ "--provider": PROVIDERS[provider].color } as CSSProperties}>
             <div className="provider-name"><span className="provider-mark" aria-hidden="true" /><b>{PROVIDERS[provider].label}</b><small>{rows.length} account{rows.length === 1 ? "" : "s"}</small></div>
-            <div className="quota-field"><i style={{ width: `${Math.min(100, used)}%` }} /><span>{used ? `${used.toFixed(0)}% week` : "window n/a"}</span></div>
+            <div className="quota-field"><i style={{ width: `${Math.min(100, used)}%` }} /><span>{rows.some(row=>row.secondary_window_available) ? `${used.toFixed(0)}% week` : "window n/a"}</span></div>
             <div className="lane-stat"><span>API VALUE</span><b>{money.format(value)}</b></div>
             <div className="lane-stat"><span>SPEND</span><b>{money.format(spend)}</b></div>
             <div className="lane-stat"><span>ROI</span><b>{roi ? `${roi.toFixed(2)}×` : "—"}</b></div>
-            <div className="lane-spark"><Sparkline data={spark.length > 1 ? spark : [0, ...spark]} color={PROVIDERS[provider].dither} /></div>
+            <div className="lane-spark">{ready}/{rows.length}</div>
             <div className="lane-status">{status}</div>
           </div>
         );
@@ -1747,7 +2077,7 @@ export function providerDisplay(provider: string) {
     : { label: "Unknown", color: "#9c967f", dither: "grey" as DitherColor, glyph: "·" };
 }
 
-function Insights({ stats, signal, failures, failuresError, onAccounts }: { stats: PoolStats | null; signal: SignalAnalytics | null; failures: FailureInsightsResponse | null; failuresError: string; onAccounts: () => void }) {
+function Insights({ stats, signal, failures, failuresError, onAccounts, onMember }: { onMember:(id:string)=>void; stats: PoolStats | null; signal: SignalAnalytics | null; failures: FailureInsightsResponse | null; failuresError: string; onAccounts: () => void }) {
   const [mode, setMode] = useState<InsightMode>(() => {
     const candidate = queryValue("insight") as InsightMode | null;
     return candidate && INSIGHT_MODES.includes(candidate) ? candidate : "overview";
@@ -1759,6 +2089,7 @@ function Insights({ stats, signal, failures, failuresError, onAccounts }: { stat
     ["flow", "Flow", "Unused supply and routing balance"],
     ["demand", "Demand", "Peaks, models, and concentration"],
     ["failures", "Failures", "Provider errors and retry outcomes"],
+    ["costs", "Costs", "Spend and API value"],
   ];
 
   useEffect(() => updateURL({ insight: mode }, "replace"), [mode]);
@@ -1794,7 +2125,7 @@ function Insights({ stats, signal, failures, failuresError, onAccounts }: { stat
 
   return (
     <div className="signal-view insights-view">
-      <div className="view-title"><h1>Capacity planning</h1><p>Forecast demand, find unused capacity, and decide when accounts need to be added.</p></div>
+      <div className="view-title"><h1>Insights</h1><p>{tabs.find(([id]) => id === mode)?.[2]}</p></div>
       <nav className="insight-tabs" aria-label="Insights dashboards" role="tablist">
         {tabs.map(([id, label, description], index) => (
           <button
@@ -1809,11 +2140,12 @@ function Insights({ stats, signal, failures, failuresError, onAccounts }: { stat
             aria-selected={mode === id}
             tabIndex={mode === id ? 0 : -1}
           >
-            <b>{label}</b><small>{description}</small>
+            <b title={description}>{label}</b>
           </button>
         ))}
       </nav>
       <div id={`insight-panel-${mode}`} role="tabpanel" aria-labelledby={`insight-tab-${mode}`} tabIndex={0}>
+        {mode === "costs" && <Economics stats={stats} signal={signal} onAccounts={onAccounts} onMember={onMember} />}
         {mode === "overview" && <InsightsOverview stats={stats} signal={signal} onAccounts={onAccounts} />}
         {mode === "capacity" && <CapacityDashboard stats={stats} signal={signal} onAccounts={onAccounts} />}
         {mode === "flow" && <FlowDashboard stats={stats} onAccounts={onAccounts} />}
@@ -2013,7 +2345,7 @@ function AccountFlowTable({ rows }: { rows: AccountFlow[] }) {
         const provider = PROVIDERS[row.provider];
         const canReceiveShift = row.state === "stranded" && rows.some((candidate) => candidate.provider === row.provider && candidate.id !== row.id && (candidate.state === "exhausts" || candidate.state === "tight"));
         return <div className={`flow-row ${row.state}`} key={row.id} style={{ "--provider": provider.color } as CSSProperties}>
-          <span><i className="provider-mark" aria-hidden="true" /><b>{provider.label}</b><small>{row.id.slice(-7)}</small></span>
+          <span><i className="provider-mark" aria-hidden="true" /><b>{provider.label}</b><small>{row.name}</small></span>
           <span><b>{row.usedPct.toFixed(0)}%</b><small>NOW</small></span>
           <span><div className="flow-meter"><i style={{ width: `${Math.min(100, row.projectedFinalPct)}%` }} /></div><b>{row.projectedFinalPct.toFixed(0)}%</b></span>
           <span><b>{row.strandedPct.toFixed(0)}%</b><small>FORECAST</small></span>
@@ -2036,7 +2368,7 @@ function FlowDashboard({ stats, onAccounts }: { stats: PoolStats; onAccounts: ()
     const spread = hot && cold ? hot.projectedFinalPct - cold.projectedFinalPct : 0;
     return { provider, hot, cold, spread, score: Math.max(0, 100 - spread) };
   }).sort((a, b) => a.score - b.score);
-  const unhealthy = stats.accounts.filter((account) => account.status !== "healthy").length;
+  const unhealthy = stats.accounts.filter(needsAttention).length;
   const cyberFailures = stats.cyber_policy?.counters?.swap_no_candidate ?? 0;
   return (
     <div className="insight-dashboard">
@@ -2045,16 +2377,16 @@ function FlowDashboard({ stats, onAccounts }: { stats: PoolStats; onAccounts: ()
         <Instrument label="EXHAUSTING EARLY" value={String(exhausting.length)} danger={exhausting.length > 0} />
         <Instrument label="BALANCED" value={String(flows.filter((row) => row.state === "balanced").length)} />
         <Instrument label="ROUTING SPREAD" value={`${(routingCalls[0]?.spread ?? 0).toFixed(0)}pt`} danger={(routingCalls[0]?.spread ?? 0) > 40} />
-        <Instrument label="UNHEALTHY ACCOUNTS" value={String(unhealthy)} danger={unhealthy > 0} />
+        <Instrument label="NEEDS ATTENTION" value={String(unhealthy)} danger={unhealthy > 0} />
         <Instrument label="UNSERVED POLICY SWAPS" value={String(cyberFailures)} danger={cyberFailures > 0} />
       </section>
       <section className="flow-grid">
-        <SignalPanel title="Projected account utilization"><AccountFlowTable rows={flows} /></SignalPanel>
+        <SignalPanel title="Projected utilization · ready accounts"><AccountFlowTable rows={flows} /></SignalPanel>
         <SignalPanel title="Routing balance by provider">
           <div className="routing-calls">
             {routingCalls.map((call) => <div className={call.score < 60 ? "risk" : ""} key={call.provider} style={{ "--provider": PROVIDERS[call.provider].color } as CSSProperties}>
               <span><i className="provider-mark" aria-hidden="true" /><b>{PROVIDERS[call.provider].label}</b><small>{call.score.toFixed(0)}/100 balance</small></span>
-              <p>{call.hot && call.cold && call.hot.id !== call.cold.id && call.spread > 20 ? <>Shift new traffic from <b>{call.hot.id.slice(-5)}</b> toward <b>{call.cold.id.slice(-5)}</b>; projected utilization differs by {call.spread.toFixed(0)} points.</> : <>Current accounts are draining within a reasonable range.</>}</p>
+              <p>{call.hot && call.cold && call.hot.id !== call.cold.id && call.spread > 20 ? <>Shift new traffic from <b>{call.hot.name}</b> toward <b>{call.cold.name}</b>; projected utilization differs by {call.spread.toFixed(0)} points.</> : <>Current accounts are draining within a reasonable range.</>}</p>
             </div>)}
           </div>
         </SignalPanel>
@@ -2062,7 +2394,7 @@ function FlowDashboard({ stats, onAccounts }: { stats: PoolStats; onAccounts: ()
       <section className="flow-lower-grid">
         <SignalPanel title="Capacity likely to reset unused">
           <div className="stranded-list">
-            {flows.filter((row) => row.strandedPct >= 20).slice(0, 10).map((row) => <div key={row.id}><span className="provider-mark" style={{ "--provider": PROVIDERS[row.provider].color } as CSSProperties} aria-hidden="true" /><b>{PROVIDERS[row.provider].label} {row.id.slice(-5)}</b><div><i style={{ width: `${row.strandedPct}%` }} /></div><strong>{row.strandedPct.toFixed(0)}% UNUSED</strong></div>)}
+            {flows.filter((row) => row.strandedPct >= 20).slice(0, 10).map((row) => <div key={row.id}><span className="provider-mark" style={{ "--provider": PROVIDERS[row.provider].color } as CSSProperties} aria-hidden="true" /><b>{PROVIDERS[row.provider].label} {row.name}</b><div><i style={{ width: `${row.strandedPct}%` }} /></div><strong>{row.strandedPct.toFixed(0)}% UNUSED</strong></div>)}
             {flows.every((row) => row.strandedPct < 20) && <div className="empty-signal">NO MATERIAL STRANDED WEEKLY CAPACITY</div>}
           </div>
         </SignalPanel>
@@ -2071,7 +2403,7 @@ function FlowDashboard({ stats, onAccounts }: { stats: PoolStats; onAccounts: ()
             <div><span>HEALTHY</span><b>{stats.accounts.filter((account) => account.status === "healthy").length}</b><small>routing normally</small></div>
             <div><span>DEGRADED</span><b>{stats.accounts.filter((account) => account.status === "degraded").length}</b><small>penalty elevated</small></div>
             <div><span>COOLDOWN</span><b>{stats.accounts.filter((account) => account.status === "cooldown").length}</b><small>temporarily unavailable</small></div>
-            <div><span>DEAD</span><b>{stats.accounts.filter((account) => account.status === "dead").length}</b><small>not in supply</small></div>
+            <div><span>OTHER UNAVAILABLE</span><b>{stats.accounts.filter(a=>!canRoute(a) && a.status!=="cooldown").length}</b><small>not in supply</small></div>
             <footer>RELIABILITY COUNTERS ARE PROCESS-LIFETIME SIGNALS TODAY. DURABLE LATENCY AND FAILURE HISTORY IS NOT YET RECORDED, SO THIS PANEL DOES NOT CLAIM A LONG-TERM SLA.</footer>
             <button onClick={onAccounts}>INSPECT ACCOUNTS →</button>
           </div>
@@ -2127,7 +2459,7 @@ function ConservationBoard({ stats, signal }: { stats: PoolStats; signal: Signal
   const models = modelMix(signal.model_daily);
   const totalTokens = models.reduce((sum, row) => sum + row.tokens, 0);
   const totalRequests = models.reduce((sum, row) => sum + row.requests, 0);
-  const cacheShare = stats.aggregate.total_input_tokens ? stats.aggregate.total_cached_tokens / stats.aggregate.total_input_tokens * 100 : 0;
+  const cacheShare = stats.aggregate.overall_cache_hit_rate_pct;
   const reasoningShare = stats.aggregate.total_billable_tokens ? stats.aggregate.total_reasoning_tokens / stats.aggregate.total_billable_tokens * 100 : 0;
   const calls = [
     { label: "CACHE REUSE", value: `${cacheShare.toFixed(1)}%`, state: cacheShare < 20 ? "review" : "good", copy: cacheShare < 20 ? "Low observed cache share. Repeated large contexts are the first conservation target." : "Cache reuse is materially reducing repeated input work." },
@@ -2299,7 +2631,9 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
   const [attentionOnly, setAttentionOnly] = useState(() => queryValue("accounts") === "attention");
   const [mobileInspector, setMobileInspector] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const [unlocking, setUnlocking] = useState(false);
-  const [contributing, setContributing] = useState(false);
+  const [contributing, setContributing] = useState(() => queryValue("add") === "1");
+  const [providerFilter,setProviderFilter] = useState(() => queryValue("provider") ?? "");
+  const closeAdd = () => { setContributing(false); updateURL({add:null}); };
   const [action, setAction] = useState<ArmedAccountAction>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
@@ -2316,7 +2650,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
 
   useEffect(() => { setAction(null); setMessage(null); }, [selected]);
   useEffect(() => {
-    if (previousOperatorToken.current !== operatorToken) setSelected(null);
+    if (previousOperatorToken.current && !operatorToken) setSelected(null);
     previousOperatorToken.current = operatorToken;
   }, [operatorToken]);
   useEffect(() => updateURL({ account: selected }, "replace"), [selected]);
@@ -2324,6 +2658,8 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
   useEffect(() => {
     const restoreAccountState = () => {
       setSelected(queryValue("account"));
+      setProviderFilter(queryValue("provider") ?? "");
+      setContributing(queryValue("add")==="1");
       setAttentionOnly(queryValue("accounts") === "attention");
     };
     window.addEventListener("popstate", restoreAccountState);
@@ -2372,20 +2708,15 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
 
   if (!stats) return <SignalSkeleton />;
 
-  const needsAttention = (account: AccountStats) => account.status !== "healthy" || (account.secondary_window_available && account.secondary_window_used_pct >= 80);
+  const byPublicID = new Map(operatorToken ? adminAccounts.map(a=>[a.public_id,a]) : []);
+  const nameOf = (a:AccountStats) => byPublicID.get(a.id)?.id ?? a.alias ?? a.id;
   const normalizedQuery = query.trim().toLowerCase();
-  const filteredAccounts = stats.accounts.filter((account) => {
-    if (attentionOnly && !needsAttention(account)) return false;
-    if (!normalizedQuery) return true;
-    const provider = providerDisplay(account.type);
-    return [provider.label, account.type, account.plan_type, account.id].some((value) => value?.toLowerCase().includes(normalizedQuery));
-  });
-  const attentionCount = stats.accounts.filter(needsAttention).length;
-  const selectedAdmin = operatorToken ? adminAccounts.find((account) => account.id === selected) ?? null : null;
-  const selectedAccount = stats.accounts.find((account) => {
-    const adminMatch = operatorToken ? adminAccounts.find((candidate) => candidate.public_id === account.id) : null;
-    return (adminMatch?.id ?? account.id) === selected;
-  }) ?? null;
+  const matching = stats.accounts.filter(a => (!providerFilter || a.type === providerFilter) && (!normalizedQuery ||
+    [providerDisplay(a.type).label,a.type,a.plan_type,a.id,nameOf(a),stateName[a.status]].some(value=>value?.toLowerCase().includes(normalizedQuery))));
+  const attentionCount = matching.filter(needsAttention).length;
+  const filteredAccounts = attentionOnly ? matching.filter(needsAttention) : matching;
+  const selectedAccount = stats.accounts.find(a=>a.id === selected || nameOf(a) === selected) ?? null;
+  const selectedAdmin = selectedAccount ? byPublicID.get(selectedAccount.id) : null;
   const toggleAction: AccountAction | null = selectedAdmin ? selectedAdmin.disabled ? "enable" : "disable" : null;
 
   const perform = async (nextAction: AccountAction) => {
@@ -2426,47 +2757,42 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
       <div className="view-title account-title">
         <h1>Accounts</h1>
         <div className="account-title-actions">
-          <button className="contribute-button" onClick={() => setContributing(true)}>Add pool account</button>
+          <button className="contribute-button" onClick={() => { updateURL({add:"1"},"push"); setContributing(true); }}>+ Add account</button>
           {!operatorToken && <button className="unlock-button" onClick={() => setUnlocking(true)}>Unlock controls</button>}
           {operatorToken && <button className="operator-badge" disabled={busy} onClick={reloadPool}>{busy ? "Reloading…" : "Reload pool"}</button>}
         </div>
       </div>
       {message && <div className={classNames("account-message", message.tone)} role="status" aria-live="polite">{message.text}</div>}
       <section className="account-filters" aria-label="Filter accounts">
-        <label><span>Search accounts</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Provider, plan, or account ID" /></label>
+        <label><span>Search accounts</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, plan or ID" /></label>
+        <select className="work-select" aria-label="Provider" value={providerFilter} onChange={e=>{setProviderFilter(e.target.value);updateURL({provider:e.target.value||null},"push")}}><option value="">All providers</option>{[...new Set(stats.accounts.map(a=>a.type))].sort().map(type=><option key={type} value={type}>{providerDisplay(type).label}</option>)}</select>
         <div>
-          <button className={!attentionOnly ? "active" : ""} aria-pressed={!attentionOnly} onClick={() => { updateURL({ accounts: null }, "push"); setAttentionOnly(false); }}>All <b>{stats.accounts.length}</b></button>
+          <button className={!attentionOnly ? "active" : ""} aria-pressed={!attentionOnly} onClick={() => { updateURL({ accounts: null }, "push"); setAttentionOnly(false); }}>All <b>{matching.length}</b></button>
           <button className={attentionOnly ? "active" : ""} aria-pressed={attentionOnly} onClick={() => { updateURL({ accounts: "attention" }, "push"); setAttentionOnly(true); }}>Needs attention <b>{attentionCount}</b></button>
         </div>
       </section>
       <div className={classNames("accounts-layout", selected && "inspecting")}>
         <div className="account-table" role="list" aria-label="Provider accounts" aria-hidden={mobileInspector && Boolean(selected) ? true : undefined}>
           <div className="account-row account-head" aria-hidden="true">
-            <span>Provider / plan / account</span><span>State</span><span>Weekly pace</span><span>Reset windows</span><span>24h burn</span><span>Return</span><span>Resets</span><span>Trend</span>
+            <span>Account / plan</span><span>Routing</span><span>Quota used · resets in</span><span>In flight</span><span>Cache hit</span>
           </div>
           {filteredAccounts.length === 0 && <div className="empty-state">{stats.accounts.length === 0 ? "No provider accounts are connected." : "No accounts match this filter."}</div>}
           {filteredAccounts.map((account) => {
-            const adminMatch = operatorToken ? adminAccounts.find((candidate) => candidate.public_id === account.id) : undefined;
-            const rowID = adminMatch?.id ?? account.id;
+            const rowID = account.id;
             const provider = providerDisplay(account.type);
             return (
               <button
-                className={classNames("account-row", selected === rowID && "selected")}
+                className={classNames("account-row", selectedAccount?.id === rowID && "selected")}
                 key={account.id}
                 onClick={(event) => { accountTriggerRef.current = event.currentTarget; updateURL({ account: rowID }, "push"); setSelected(rowID); }}
                 style={{ "--provider": provider.color } as CSSProperties}
-                aria-label={`Open ${provider.label} ${account.plan_type || "account"} details`}
+                aria-label={`Open ${provider.label} ${nameOf(account)} details: ${accountNote(account)}`}
               >
-                <span className="account-identity"><i className="provider-mark" aria-hidden="true" /><b>{provider.label}</b><small><em>{account.plan_type || "unknown plan"}</em><span>{operatorToken && adminMatch ? adminMatch.id : account.id}</span></small></span>
-                <span className={`state ${account.status}`} data-label="State">{account.status === "dead" ? "offline" : account.status}</span>
-                <span className="account-pace" data-label="Weekly pace"><WeeklyPace account={account} /></span>
-                <span className="account-windows" data-label="Reset windows">
-                  <AccountWindows account={account} compact />
-                </span>
-                <span data-label="24h burn">{formatTokens(accountThroughput(account))}</span>
-                <strong data-label="Return">{account.subscription_spend ? `${account.roi.toFixed(2)}×` : "—"}</strong>
-                <span className="account-resets" data-label="Resets"><ResetCreditBadge account={account} /></span>
-                <span className="account-spark" aria-hidden="true"><Sparkline data={[0, account.total_input_tokens, accountThroughput(account), account.total_output_tokens]} color={provider.dither} /></span>
+                <span className="account-identity"><i className="provider-mark" aria-hidden="true" /><b>{nameOf(account)}</b><small>{provider.label} · {account.plan_type || "No plan"}</small></span>
+                <span className="route-note"><b className={`health ${account.status}`}>{stateName[account.status]}</b>{needsAttention(account) && <small>{accountNote(account)}</small>}</span>
+                <span className="account-windows" data-label="Quota used · resets in"><AccountWindows account={account} compact /></span>
+                <span data-label="In flight">{account.inflight ?? "—"}</span>
+                <span data-label="Cache hit">{account.total_input_tokens || account.total_cached_tokens ? `${account.cache_hit_rate_pct.toFixed(0)}%` : "—"}</span>
               </button>
             );
           })}
@@ -2483,13 +2809,15 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
             <button ref={closeRef} className="inspector-close" onClick={closeInspector} aria-label="Close account details">Close</button>
             {selectedAccount ? (
               <>
-                <span className="inspector-code">Account details</span>
-                <h2 id="account-inspector-title">{selectedAccount.id}</h2>
+                <span className="inspector-code">Account details · {stateName[selectedAccount.status]}</span>
+                <h2 id="account-inspector-title">{nameOf(selectedAccount)}</h2>
+                <p className="account-note">{accountNote(selectedAccount)}</p>
                 <div className="inspector-provider" style={{ color: providerDisplay(selectedAccount.type).color }}>{providerDisplay(selectedAccount.type).label} · {selectedAccount.plan_type}</div>
                 <div className="account-admission">Added {formatAdmission(selectedAccount.account_added_at)} · Spend {money.format(selectedAccount.subscription_spend)}</div>
                 <div className="inspector-windows" aria-label="Account usage reset windows">
                   <AccountWindows account={selectedAccount} />
                 </div>
+                {selectedAccount.secondary_window_available && <WeeklyPace account={selectedAccount} />}
                 {selectedAccount.type === "codex" && (
                   <section className="inspector-reset-credits" aria-label="Banked usage resets">
                     <header><span>Banked usage resets</span><strong>{selectedAccount.reset_credits_known ? selectedAccount.reset_credits_available ?? 0 : "—"}</strong></header>
@@ -2498,8 +2826,8 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
                   </section>
                 )}
                 <div className="inspector-metrics">
-                  <Instrument label="24h burn" value={formatTokens(accountThroughput(selectedAccount))} accent />
-                  <Instrument label="Cache hit rate" value={`${selectedAccount.cache_hit_rate_pct.toFixed(1)}%`} />
+                  <Instrument label="In flight" value={String(selectedAccount.inflight ?? "—")} accent />
+                  <Instrument label="Cache hit rate" value={selectedAccount.total_input_tokens || selectedAccount.total_cached_tokens ? `${selectedAccount.cache_hit_rate_pct.toFixed(1)}%` : "—"} />
                   <Instrument label="API-equivalent value" value={money.format(selectedAccount.api_cost_estimate)} />
                   <Instrument label="Return on cost" value={selectedAccount.subscription_spend ? `${selectedAccount.roi.toFixed(2)}×` : "—"} />
                 </div>
@@ -2507,30 +2835,30 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
                   <>
                     <span className="inspector-code operator-section">Operator controls · {selectedAdmin.id}</span>
                     <div className="inspector-metrics operator-metrics">
-                      <Instrument label="Score" value={selectedAdmin.score.toFixed(2)} accent />
-                      <Instrument label="Penalty" value={selectedAdmin.penalty.toFixed(1)} danger={selectedAdmin.penalty > 2} />
-                      <Instrument label="In flight" value={String(selectedAdmin.inflight)} />
-                      <Instrument label="Primary" value={selectedAdmin.is_primary ? "Yes" : "No"} />
+                      <Instrument label="Score" value={selectedAccount.score.toFixed(2)} accent />
+                      <Instrument label="Penalty" value={selectedAccount.penalty.toFixed(1)} danger={selectedAccount.penalty > 2} />
+                      <Instrument label="Recorded output tokens" value={formatTokens(selectedAccount.total_output_tokens)} />
+                      <Instrument label="Primary" value={selectedAccount.is_primary ? "Yes" : "No"} />
                     </div>
-                    <pre className="score-trace">{selectedAdmin.score_tooltip || "No score detail is available."}</pre>
+                    <details><summary>How routing is calculated</summary><pre className="score-trace">{selectedAccount.score_tooltip || selectedAdmin.score_tooltip}</pre></details>
                     {selectedAdmin.needs_verification && selectedAdmin.verification_url && (
                       <a className="verification-link" href={selectedAdmin.verification_url} target="_blank" rel="noreferrer">Verify Google account</a>
                     )}
                     <div className="operator-actions">
                       {toggleAction && <button disabled={busy} className={isArmedAccountAction(action, selectedAdmin.id, toggleAction) ? "confirm" : ""} onClick={() => perform(toggleAction)}>{isArmedAccountAction(action, selectedAdmin.id, toggleAction) ? `Confirm ${selectedAdmin.disabled ? "enable" : "disable"}` : selectedAdmin.disabled ? "Enable account" : "Disable account"}</button>}
                       <button disabled={busy || !selectedAdmin.dead} className={isArmedAccountAction(action, selectedAdmin.id, "resurrect") ? "confirm" : ""} onClick={() => perform("resurrect")}>{isArmedAccountAction(action, selectedAdmin.id, "resurrect") ? "Confirm restore" : "Restore offline account"}</button>
-                      <button disabled={busy} className={isArmedAccountAction(action, selectedAdmin.id, "refresh") ? "confirm" : ""} onClick={() => perform("refresh")}>{isArmedAccountAction(action, selectedAdmin.id, "refresh") ? "Confirm refresh" : "Refresh credentials"}</button>
+                      <button disabled={busy || !!selectedAccount.frozen_until} className={isArmedAccountAction(action, selectedAdmin.id, "refresh") ? "confirm" : ""} onClick={() => perform("refresh")}>{isArmedAccountAction(action, selectedAdmin.id, "refresh") ? "Confirm refresh" : "Refresh credentials"}</button>
                     </div>
                   </>
                 ) : (
                   <div className="locked-inspector"><b>Operator controls are locked</b><p>Usage windows and account economics remain visible. Unlock only when you need to change pool state.</p><button onClick={() => setUnlocking(true)}>Unlock controls</button></div>
                 )}
               </>
-            ) : null}
+            ) : <p role="status">This account is no longer in the pool.</p>}
           </aside>
         )}
       </div>
-      {contributing && <AccountContribution onClose={() => setContributing(false)} onAdded={async () => { await onAccountsChanged(); setContributing(false); }} />}
+      {contributing && <AccountContribution onClose={closeAdd} onAdded={async () => { await onAccountsChanged(); closeAdd(); }} />}
       {unlocking && <OperatorUnlock onClose={() => setUnlocking(false)} onUnlocked={(token, accounts) => { onUnlocked(token, accounts); setUnlocking(false); }} />}
     </div>
   );
@@ -2565,67 +2893,101 @@ function OperatorUnlock({ onClose, onUnlocked }: { onClose: () => void; onUnlock
   );
 }
 
-function Models({ models }: { models: ModelDescriptor[] }) {
-	const [query, setQuery] = useState("");
-	const [provider, setProvider] = useState<Provider | "all">("all");
-	const [copied, setCopied] = useState("");
-	const providers = [...new Set(models.map((model) => model.provider))].sort();
-	const normalizedQuery = query.trim().toLowerCase();
-	const filtered = models.filter((model) => {
-		if (provider !== "all" && model.provider !== provider) return false;
-		if (!normalizedQuery) return true;
-		return [model.id, model.name, model.upstream_id, ...(model.aliases ?? [])]
-			.filter(Boolean)
-			.some((value) => String(value).toLowerCase().includes(normalizedQuery));
-	});
-	const available = models.filter((model) => model.available_now).length;
-	const copyID = async (id: string) => {
-		try {
-			await navigator.clipboard.writeText(id);
-			setCopied(id);
-			window.setTimeout(() => setCopied(""), 1400);
-		} catch {
-			setCopied("");
-		}
-	};
-	return (
-		<div className="signal-view models-view">
-			<div className="view-title"><h1>Supported models</h1><p>Search the routing names accepted by the pool and see whether capacity is available now.</p></div>
-			<div className="model-summary" aria-label="Model catalog summary">
-				<Instrument label="Routing names" value={String(models.length)} note="canonical IDs and aliases" accent />
-				<Instrument label="Available now" value={String(available)} note={`${models.length - available} waiting for capacity`} />
-				<Instrument label="Providers" value={String(providers.length)} note="routing automatically" />
-			</div>
-			<div className="model-controls">
-				<label><span>SEARCH</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="model name or alias" /></label>
-				<div className="model-provider-filter" aria-label="Filter by provider">
-					<button className={provider === "all" ? "active" : ""} onClick={() => setProvider("all")}>ALL</button>
-					{providers.map((id) => <button key={id} className={provider === id ? "active" : ""} onClick={() => setProvider(id)}>{PROVIDERS[id].label}</button>)}
-				</div>
-				<span>{filtered.length} MATCHES</span>
-			</div>
-			<div className="model-table" role="table" aria-label="Supported model routing names">
-				<div className="model-row model-head" role="row"><span>ROUTING ID / ALIASES</span><span>PROVIDER</span><span>STATUS</span><span>PROTOCOLS</span><span>CONTEXT</span><span>OUTPUT</span><span>ACCOUNTS</span></div>
-				{filtered.map((model) => {
-					const reset = model.next_reset_at ? new Date(model.next_reset_at) : null;
-					const context = model.max_context_window || model.contextWindow;
-					const hasReset = Boolean(reset && !Number.isNaN(reset.valueOf()) && reset.getUTCFullYear() > 2000);
-					return <div className="model-row" role="row" key={`${model.provider}:${model.id}`} style={{ "--provider": PROVIDERS[model.provider].color } as CSSProperties}>
-						<span className="model-route"><button onClick={() => copyID(model.id)}>{copied === model.id ? "COPIED" : model.id}</button><small>{model.name && model.name !== model.id ? model.name : "canonical"}{model.aliases?.length ? ` · ${model.aliases.join(" · ")}` : ""}</small></span>
-						<span className="model-provider">{PROVIDERS[model.provider].label}</span>
-						<span className={classNames("model-status", model.available_now ? "available" : "unavailable")}>{model.available_now ? "AVAILABLE" : hasReset && reset ? `RESET ${reset.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "UNAVAILABLE"}{model.stale ? " / STALE" : ""}</span>
-						<span>{(model.protocols?.length ? model.protocols : [model.protocol]).join(" / ")}</span>
-						<span title={model.contextWindow && context !== model.contextWindow ? `Default: ${formatTokens(model.contextWindow)}` : undefined}>{context ? formatTokens(context) : "n/a"}</span>
-						<span>{model.max_output_tokens ? formatTokens(model.max_output_tokens) : "n/a"}</span>
-						<span>{model.available_accounts ?? 0}/{model.supporting_accounts ?? 0}</span>
-					</div>;
-				})}
-				{filtered.length === 0 && <div className="model-empty">NO ROUTING NAMES MATCH THIS FILTER</div>}
-			</div>
-		</div>
-	);
+function Models({ models, onUse }: { models: ModelDescriptor[]; onUse: (id: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [provider, setProvider] = useState<Provider | "all">("all");
+  const [availableOnly, setAvailableOnly] = useState(false);
+  const providers = [...new Set(models.map((model) => model.provider))].sort();
+  const normalizedQuery = query.trim().toLowerCase();
+  const filtered = models.filter((model) => {
+    if (provider !== "all" && model.provider !== provider) return false;
+    if (availableOnly && !model.available_now) return false;
+    if (!normalizedQuery) return true;
+    return [model.id, model.name, model.upstream_id, ...(model.aliases ?? [])]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(normalizedQuery));
+  });
+  const available = models.filter((model) => model.available_now).length;
+  return (
+    <div className="signal-view models-view">
+      <div className="view-title">
+        <h1>Models</h1>
+        <p>
+          {available} of {models.length} routing IDs available now. Choose a model for a ready-to-run API example.
+        </p>
+      </div>
+      <div className="catalog-filters">
+        <input
+          aria-label="Search models"
+          placeholder="Search by model or alias"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <select
+          className="work-select"
+          aria-label="Model provider"
+          value={provider}
+          onChange={(e) => setProvider(e.target.value as Provider | "all")}
+        >
+          <option value="all">All providers</option>
+          {providers.map((p) => (
+            <option key={p} value={p}>
+              {providerDisplay(p).label}
+            </option>
+          ))}
+        </select>
+        <label>
+          <input type="checkbox" checked={availableOnly} onChange={(e) => setAvailableOnly(e.target.checked)} />{" "}
+          Available now
+        </label>
+        <span>{filtered.length} matches</span>
+      </div>
+      <div className="route-list" aria-label="Model routes">
+        {filtered.map((model) => {
+          const reset = model.next_reset_at ? new Date(model.next_reset_at) : null;
+          const context = model.max_context_window || model.contextWindow;
+          const style = apiStyle(model);
+          return (
+            <div className="catalog-row" key={`${model.provider}:${model.id}`}>
+              <div>
+                <strong>{model.id}</strong>
+                <small>
+                  {[
+                    providerDisplay(model.provider).label,
+                    style || model.protocol,
+                    context && `${formatTokens(context)} context`,
+                    model.max_output_tokens && `${formatTokens(model.max_output_tokens)} output`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+                {model.aliases?.length ? <small>Aliases: {model.aliases.join(", ")}</small> : null}
+              </div>
+              <span className={`health ${model.available_now ? "healthy" : ""}`}>
+                {model.available_now
+                  ? "Available"
+                  : reset && reset.getUTCFullYear() > 2000
+                    ? `Resets ${reset.toLocaleString()}`
+                    : "Unavailable"}
+                {model.stale ? " · stale" : ""}
+                {model.supporting_accounts !== undefined && (
+                  <small>
+                    {model.available_accounts ?? 0} / {model.supporting_accounts} accounts
+                  </small>
+                )}
+              </span>
+              <div className="work-actions">
+                <CopyButton text={model.id} label="Copy ID" />
+                {style && <button onClick={() => onUse(model.id)}>Use model →</button>}
+              </div>
+            </div>
+          );
+        })}
+        {filtered.length === 0 && <div className="model-empty">NO ROUTING NAMES MATCH THIS FILTER</div>}
+      </div>
+    </div>
+  );
 }
-
 
 function EmptyChart({ label }: { label: string }) {
   return <div className="empty-chart"><span>{label}</span><i aria-hidden="true" /></div>;

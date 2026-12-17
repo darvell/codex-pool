@@ -11,6 +11,7 @@ import "@fontsource/ibm-plex-mono/600.css";
 import "@fontsource/ibm-plex-sans-condensed/400.css";
 import "@fontsource/ibm-plex-sans-condensed/500.css";
 import "./styles.css";
+import "./workspace.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

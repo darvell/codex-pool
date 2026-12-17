@@ -115,6 +115,12 @@ describe("resource dashboards", () => {
     ])).toEqual([]);
   });
 
+  it("does not suggest shifting traffic to unavailable seats", () => {
+    const unavailable = (["dead", "disabled", "reserved", "frozen", "verify", "cooldown", "degraded"] as const).map(status => account({status, secondary_window_used_pct:5}));
+    expect(accountFlow(unavailable)).toEqual([]);
+    expect(accountFlow([account({alias:"work", secondary_window_used_pct:5})])[0].name).toBe("work");
+  });
+
   it("identifies accounts that exhaust and accounts with stranded capacity", () => {
     const rows = accountFlow([
       account({ id: "hot", secondary_window_used_pct: 45 }),

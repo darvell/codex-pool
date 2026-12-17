@@ -380,8 +380,7 @@ func (s *usageStore) recordWithCost(u RequestUsage, costUSD float64) error {
 				return fmt.Errorf("decode account usage %q: %w", u.AccountID, err)
 			}
 		}
-		agg.TotalInputTokens += u.InputTokens
-		agg.TotalCachedTokens += u.CachedInputTokens
+		agg.addInput(u)
 		agg.TotalOutputTokens += u.OutputTokens
 		agg.TotalReasoningTokens += u.ReasoningTokens
 		agg.TotalBillableTokens += u.BillableTokens

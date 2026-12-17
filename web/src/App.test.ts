@@ -257,6 +257,7 @@ describe("Mine client API keys", () => {
     clients = [{ id: "laptop", label: "Work laptop", status: "active" }, { id: "server", label: "Home server", status: "active" }];
     config = async (url) => jsonResponse({ access_token: `signed-key-${url.split("/").pop()}` });
     fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/me/models") return jsonResponse({models:[{id:"gpt-6-astra",provider:"codex",protocol:"openai",available_now:true}]});
       if (url === "/api/auth/me") return jsonResponse({ id: "guest", kind: "guest", status: "active", display_name: "Guest" });
       if (url.startsWith("/api/me/usage")) return jsonResponse({ hourly: [] });
       if (url === "/api/me/clients" && init?.method === "POST") {
@@ -306,17 +307,17 @@ describe("Mine client API keys", () => {
 
   it("renders Astra onboarding examples in the OpenAI SDK setup", async () => {
     await click("Setup");
-    await click("OpenAI SDK");
-    const examples = [...container.querySelectorAll(".tool-detail pre")].map((item) => item.textContent);
-    expect(examples).toHaveLength(3);
-    expect(examples[0]).toContain('client.responses.create(model="gpt-6-astra"');
-    expect(examples[1]).toContain('client.responses.create({ model: "gpt-6-astra"');
-    expect(examples[2]).toContain('"model":"gpt-6-astra"');
-    for (const example of examples) {
+    await click("API & SDKs");
+    for (const lang of ["Python", "TypeScript", "curl"]) {
+      await click(lang);
+      const example = container.querySelector(".tool-detail pre")!.textContent!;
+      expect(example).toContain("gpt-6-astra");
       expect(example).toContain("https://pool.example.test/v1");
-      expect(example).toContain("signed-key-setup-laptop");
-      expect(example).not.toMatch(/gpt-5\.6-(luna|sol)/);
+      expect(example).toContain("POOL_API_KEY");
+      expect(example).not.toContain("signed-key-setup-laptop");
     }
+    await click("Copy API key");
+    expect(clipboard).toHaveBeenLastCalledWith("signed-key-setup-laptop");
   });
 
   it("aborts hidden and superseded loads, ignores late keys, and retries failures", async () => {

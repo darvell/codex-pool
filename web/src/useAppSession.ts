@@ -11,16 +11,17 @@ export function useAppSession() {
   const [pendingJoin, setPendingJoin] = useState<{ token: string; current: PassportPrincipal } | null>(null);
   const [recoveryToken, setRecoveryToken] = useState("");
   const [joinError, setJoinError] = useState("");
-  const data = usePoolData(passport);
+  const data = usePoolData(passport, view);
   const { refresh } = data;
   const [operatorToken, setOperatorToken] = useState(storedAdminToken());
   const [adminAccounts, setAdminAccounts] = useState<AdminAccount[]>([]);
   const adminLoadVersion = useRef(0);
 
   const goToView = useCallback((nextView: View, params: Record<string, string | null> = {}) => {
+    if (nextView === view && !Object.keys(params).length) return;
     updateURL({ ...viewChanges(nextView), ...params }, "push");
     setView(nextView);
-  }, []);
+  }, [view]);
 
   useEffect(() => {
     const boot = async () => {
@@ -41,8 +42,7 @@ export function useAppSession() {
           }
           if (result.principal) {
             setPassport(result.principal);
-            setView("mine");
-            if (result.principal.kind !== "guest") await refresh();
+            setView("setup");
             return;
           }
         } catch (cause) {
@@ -53,8 +53,6 @@ export function useAppSession() {
       try {
         const principal = await loadPassportMe();
         setPassport(principal);
-        if (principal.kind === "guest") setView("mine");
-        else await refresh();
       } catch {
         const legacy = storedFriendSession();
         if (legacy?.download_token) {
@@ -93,11 +91,16 @@ export function useAppSession() {
   }, [passport, view]);
 
   useEffect(() => {
-    if (!passport || passport.kind === "guest") { return; }
-    refresh();
-    const timer = window.setInterval(refresh, 30_000);
-    return () => window.clearInterval(timer);
-  }, [passport, refresh]);
+    if (!passport || !allowedViews(passport).includes(view)) return;
+    const visibleRefresh = () => { if (!document.hidden) void refresh(true); };
+    void refresh();
+    const timer = window.setInterval(visibleRefresh, 30_000);
+    document.addEventListener("visibilitychange", visibleRefresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visibleRefresh);
+    };
+  }, [passport, view, refresh]);
 
   useEffect(() => {
     const version = ++adminLoadVersion.current;

@@ -204,8 +204,8 @@ export async function loadSignalAnalytics(): Promise<SignalAnalytics> {
   };
 }
 
-export async function loadModelCatalog(): Promise<ModelCatalog> {
-  const catalog = await decode<ModelCatalog>(await fetch("/api/pool/catalog", { credentials: "same-origin", cache: "no-store" }));
+export async function loadModelCatalog(personal = false): Promise<ModelCatalog> {
+  const catalog = await decode<ModelCatalog>(await fetch(personal ? "/api/me/models" : "/api/pool/catalog", { credentials: "same-origin", cache: "no-store" }));
   return { models: catalog.models ?? [] };
 }
 

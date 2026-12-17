@@ -32,6 +32,7 @@ export interface DailyDemandPoint {
 }
 
 export interface AccountFlow {
+  name: string;
   id: string;
   provider: Provider;
   usedPct: number;
@@ -103,7 +104,7 @@ export function capacityForecasts(accounts: AccountStats[], bufferRatio = 0.2): 
     const rows = accounts.filter((account) => account.type === provider);
     const activeAccounts = rows.filter((account) => account.status === "healthy" || account.status === "degraded").length;
     const measured = rows.flatMap((account) => {
-      if (account.status === "dead" || !account.secondary_window_available || account.secondary_window_used_pct < 0) return [];
+      if (!["healthy", "degraded", "cooldown"].includes(account.status) || !account.secondary_window_available || account.secondary_window_used_pct < 0) return [];
       const estimate = weeklyQuotaEstimate(account);
       if (!estimate) return [];
       return [{ loadEquivalents: estimate.loadEquivalent, elapsedMinutes: estimate.elapsedMinutes, fullInMinutes: estimate.fullInMinutes, resetMinutes: account.secondary_reset_minutes }];
@@ -173,7 +174,7 @@ export function dailyDemandSeries(hourly: HourlyUsage[]): DailyDemandPoint[] {
 
 export function accountFlow(accounts: AccountStats[]): AccountFlow[] {
   return accounts.flatMap((account) => {
-    if (account.status === "dead" || !account.secondary_window_available) return [];
+    if (account.status !== "healthy" || !account.secondary_window_available) return [];
     const estimate = weeklyQuotaEstimate(account);
     if (!estimate) return [];
     const projectedFinalPct = estimate.projectedFinalPct;
@@ -184,6 +185,7 @@ export function accountFlow(accounts: AccountStats[]): AccountFlow[] {
           : "balanced";
     return [{
       id: account.id,
+      name: account.alias || account.id,
       provider: account.type,
       usedPct: account.secondary_window_used_pct,
       projectedFinalPct,

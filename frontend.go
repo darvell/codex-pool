@@ -523,7 +523,10 @@ type AccountStats struct {
 	ID                        string               `json:"id"` // hashed
 	Type                      string               `json:"type"`
 	PlanType                  string               `json:"plan_type"`
-	Status                    string               `json:"status"` // healthy, degraded, dead
+	Alias                     string               `json:"alias,omitempty"`
+	Status                    string               `json:"status"`
+	Inflight                  int64                `json:"inflight"`
+	FrozenUntil               string               `json:"frozen_until,omitempty"`
 	Penalty                   float64              `json:"penalty"`
 	PrimaryWindowUsed         float64              `json:"primary_window_used_pct"`
 	SecondaryWindowUsed       float64              `json:"secondary_window_used_pct"`
@@ -615,6 +618,12 @@ func quotaPaceRatio(usedPercent float64, resetMinutes, windowMinutes int) float6
 }
 
 func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	showNames := false
+	if h.passport != nil && operatorAccessFromRequest(r) == nil {
+		pr, _ := h.passport.authenticate(r)
+		showNames = pr != nil && pr.Kind == PrincipalOperator
+	}
 	accounts := h.pool.allAccounts()
 
 	stats := PoolStats{
@@ -629,20 +638,28 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 
 	billingInputs := make([]accountBillingInput, 0, len(accounts))
 
-	var totalInput, totalCached, totalOutput, totalReasoning, totalBillable int64
+	var totalInput, totalCached, totalOutput, totalReasoning, totalBillable, promptTokens int64
 	var primarySum, secondarySum float64
 	var primaryCount, secondaryCount int
 	activeCount := 0
 
 	for _, acc := range accounts {
+		h.pool.mu.RLock()
 		acc.mu.Lock()
-
+		reserved := h.pool.chatGPTReservedLocked(acc)
+		h.pool.mu.RUnlock()
 		status := "healthy"
-		if acc.Dead || acc.Disabled {
+		if acc.Disabled {
+			status = "disabled"
+		} else if acc.Dead {
 			status = "dead"
+		} else if acc.frozenUntil().After(stats.GeneratedAt) {
+			status = "frozen"
+		} else if reserved {
+			status = "reserved"
 		} else if acc.NeedsVerification {
 			status = "verify"
-		} else if accountCoolingDownLocked(acc, stats.GeneratedAt) || accountUsageExhaustedLocked(acc) {
+		} else if !accountAvailableForRoutingLocked(acc, stats.GeneratedAt) {
 			status = "cooldown"
 		} else if acc.Penalty > 2.0 || accountOverloadedLocked(acc, stats.GeneratedAt) {
 			status = "degraded"
@@ -654,8 +671,10 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 		accType := string(acc.Type)
 
 		cacheHitRate := float64(0)
-		if acc.Totals.TotalInputTokens > 0 {
-			cacheHitRate = float64(acc.Totals.TotalCachedTokens) / float64(acc.Totals.TotalInputTokens) * 100
+		prompt := acc.Totals.promptTokens(acc.Type)
+		promptTokens += prompt
+		if prompt > 0 {
+			cacheHitRate = float64(acc.Totals.TotalCachedTokens) / float64(prompt) * 100
 		}
 
 		primaryReset := 0
@@ -689,6 +708,7 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 			Type:                     accType,
 			PlanType:                 formatPlanWithTier(acc.PlanType, acc.RateLimitTier),
 			Status:                   status,
+			Inflight:                 acc.liveInflightLocked(),
 			Penalty:                  acc.Penalty,
 			PrimaryWindowUsed:        primaryUsed,
 			SecondaryWindowUsed:      secondaryUsed,
@@ -713,6 +733,12 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 			ScoreTooltip:             scoreTooltip,
 			ResetCreditsAvailable:    acc.ResetCreditsAvailable,
 			ResetCreditsKnown:        !acc.ResetCreditsRetrievedAt.IsZero(),
+		}
+		if showNames {
+			as.Alias = acc.ID
+		}
+		if until := acc.frozenUntil(); until.After(stats.GeneratedAt) {
+			as.FrozenUntil = until.Format(time.RFC3339)
 		}
 		for _, credit := range acc.RateLimitResetCredits {
 			as.ResetCreditExpirations = append(as.ResetCreditExpirations, credit.ExpiresAt.UTC().Format(time.RFC3339Nano))
@@ -757,8 +783,8 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 	stats.ActiveAccounts = activeCount
 
 	overallCacheRate := float64(0)
-	if totalInput > 0 {
-		overallCacheRate = float64(totalCached) / float64(totalInput) * 100
+	if promptTokens > 0 {
+		overallCacheRate = float64(totalCached) / float64(promptTokens) * 100
 	}
 
 	avgPrimary := float64(0)

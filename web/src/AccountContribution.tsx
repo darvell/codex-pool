@@ -104,9 +104,10 @@ export function AccountContribution({ onClose, onAdded }: { onClose: () => void;
       <form className="operator-dialog contribution-dialog" onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="contribution-title">
         <h2 id="contribution-title">Add a pool account</h2>
         <p>Other pool members will be able to use this account.</p>
-        <div className="contribution-providers" aria-label="Provider">
-          {CONTRIBUTION_PROVIDERS.map((candidate) => <button type="button" key={candidate.id} className={provider === candidate.id ? "active" : ""} disabled={busy} aria-pressed={provider === candidate.id} onClick={() => choose(candidate.id)}>{candidate.label}</button>)}
-        </div>
+        {(["Sign in", "API key", "Auth file"] as const).map(group=><div className="contribution-providers" key={group} role="group" aria-label={group}>
+          <span>{group}</span>
+          {CONTRIBUTION_PROVIDERS.filter(({mode})=>(mode==="key"?"API key":mode==="json"?"Auth file":"Sign in")===group).map(candidate=><button type="button" key={candidate.id} className={provider===candidate.id?"active":""} disabled={busy} aria-pressed={provider===candidate.id} onClick={()=>choose(candidate.id)}>{candidate.label}</button>)}
+        </div>)}
         {selected.mode === "device" ? (
           <div className="contribution-oauth">
             <p>Use your Pro or Team account. Disable pay-as-you-go to avoid extra charges.</p>

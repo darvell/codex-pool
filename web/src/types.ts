@@ -163,10 +163,13 @@ export interface FriendSession {
 }
 
 export interface AccountStats {
+  alias?: string;
   id: string;
   type: Provider;
   plan_type: string;
-  status: "healthy" | "degraded" | "cooldown" | "verify" | "dead";
+  status: "healthy" | "degraded" | "cooldown" | "verify" | "dead" | "frozen" | "disabled" | "reserved";
+  frozen_until?: string;
+  inflight?: number;
   penalty: number;
   primary_window_used_pct: number;
   secondary_window_used_pct: number;

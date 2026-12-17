@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
+import type { View } from "./navigation";
 import { usePoolData } from "./usePoolData";
 
 const operator = { id: "operator-test", kind: "operator", status: "active" } as const;
@@ -9,20 +10,35 @@ let root: Root;
 let dom: JSDOM;
 let fetcher: ReturnType<typeof vi.fn>;
 
-function PoolDataView() {
-  const data = usePoolData(operator);
-  return createElement("div", null,
-    createElement("button", { onClick: () => { void data.refresh(); } }, "Refresh"),
+function PoolDataView({ view = "quota-waste" }: { view?: View }) {
+  const data = usePoolData(operator, view);
+  return createElement(
+    "div",
+    null,
+    createElement(
+      "button",
+      {
+        onClick: () => {
+          void data.refresh();
+        },
+      },
+      "Refresh",
+    ),
+    createElement("button", { onClick: () => void data.refresh(true) }, "Poll"),
     createElement("button", { onClick: () => data.setQuotaWasteDays(90) }, "90 days"),
-    createElement("pre", null, JSON.stringify({
-      accounts: data.stats?.total_accounts,
-      hours: data.signal?.hourly.length,
-      models: data.models.map(model => model.id),
-      quotaDays: data.quotaWaste?.days,
-      error: data.error,
-      failuresError: data.failureInsightsError,
-      quotaError: data.quotaWasteError,
-    })),
+    createElement(
+      "pre",
+      null,
+      JSON.stringify({
+        accounts: data.stats?.total_accounts,
+        hours: data.signal?.hourly.length,
+        models: data.models.map((model) => model.id),
+        quotaDays: data.quotaWaste?.days,
+        error: data.error,
+        failuresError: data.failureInsightsError,
+        quotaError: data.quotaWasteError,
+      }),
+    ),
   );
 }
 
@@ -46,7 +62,7 @@ afterEach(async () => {
 });
 
 async function click(label: string) {
-  const button = [...document.querySelectorAll("button")].find(item => item.textContent === label)!;
+  const button = [...document.querySelectorAll("button")].find((item) => item.textContent === label)!;
   await act(async () => button.click());
 }
 
@@ -59,48 +75,72 @@ function response(body: unknown, status = 200) {
 }
 
 function coreResponse(path: string, generation: number) {
-  if (path === "/api/pool/stats") { return response({ total_accounts: generation }); }
-  if (path.startsWith("/api/pool/signal")) { return response({ hourly: Array(generation).fill({}) }); }
-  if (path === "/api/pool/catalog") { return response({ models: [{ id: `model-${generation}` }] }); }
-  if (path.startsWith("/api/pool/failure-insights")) { return response({ groups: [], total: generation }); }
+  if (path === "/api/pool/stats") {
+    return response({ total_accounts: generation });
+  }
+  if (path.startsWith("/api/pool/signal")) {
+    return response({ hourly: Array(generation).fill({}) });
+  }
+  if (path === "/api/pool/catalog") {
+    return response({ models: [{ id: `model-${generation}` }] });
+  }
+  if (path.startsWith("/api/pool/failure-insights")) {
+    return response({ groups: [], total: generation });
+  }
   throw new Error(`Unexpected request ${path}`);
 }
 
 describe("pool data refresh", () => {
-  it("commits required resources together and keeps optional failures separate", async () => {
-    let generation = 1;
+  it("loads only the visible workspace and isolates report errors", async () => {
     let failSignal = false;
-    let failQuota = false;
-    const quotaCalls: string[] = [];
     fetcher.mockImplementation(async (path: string) => {
-      if (path.startsWith("/api/pool/quota-waste")) {
-        quotaCalls.push(path);
-        return failQuota ? response({ error: "quota unavailable" }, 503) : response({ days: 30 });
-      }
-      if (path.startsWith("/api/pool/failure-insights")) { return response({ error: "failures unavailable" }, 503); }
-      if (failSignal && path.startsWith("/api/pool/signal")) { return response({ error: "signal unavailable" }, 503); }
-      return coreResponse(path, generation);
+      if (path.includes("failure-insights")) return response({ error: "failures unavailable" }, 503);
+      if (path.includes("quota-waste")) return response({ error: "quota unavailable" }, 503);
+      if (path.includes("signal") && failSignal) return response({ error: "signal unavailable" }, 503);
+      return coreResponse(path, 1);
     });
-    await click("Refresh");
-    expect(displayed()).toEqual({ accounts: 1, hours: 1, models: ["model-1"], quotaDays: 30, error: "", failuresError: "failures unavailable", quotaError: "" });
-    generation = 2;
+    const open = async (view: View) => {
+      fetcher.mockClear();
+      await act(async () => root.render(createElement(PoolDataView, { view })));
+      await click("Refresh");
+    };
+    await open("accounts");
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual(["/api/pool/stats"]);
+    expect(displayed().accounts).toBe(1);
+    await open("models");
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual(["/api/pool/catalog"]);
+    expect(displayed().models).toEqual(["model-1"]);
+    await open("insights");
+    expect(displayed()).toMatchObject({ hours: 1, error: "", failuresError: "failures unavailable" });
     failSignal = true;
     await click("Refresh");
-    expect(displayed()).toEqual({ accounts: 1, hours: 1, models: ["model-1"], quotaDays: 30, error: "signal unavailable", failuresError: "failures unavailable", quotaError: "" });
-    expect(quotaCalls).toHaveLength(1);
-    generation = 3;
-    failSignal = false;
-    failQuota = true;
+    expect(displayed()).toMatchObject({ hours: 1, error: "signal unavailable" });
+    await open("quota-waste");
+    expect(displayed()).toMatchObject({ error: "", quotaError: "quota unavailable" });
+  });
+
+  it("keeps an unfinished refresh across a polling tick", async () => {
+    let finish!: (value: Response) => void;
+    fetcher.mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
     await click("Refresh");
-    expect(displayed()).toEqual({ accounts: 3, hours: 3, models: ["model-3"], error: "", failuresError: "failures unavailable", quotaError: "quota unavailable" });
+    await click("Poll");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => finish(response({ days: 30 })));
+    expect(displayed().quotaDays).toBe(30);
   });
 
   it("ignores a quota response from an older history window", async () => {
     let resolveOld!: (value: Response) => void;
-    const older = new Promise<Response>(resolve => { resolveOld = resolve; });
+    const older = new Promise<Response>((resolve) => {
+      resolveOld = resolve;
+    });
     fetcher.mockImplementation(async (path: string) => {
-      if (path === "/api/pool/quota-waste?days=30") { return older; }
-      if (path === "/api/pool/quota-waste?days=90") { return response({ days: 90 }); }
+      if (path === "/api/pool/quota-waste?days=30") {
+        return older;
+      }
+      if (path === "/api/pool/quota-waste?days=90") {
+        return response({ days: 90 });
+      }
       return coreResponse(path, 1);
     });
     await click("Refresh");

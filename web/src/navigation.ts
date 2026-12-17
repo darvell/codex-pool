@@ -3,16 +3,16 @@ import type { PassportPrincipal } from "./types";
 type Role = PassportPrincipal["kind"];
 type Workspace = { label: string; group: Partial<Record<Role, string>>; guestLabel?: string; query?: string };
 const WORKSPACES = {
-  pulse: { label: "Pool status", group: { operator: "Operate" } },
-  insights: { label: "Insights", group: { operator: "Operate" }, query: "insight" },
-  "quota-waste": { label: "Quota waste", group: { operator: "Operate" } },
-  models: { label: "Models", group: { operator: "Operate" } },
-  accounts: { label: "Accounts", group: { operator: "Manage" }, query: "accounts" },
-  passes: { label: "Guest passes", group: { operator: "Manage", member: "Sharing" } },
-  console: { label: "Members", group: { operator: "Manage" } },
-  "operator-api": { label: "Operator API", group: { operator: "Manage" } },
-  mine: { label: "Your usage", guestLabel: "Usage", group: { operator: "Personal", member: "Personal", guest: "Your access" } },
-  setup: { label: "Setup", group: { operator: "Personal", member: "Personal", guest: "Your access" } },
+  pulse: { label: "Overview", group: { operator: "Pool" } },
+  accounts: { label: "Accounts", group: { operator: "Pool" }, query: "accounts" },
+  insights: { label: "Insights", group: { operator: "Pool" }, query: "insight" },
+  "quota-waste": { label: "Quota waste", group: { operator: "Pool" } },
+  console: { label: "Members", group: { operator: "Access" } },
+  passes: { label: "Guest passes", group: { operator: "Access", member: "Sharing" } },
+  "operator-api": { label: "Admin API keys", group: { operator: "Access" } },
+  setup: { label: "Setup", group: { operator: "Connect", member: "Personal", guest: "Your access" } },
+  models: { label: "Models", group: { operator: "Connect", member: "Personal", guest: "Your access" } },
+  mine: { label: "Your usage", guestLabel: "Usage", group: { operator: "Connect", member: "Personal", guest: "Your access" } },
 } satisfies Record<string, Workspace>;
 export type View = keyof typeof WORKSPACES;
 type HistoryMode = "push" | "replace";
@@ -53,7 +53,7 @@ export function updateURL(changes: Record<string, string | null>, mode: HistoryM
 }
 
 export function viewChanges(view: View) {
-  const changes: Record<string, string | null> = { account: null, member: null, view };
+  const changes: Record<string, string | null> = { account: null, member: null, provider: null, add: null, model: null, view };
   for (const [id, entry] of Object.entries(WORKSPACES) as Array<[View, Workspace]>) {
     if (entry.query && view !== id) { changes[entry.query] = null; }
   }

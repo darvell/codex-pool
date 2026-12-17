@@ -39,10 +39,10 @@ export function setupCommands(base: string, token: string): Record<string, Setup
     },
     pi: {
       name: "Pi",
-      install: "npm install -g pi-cli",
+      install: "npm install -g @earendil-works/pi-coding-agent",
       oneliner: `curl -sL "${base}/setup/pi/${token}" | bash`,
       powershell: `irm "${base}/setup/pi/${token}?shell=powershell" | iex`,
-      manual: [{ file: "pi models.json", url: `${base}/config/pi/${token}` }],
+      manual: [{ file: "~/.pi/agent/models.json", url: `${base}/config/pi/${token}` }],
     },
   };
 }
