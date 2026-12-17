@@ -571,6 +571,7 @@ func relayWebSocket(
 }
 
 type webSocketWriter struct {
+	seat *Account
 	conn *websocket.Conn
 	mu   sync.Mutex
 }
@@ -578,12 +579,18 @@ type webSocketWriter struct {
 func (w *webSocketWriter) Write(ctx context.Context, msgType websocket.MessageType, data []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.seat.frozen() {
+		return errCodexFrozen
+	}
 	return w.conn.Write(ctx, msgType, data)
 }
 
 func (w *webSocketWriter) Ping(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.seat.frozen() {
+		return nil
+	}
 	return w.conn.Ping(ctx)
 }
 

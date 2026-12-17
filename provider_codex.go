@@ -116,6 +116,9 @@ func (p *CodexProvider) SetAuthHeaders(req *http.Request, acc *Account) {
 }
 
 func (p *CodexProvider) RefreshToken(ctx context.Context, acc *Account, transport http.RoundTripper) error {
+	if acc.frozen() {
+		return errCodexFrozen
+	}
 	ctx, cancel := context.WithTimeout(ctx, codexRefreshTimeout)
 	defer cancel()
 	unlock, err := lockCodexFile(ctx, acc.File)
@@ -128,7 +131,7 @@ func (p *CodexProvider) RefreshToken(ctx context.Context, acc *Account, transpor
 		return err
 	}
 	acc.mu.Lock()
-	unavailable := acc.Dead || acc.Disabled || auth.Dead || auth.Disabled
+	unavailable := acc.frozen() || acc.Dead || acc.Disabled || auth.Dead || auth.Disabled
 	matches := codexFileMatches(acc, auth)
 	acc.mu.Unlock()
 	if unavailable {

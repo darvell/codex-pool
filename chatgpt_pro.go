@@ -100,7 +100,7 @@ func (p *poolState) proCandidate(ip string) *Account {
 		plan := normalizeCodexPlanType(account.PlanType)
 		eligible := account.Type == AccountTypeCodex && (plan == "pro" || plan == "promax") &&
 			!p.chatGPTReservedLocked(account) && !account.Disabled && !account.Dead &&
-			!account.RateLimitUntil.After(now) && accountAllowsClientIPLocked(account, ip) &&
+			!account.frozenUntil().After(now) && !account.RateLimitUntil.After(now) && accountAllowsClientIPLocked(account, ip) &&
 			!primaryUsageBlocksRoutingLocked(account, accountPrimaryUsageLocked(account)) &&
 			accountSecondaryUsageLocked(account) < secondaryHardExcludeThreshold
 		score := scoreAccountLocked(account, now)
@@ -128,7 +128,7 @@ func (c *chatGPTProClient) account() (*Account, error) {
 	if c.h.pool.chatGPTReservedLocked(account) || chatGPTPhysicalLocked(account) != c.identity {
 		return nil, errors.New("Pro account binding changed")
 	}
-	if account.Disabled || account.Dead || account.RateLimitUntil.After(time.Now()) || !accountAllowsClientIPLocked(account, c.ip) {
+	if account.Disabled || account.Dead || account.frozen() || account.RateLimitUntil.After(time.Now()) || !accountAllowsClientIPLocked(account, c.ip) {
 		return nil, errors.New("Pro account unavailable")
 	}
 	return account, nil

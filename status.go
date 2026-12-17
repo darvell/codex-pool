@@ -71,6 +71,7 @@ type AccountStatus struct {
 	PrimaryResetIn     string
 	SecondaryResetIn   string
 	CooldownIn         string
+	FrozenUntil        string
 	ExpiresIn          string
 	LastUsed           string
 	Score              float64
@@ -171,7 +172,14 @@ func (h *proxyHandler) serveStatusPage(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if status.CoolingDown {
-			status.CooldownIn = formatDuration(a.RateLimitUntil.Sub(now))
+			until := a.RateLimitUntil
+			if retry := a.recoveryLocked().retryAt; retry.After(until) {
+				until = retry
+			}
+			status.CooldownIn = formatDuration(until.Sub(now))
+			if frozen := a.frozenUntil(); frozen.After(now) {
+				status.FrozenUntil = frozen.Format(time.RFC3339)
+			}
 		}
 
 		if !a.ExpiresAt.IsZero() {
@@ -528,7 +536,7 @@ const statusHTML = `<!DOCTYPE html>
                 {{.ID}}
                 {{if .Disabled}}<span class="tag tag-disabled">disabled</span>{{end}}
                 {{if .Dead}}<span class="tag tag-dead">dead</span>{{end}}
-                {{if .CoolingDown}}<span class="tag tag-disabled">cooldown</span>{{end}}
+                {{if .FrozenUntil}}<span class="tag tag-disabled">frozen</span>{{else if .CoolingDown}}<span class="tag tag-disabled">cooldown</span>{{end}}
             </td>
             <td>
                 {{if eq .Type "codex"}}<span class="tag tag-codex">codex</span>
@@ -553,7 +561,7 @@ const statusHTML = `<!DOCTYPE html>
                 {{bar .EffectivePrimary}}{{pct .PrimaryUsed}}
                 {{if ne .PlanType "pro"}}{{if ne .PlanType "gemini"}}{{if ne .PlanType "claude"}}{{if ne .PlanType "max"}}<span class="effective">(→{{pct .EffectivePrimary}})</span>{{end}}{{end}}{{end}}{{end}}
                 {{end}}
-                {{if .CoolingDown}}<br><small>cooldown {{.CooldownIn}}</small>{{else if .PrimaryResetIn}}<br><small>resets in {{.PrimaryResetIn}}</small>{{end}}
+                {{if .FrozenUntil}}<br><small>overload freeze until {{.FrozenUntil}}</small>{{else if .CoolingDown}}<br><small>cooldown {{.CooldownIn}}</small>{{else if .PrimaryResetIn}}<br><small>resets in {{.PrimaryResetIn}}</small>{{end}}
             </td>
             <td class="usage-cell">
                 {{if .SecondaryNotReported}}Not reported{{else}}

@@ -14,7 +14,7 @@ func (h *proxyHandler) needsRefresh(a *Account) bool {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.Dead || a.Disabled || a.RefreshToken == "" || a.RefreshBlocked {
+	if a.frozen() || a.Dead || a.Disabled || a.RefreshToken == "" || a.RefreshBlocked {
 		return false
 	}
 	if !a.refreshAttemptAt.IsZero() && time.Since(a.refreshAttemptAt) < refreshPerAccountInterval {

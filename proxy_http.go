@@ -616,6 +616,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	if accountType == AccountTypeCodex {
 		conversationID = codexPinKey(userID, conversationID)
 	}
+	var outcomes codexTurnOutcomes
 	var tracked *codexAttempt
 	if accountType == AccountTypeCodex && isCodexResponsesPath(r.URL.Path) {
 		tracked = h.requestTracker().begin(codexClientName(r.Header), bodyBytes, r.Header, conversationID)
@@ -656,6 +657,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	// A first shed retries on the same account or moves, as the overload
 	// policy decides. A repeat shed always moves and cools the account down.
 	retryOverload := func(acc *Account, header http.Header, body []byte) bool {
+		outcomes.shed(acc, conversationID, tracked, body)
 		hint, _ := overloadRetryHint(header, body)
 		if serverOverloadRetries >= maxOverloadRetries {
 			applyOverloadWait(acc, hint)
@@ -671,7 +673,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		}
 		firstShed := sameAccountOverloads[acc.ID] == 0
 		sameAccountOverloads[acc.ID]++
-		if firstShed && hint <= maxOverloadRetryDelay && !acc.recoveringOverload() && h.requestTracker().decide(tracked, overloadContextHTTP) == overloadRetrySame {
+		if !acc.frozen() && firstShed && hint <= maxOverloadRetryDelay && !acc.recoveringOverload() && h.requestTracker().decide(tracked, overloadContextHTTP) == overloadRetrySame {
 			delay := serverOverloadRetryDelay(header, body, 1)
 			if h.cfg.debug.Load() {
 				log.Printf("[%s] upstream overloaded on account %s; retrying same account in %s (%d/%d)", reqID, acc.ID, delay, serverOverloadRetries, maxOverloadRetries)
@@ -691,7 +693,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			}
 			return true
 		}
-		if acc.upstreamWait() > maxOverloadRetryDelay {
+		if acc.frozen() || acc.upstreamWait() > maxOverloadRetryDelay {
 			return false
 		}
 		exclude = map[string]bool{}
@@ -717,6 +719,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	for attempt := 1; attempt <= attempts; attempt++ {
 		releaseAttempt()
 		acc := retryAccount
+		if acc.frozen() {
+			acc = nil
+		}
 		retryAccount = nil
 		candidateExclude := h.pool.tierExclusions(exclude, accountType, requestedModel, requestedTier)
 		if imageGenerationRequest {
@@ -867,6 +872,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			}
 			serverOverloaded := accountType == AccountTypeCodex && isServerOverloadedError(errBody)
 			if serverOverloaded {
+				outcomes.shed(acc, conversationID, tracked, errBody)
 				errClass = ErrorClassTransient
 			}
 
@@ -1145,6 +1151,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			// An overload delivered inside an HTTP 200 stream has not reached the
 			// client yet, so recover exactly like a pre-stream overload.
 			if bufWriter.status == "completed" {
+				outcomes.record(acc, conversationID, freezeTurnID(tracked), false)
 				acc.completedCodexTurn(attemptStart)
 			}
 			if bufWriter.status == "failed" {
@@ -1196,6 +1203,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				var obj map[string]any
 				if json.Unmarshal(data, &obj) == nil {
 					if accountType == AccountTypeCodex {
+						outcomes.event(acc, conversationID, tracked, obj, data)
 						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
 					if ru := provider.ParseUsage(obj); ru != nil {
@@ -1289,6 +1297,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				var obj map[string]any
 				if json.Unmarshal(data, &obj) == nil {
 					if accountType == AccountTypeCodex {
+						outcomes.event(acc, conversationID, tracked, obj, data)
 						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
 					if ru := provider.ParseUsage(obj); ru != nil {
@@ -1348,6 +1357,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				var obj map[string]any
 				if json.Unmarshal(data, &obj) == nil {
 					if accountType == AccountTypeCodex {
+						outcomes.event(acc, conversationID, tracked, obj, data)
 						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
 					if ru := provider.ParseUsage(obj); ru != nil {
@@ -1508,6 +1518,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				}
 				if accountType == AccountTypeCodex {
 					codexFailed = codexFailed || codexFailedEvent(obj)
+					outcomes.event(acc, conversationID, tracked, obj, data)
 					acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 				}
 				ru := provider.ParseUsage(obj)
@@ -1706,6 +1717,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 						conversationID = codexPinKey(userID, conversationID)
 					}
 				}
+			}
+			if accountType == AccountTypeCodex && !isSSE {
+				outcomes.record(acc, conversationID, freezeTurnID(tracked), false)
 			}
 			if conversationID != "" && !cyberPinned {
 				h.pool.commitPin(conversationID, acc, start)

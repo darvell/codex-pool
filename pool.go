@@ -81,6 +81,7 @@ type Account struct {
 	health                  accountHealth
 	RateLimitUntil          time.Time
 	routing                 *codexRouting
+	freeze                  *codexFreeze
 	BackoffLevel            int // exponent: cooldown = min(1s * 2^level, 30m)
 	AllowedSourceIPs        []string
 	AccountUUID             string // Anthropic internal account UUID, learned from /api/claude_cli/bootstrap
@@ -477,6 +478,7 @@ type poolState struct {
 	accounts            []*Account
 	antigravityModels   antigravityModelRegistry
 	chatGPTReservations map[string]chatGPTReservation
+	freezes             codexFreezeRegistry
 	convPin             map[string]string // conversation_id -> account ID
 	pinTimes            map[string]pinTime
 	pinSweep            time.Time
@@ -500,7 +502,9 @@ func (p *poolState) applySettings(settings poolSettings) {
 
 func newPoolState(accs []*Account, debug bool) *poolState {
 	state := antigravityRegistryStateFromAccounts(accs)
-	return &poolState{accounts: accs, antigravityModels: antigravityModelRegistry{accounts: state.accounts, known: state.known}, convPin: map[string]string{}, debug: debug, tierThreshold: 0.50, generation: 1}
+	p := &poolState{accounts: accs, antigravityModels: antigravityModelRegistry{accounts: state.accounts, known: state.known}, convPin: map[string]string{}, debug: debug, tierThreshold: 0.50, generation: 1}
+	p.freezes.bind(accs)
+	return p
 }
 
 // replace publishes account and discovery state under the same lifecycle lock.
@@ -509,6 +513,7 @@ func (p *poolState) replace(accs []*Account) {
 	defer p.stateMu.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.freezes.bind(accs)
 	p.accounts = accs
 	p.convPin = map[string]string{}
 	p.pinTimes = nil
@@ -565,6 +570,7 @@ func (p *poolState) replaceWithAntigravityRegistry(accs []*Account) error {
 			account.mu.Unlock()
 		}
 	}
+	p.freezes.bind(accs)
 	p.accounts = accs
 	stableCodex := make(map[string]bool)
 	preservedPins := make(map[string]string)
@@ -1563,6 +1569,8 @@ func scoreTooltipFromBreakdownLocked(a *Account, now time.Time, breakdown scoreB
 	if a.Type == AccountTypeCodex {
 		r := a.recoveryLocked()
 		switch {
+		case a.frozenUntil().After(now):
+			lines = append(lines, "Frozen for overload until "+a.frozenUntil().Format(time.RFC3339))
 		case !accountAvailableForRoutingLocked(a, now):
 			lines = append(lines, "New chats: unavailable")
 		case accountOverloadedLocked(a, now) || a.probeBusyLocked(r):
@@ -2421,6 +2429,8 @@ func (p *poolState) getPoolStats() UsagePoolStats {
 			stats.DeadCount++
 		} else if a.Disabled {
 			status = "disabled"
+		} else if a.frozen() {
+			status = "frozen"
 		} else {
 			stats.HealthyCount++
 		}
@@ -2437,7 +2447,7 @@ func (p *poolState) getPoolStats() UsagePoolStats {
 		primaryAvailable := usagePrimaryWindowAvailable(a.Usage)
 		secondaryAvailable := usageSecondaryWindowAvailable(a.Usage)
 
-		isHealthy := !a.Dead && !a.Disabled
+		isHealthy := !a.Dead && !a.Disabled && !a.frozen()
 
 		// Track min/max for healthy accounts with an actual window. An absent
 		// five-hour limit is not the same thing as a five-hour limit at 0%.

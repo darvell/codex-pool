@@ -147,7 +147,7 @@ func contextAuthSnapshot(acc *Account) *Account {
 	}
 	acc.mu.Lock()
 	defer acc.mu.Unlock()
-	snapshot := &Account{Type: acc.Type, ID: acc.ID, AccessToken: acc.AccessToken, IDToken: acc.IDToken, AccountID: acc.AccountID, IDTokenChatGPTAccountID: acc.IDTokenChatGPTAccountID, Dead: acc.Dead, Disabled: acc.Disabled, AllowedSourceIPs: append([]string(nil), acc.AllowedSourceIPs...), CodexCookies: make(map[string]string, len(acc.CodexCookies))}
+	snapshot := &Account{freeze: acc.freeze, Type: acc.Type, ID: acc.ID, AccessToken: acc.AccessToken, IDToken: acc.IDToken, AccountID: acc.AccountID, IDTokenChatGPTAccountID: acc.IDTokenChatGPTAccountID, Dead: acc.Dead, Disabled: acc.Disabled, AllowedSourceIPs: append([]string(nil), acc.AllowedSourceIPs...), CodexCookies: make(map[string]string, len(acc.CodexCookies))}
 	for key, value := range acc.CodexCookies {
 		snapshot.CodexCookies[key] = value
 	}

@@ -124,7 +124,7 @@ func contextScope(userID string) string {
 // A workspace ID alone does not distinguish two users logged into the same workspace.
 func contextIdentity(acc *Account) (contextAccount, *Account, error) {
 	acc.mu.Lock()
-	snapshot := &Account{Type: acc.Type, ID: acc.ID, AccessToken: acc.AccessToken, IDToken: acc.IDToken, AccountID: acc.AccountID, IDTokenChatGPTAccountID: acc.IDTokenChatGPTAccountID, Dead: acc.Dead, Disabled: acc.Disabled, AllowedSourceIPs: append([]string(nil), acc.AllowedSourceIPs...), CodexCookies: make(map[string]string, len(acc.CodexCookies))}
+	snapshot := &Account{freeze: acc.freeze, Type: acc.Type, ID: acc.ID, AccessToken: acc.AccessToken, IDToken: acc.IDToken, AccountID: acc.AccountID, IDTokenChatGPTAccountID: acc.IDTokenChatGPTAccountID, Dead: acc.Dead, Disabled: acc.Disabled, AllowedSourceIPs: append([]string(nil), acc.AllowedSourceIPs...), CodexCookies: make(map[string]string, len(acc.CodexCookies))}
 	for key, value := range acc.CodexCookies {
 		snapshot.CodexCookies[key] = value
 	}
@@ -156,7 +156,7 @@ func contextIdentity(acc *Account) (contextAccount, *Account, error) {
 			break
 		}
 	}
-	if snapshot.Type != AccountTypeCodex || accountID == "" || user == "" || snapshot.AccessToken == "" || snapshot.Dead || snapshot.Disabled {
+	if snapshot.Type != AccountTypeCodex || accountID == "" || user == "" || snapshot.AccessToken == "" || snapshot.Dead || snapshot.Disabled || snapshot.frozen() {
 		return contextAccount{}, nil, errContextUnavailable
 	}
 	identity, _ := json.Marshal([]string{accountID, user})

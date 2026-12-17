@@ -140,7 +140,7 @@ func TestCodexAffinity(t *testing.T) {
 
 func TestCodexAffinityLiveSeat(t *testing.T) {
 	t.Setenv("POOL_JWT_SECRET", "context-proxy-secret")
-	for _, mode := range []string{"disabled", "exhausted", "reloaded", "unchanged"} {
+	for _, mode := range []string{"disabled", "exhausted", "frozen", "reloaded", "unchanged"} {
 		t.Run(mode, func(t *testing.T) {
 			a, b := contextTestAccount("a", "first"), contextTestAccount("b", "second")
 			a.ChatGPTUserID = "first"
@@ -192,6 +192,8 @@ func TestCodexAffinityLiveSeat(t *testing.T) {
 					x := h.pool.accountByID("a")
 					x.mu.Lock()
 					switch mode {
+					case "frozen":
+						x.freeze.observe(x.ID, "other-chat", "turn", true, time.Now())
 					case "exhausted":
 						x.Usage.SecondaryUsedPercent = 1
 					case "disabled", "reloaded":

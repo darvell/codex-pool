@@ -78,6 +78,11 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 		r.Header.Del("Content-Length")
 	}
 
+	var outcomes codexTurnOutcomes
+	var turn *codexAttempt
+	if spooled != nil {
+		turn = spooled.freezeAttempt(r.Header)
+	}
 retryAccount:
 	refreshFailed := false
 	if !h.cfg.disableRefresh && h.needsRefresh(acc) {
@@ -168,7 +173,7 @@ retryAccount:
 	}
 
 	attemptStart := time.Now()
-	resp, err := h.roundTripWithFirstByteDeadline(outReq)
+	resp, err := h.roundTripForSeat(acc, outReq)
 	firstResponseLatency := time.Since(attemptStart)
 	captureCodexResponseState(acc, resp, reqID)
 	if provider.Type() == AccountTypeCodex && upstreamTokenRevoked(resp) {
@@ -205,7 +210,7 @@ retryAccount:
 			return
 		}
 		setPoolAuth(retry, provider, authAccount, requestedModel)
-		resp, err = h.roundTripWithFirstByteDeadline(retry)
+		resp, err = h.roundTripForSeat(acc, retry)
 		captureCodexResponseState(acc, resp, reqID)
 		if err != nil {
 			if errors.Is(err, errUpstreamFirstByteTimeout) {
@@ -221,7 +226,7 @@ retryAccount:
 	if accountType == AccountTypeCodex && spooled != nil && r.GetBody != nil {
 		var failure []byte
 		switch {
-		case resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusBadRequest && requestedModel == astraSlug):
+		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusBadRequest || resp.StatusCode >= 500:
 			prefix, _ := readBodyPrefix(resp.Body, 2048)
 			resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
 			failure = bodyForInspection(nil, prefix)
@@ -233,11 +238,14 @@ retryAccount:
 			}
 			resp.Body, failure = stageCodexSSE(resp.Body)
 		}
+		if len(failure) > 0 {
+			outcomes.shed(acc, conversationID, turn, failure)
+		}
 		quotaRejected = len(failure) > 0 && codexSeatQuota(failure)
 		if quotaRejected {
 			acc.holdCodexQuota(resp.Header, failure)
 		}
-		if (persistentRejected || quotaRejected) && !spooled.hasPreviousResponseID {
+		if (persistentRejected || quotaRejected || (acc.frozen() && explicitCodexOverload(failure))) && !spooled.hasPreviousResponseID {
 			if exclude == nil {
 				exclude = make(map[string]bool)
 			}
@@ -295,6 +303,7 @@ retryAccount:
 			resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
 			body := bodyForInspection(nil, prefix)
 			if isServerOverloadedError(body) {
+				outcomes.shed(acc, conversationID, turn, body)
 				hint, _ := overloadRetryHint(resp.Header, body)
 				applyOverloadWait(acc, hint)
 			}
@@ -388,6 +397,7 @@ retryAccount:
 			}
 			if accountType == AccountTypeCodex {
 				codexFailed = codexFailed || codexFailedEvent(obj)
+				outcomes.event(acc, conversationID, turn, obj, data)
 				acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 			}
 			ru := provider.ParseUsage(obj)

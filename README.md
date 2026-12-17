@@ -44,6 +44,12 @@ New conversations share eligible seats in proportion to remaining capacity. The 
 
 Existing chats keep their eligible seat through quota pacing changes, large requests, reconnects and account-file reloads. A seat at a hard limit, disabled or unavailable for the requested model or service tier cannot keep the turn. New independent work can move; a linked turn that cannot be safely replayed requires a client resend. A request without a stable conversation or session key cannot be matched across connections.
 
+### Codex overload freezes
+
+The pool counts completed and explicitly overloaded turns per physical seat and identifiable conversation. A turn retried on the same seat counts once; a different seat gets its own outcome. Above 10% overloaded turns (not at 10%), the whole seat freezes for 120 hours, including aliases, warm chats, last-resort routing, recovery probes, refreshes, usage polling and credit redemption. Existing responses can finish. There is no minimum sample: the first turn failing with an explicit overload is 1/1 and freezes that seat. Quota errors, ordinary throttling and generic processing errors do not trigger this rule. Requests without a conversation key retain short-term recovery rather than mixing unrelated chats.
+
+Counts and deadlines persist in the usage database. `/status` and the operator account details show the UTC deadline. Clearing ordinary cooldowns does not override a freeze. After expiry, the next conversation observation starts a fresh count.
+
 ## Quick Start
 
 ### 1. Add your accounts

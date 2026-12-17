@@ -98,6 +98,9 @@ func main() {
 		log.Fatalf("open usage store: %v", err)
 	}
 	defer store.Close()
+	if err := pool.freezes.restore(store.db); err != nil {
+		log.Fatalf("restore Codex account freezes: %v", err)
+	}
 	reserveBytes := int64(64 << 20)
 	if value := os.Getenv("ANALYTICS_EMERGENCY_RESERVE_BYTES"); value != "" {
 		if parsed, parseErr := strconv.ParseInt(value, 10, 64); parseErr == nil && parsed > 0 {

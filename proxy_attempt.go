@@ -323,7 +323,7 @@ func (h *proxyHandler) tryOnce(
 		acc.mu.Unlock()
 	}
 
-	resp, err := h.roundTripWithFirstByteDeadline(outReq)
+	resp, err := h.roundTripForSeat(acc, outReq)
 	captureCodexResponseState(acc, resp, reqID)
 	if err != nil {
 		if provider.Type() == AccountTypeClaude && h.cfg.claudeTraceEnabled() {
@@ -364,7 +364,7 @@ func (h *proxyHandler) tryOnce(
 					log.Printf("[%s] retry after refresh -> %s %s (account=%s account_id=%s)", reqID, outReq.Method, outReq.URL.String(), acc.ID, acc.AccountID)
 					acc.mu.Unlock()
 				}
-				resp, err = h.roundTripWithFirstByteDeadline(outReq)
+				resp, err = h.roundTripForSeat(acc, outReq)
 				captureCodexResponseState(acc, resp, reqID)
 				if err != nil {
 					if provider.Type() == AccountTypeClaude && h.cfg.claudeTraceEnabled() {

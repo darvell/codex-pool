@@ -224,7 +224,7 @@ func (g *chatGPTGateway) account(r chatGPTReservation, ip string) (*Account, str
 	if a.Dead {
 		return nil, "", "", "", errors.New("account authentication failed")
 	}
-	if a.RateLimitUntil.After(time.Now()) {
+	if a.frozen() || a.RateLimitUntil.After(time.Now()) {
 		return nil, "", "", "", errors.New("account cooling down")
 	}
 	if !accountAllowsClientIPLocked(a, ip) {
