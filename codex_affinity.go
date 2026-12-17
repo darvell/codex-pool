@@ -94,7 +94,7 @@ func (p *poolState) codexTurnEligible(a *Account, plan, ip string, warm bool) bo
 	if a.Type != AccountTypeCodex || p.chatGPTReservedLocked(a) || !accountAvailableForRoutingLocked(a, now) || !planMatchesRequired(a.PlanType, plan) || !accountAllowsClientIPLocked(a, ip) {
 		return false
 	}
-	return !warm || (isCodexProAccessPlan(a.PlanType) && !healthEscapesStickyLocked(a, now) && !accountOverloadedLocked(a, now) && (a.ExpiresAt.IsZero() || a.ExpiresAt.After(now)))
+	return !warm || (isCodexProAccessPlan(a.PlanType) && !healthEscapesStickyLocked(a, now) && !accountOverloadedLocked(a, now) && !a.probeBusyLocked(a.recoveryLocked()) && (a.ExpiresAt.IsZero() || a.ExpiresAt.After(now)))
 }
 
 func (p *poolState) warmCodexOwner(key, plan, ip, model, tier string) *Account {

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -212,5 +213,43 @@ func TestCodexRoutingLiveLoadReload(t *testing.T) {
 	defer a.changeInflight(-1)
 	if p.currentCodexSeat(a) != nil || replacement.liveInflight() != 0 {
 		t.Fatal("replacement inherited live connection")
+	}
+}
+
+func TestCodexRoutingPinnedProbe(t *testing.T) {
+	p, a, b := recoveryPool()
+	a.coolOverloadLocked(time.Now().Add(-time.Hour), 0)
+	p.pin("first", a.ID)
+	p.pin("other", a.ID)
+	if p.candidate("first", nil, AccountTypeCodex, "pro", "") != a || a.recoveryLocked().probePending {
+		t.Fatal("warm reconnect didn't consume recovery probe")
+	}
+	a.changeInflight(1)
+	defer a.changeInflight(-1)
+	for _, key := range []string{"other", ""} {
+		for range 20 {
+			if got := p.candidate(key, nil, AccountTypeCodex, "pro", ""); got != b {
+				t.Fatal("more work arrived before recovery probe completed")
+			}
+		}
+	}
+	if p.candidate("other", map[string]bool{b.ID: true}, AccountTypeCodex, "pro", "") != a {
+		t.Fatal("probe blocked last resort")
+	}
+	a.completedCodexTurn(time.Now())
+	if p.candidate("other", nil, AccountTypeCodex, "pro", "") != a {
+		t.Fatal("warm owner not restored")
+	}
+}
+
+func TestCodexRoutingWeightTrace(t *testing.T) {
+	a := &Account{ID: "max", Type: AccountTypeCodex, PlanType: "promax", Usage: UsageSnapshot{SecondaryUsedPercent: .4}}
+	now := time.Now()
+	for i, want := range []string{"New chat weight: 3.000", "New chat weight: 1.500"} {
+		trace := scoreTooltipFromBreakdownLocked(a, now, scoreAccountBreakdownLocked(a, now))
+		if !strings.Contains(trace, want) {
+			t.Fatalf("load %d: %s", i, trace)
+		}
+		a.changeInflight(1)
 	}
 }

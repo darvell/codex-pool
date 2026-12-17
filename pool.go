@@ -680,6 +680,17 @@ func codexCapacityLocked(a *Account, now time.Time) float64 {
 	return units * remaining * pace / (1 + math.Max(0, a.Penalty))
 }
 
+// While the first post-cooldown trial is still active, prefer healthy
+// alternatives for other connections. This is not a hard exclusion.
+func (a *Account) probeBusyLocked(r overloadRecovery) bool {
+	return a.Type == AccountTypeCodex && r.steps == recoveryRampSteps && !r.probePending && a.liveInflightLocked() > 0
+}
+
+func codexWeightLocked(a *Account, now time.Time, r overloadRecovery, health float64) float64 {
+	load := math.Max(0, float64(a.liveInflightLocked()))
+	return codexCapacityLocked(a, now) * health / ((1 + load) * float64(int(1)<<r.steps))
+}
+
 func isCodexProAccessPlan(planType string) bool {
 	switch normalizeCodexPlanType(planType) {
 	case "pro", codexPlanProMax, "prolite":
@@ -966,7 +977,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 							conversationID, id, a.RateLimitUntil.Format(time.RFC3339))
 					}
 				}
-				if ok && accountOverloadedLocked(a, now) {
+				if ok && (accountOverloadedLocked(a, now) || a.probeBusyLocked(a.recoveryLocked())) {
 					ok = false
 					if p.debug {
 						log.Printf("unpinning conversation %s from overloaded account %s", conversationID, id)
@@ -1005,6 +1016,10 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 					if p.debug {
 						log.Printf("unpinning conversation %s from failing or slow account %s", conversationID, id)
 					}
+				}
+				if ok && accountType == AccountTypeCodex && a.routingLocked().takeProbe(now) {
+					a.routing.credit = 0
+					log.Printf("codex recovery account=%s event=assigned pinned=true", a.ID)
 				}
 				a.mu.Unlock()
 				if ok {
@@ -1089,9 +1104,9 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 		score := scoreAccountLocked(a, now) * health
 		weight := health
 		if accountType == AccountTypeCodex {
-			weight *= codexCapacityLocked(a, now)
+			weight = codexWeightLocked(a, now, recovery, health)
 		}
-		isOverloaded := recovery.until.After(now)
+		isOverloaded := recovery.until.After(now) || a.probeBusyLocked(recovery)
 		a.mu.Unlock()
 		// Prefer less-loaded accounts
 		score -= float64(a.liveInflight()) * 0.02
@@ -1162,8 +1177,7 @@ func (p *poolState) candidate(conversationID string, exclude map[string]bool, ac
 			weights := make([]float64, len(candidates))
 			var total float64
 			for i, candidate := range candidates {
-				load := max(0, float64(candidate.acc.liveInflight()))
-				weights[i] = candidate.weight / ((1 + load) * float64(int(1)<<candidate.recovery.steps))
+				weights[i] = candidate.weight
 				total += weights[i]
 			}
 			var winner *scoredAccount
@@ -1546,7 +1560,20 @@ func scoreTooltipFromBreakdownLocked(a *Account, now time.Time, breakdown scoreB
 	}
 
 	lines := make([]string, 0, 12)
-	lines = append(lines, fmt.Sprintf("Final score: %.2f", breakdown.Score))
+	if a.Type == AccountTypeCodex {
+		r := a.recoveryLocked()
+		switch {
+		case !accountAvailableForRoutingLocked(a, now):
+			lines = append(lines, "New chats: unavailable")
+		case accountOverloadedLocked(a, now) || a.probeBusyLocked(r):
+			lines = append(lines, "New chats: fallback only during recovery")
+		default:
+			lines = append(lines, fmt.Sprintf("New chat weight: %.3f (relative to eligible peers)", codexWeightLocked(a, now, r, healthFactorLocked(a, now))))
+		}
+		lines = append(lines, fmt.Sprintf("Tie-break score: %.2f", breakdown.Score))
+	} else {
+		lines = append(lines, fmt.Sprintf("Final score: %.2f", breakdown.Score))
+	}
 	switch breakdown.BaseWindow {
 	case "7d":
 		lines = append(lines, fmt.Sprintf("7d headroom: %.2f from %.0f%% weekly usage", breakdown.BaseHeadroom, breakdown.SecondaryUsed*100))

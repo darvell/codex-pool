@@ -108,6 +108,7 @@ func isPermanentRefreshTokenError(err error) bool {
 // prefers another account. Unlike a rate limit, the account still serves
 // when every other candidate is unavailable.
 const serverOverloadCooldown = 2 * time.Minute
+const recoveryRampSteps = 3
 
 const (
 	maxOverloadRetries    = 6
@@ -211,7 +212,7 @@ func (a *Account) coolOverloadLocked(now time.Time, hint time.Duration) {
 			r.backoff = min(r.backoff+1, 2)
 		}
 		r.probePending = true
-		r.steps = 3
+		r.steps = recoveryRampSteps
 		r.until = now.Add(serverOverloadCooldown << r.backoff)
 	}
 	if until := now.Add(hint); hint > 0 && until.After(r.retryAt) {

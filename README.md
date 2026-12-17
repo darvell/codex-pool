@@ -31,12 +31,18 @@ Or maybe you want to pool accounts with friends - everyone throws their accounts
 **codex-pool** handles it:
 - Distributes sessions across all your accounts for each service
 - Routes to whichever account has capacity
-- Pins conversations to the same account (ensures standard cached token performance)
+- Keeps healthy Codex conversations on their current account to preserve cache affinity
 - Auto-refreshes tokens before they expire
 - Proxies WebSocket upgrades (including Codex Responses WS and realtime `/ws` flows)
 - Tracks usage so you can see who's burning through quota
 
 ---
+
+## Codex account selection
+
+New conversations share eligible seats in proportion to remaining capacity. The baseline ratios are 5:2:1 for Pro Max, Pro and Pro Lite. A half-used Pro therefore has the same weight as a fresh Lite when reset schedules and health match. The tighter of the weekly and five-hour windows governs remaining capacity. The pool favors earlier weekly resets, treating the last day as one day to avoid a last-minute spike. In-flight work, recent failures, slow responses and overload recovery reduce weight. The account inspector shows relative weight, not a guaranteed fraction of tokens.
+
+Existing chats keep their eligible seat through quota pacing changes, large requests, reconnects and account-file reloads. A seat at a hard limit, disabled or unavailable for the requested model or service tier cannot keep the turn. New independent work can move; a linked turn that cannot be safely replayed requires a client resend. A request without a stable conversation or session key cannot be matched across connections.
 
 ## Quick Start
 
