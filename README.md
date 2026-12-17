@@ -54,7 +54,7 @@ The freeze blocks new traffic, including warm chats, last-resort routing, probes
 
 ## Using the dashboard
 
-- **Overview → Accounts:** choose a provider or an alert to inspect routing, quotas and active requests. Operator sessions show account names. Unlock controls and confirm before changing an account. **Insights → Flow** compares ready accounts; **Costs** contains spend and value charts.
+- **Overview → Accounts:** inspect the hourly token graph (including the current partial hour), then choose a provider or an alert to inspect routing, quotas and active requests. Operator sessions show account names. Unlock controls and confirm before changing an account. **Insights → Flow** compares ready accounts; **Costs** contains spend and value charts.
 - **Guest passes:** share the invitation link, not your own device credentials. Set an expiry for temporary access. A guest opens Setup after joining. Revoking the pass cuts off its clients.
 - **Setup → Coding agents:** create a separate client for each device, choose an agent and shell, then run the generated installer. Treat the setup URL as a secret.
 - **Models → Use model:** choose a text model and download a Python, TypeScript or curl example. Set `POOL_API_KEY` in the process environment using Setup. The example contains the selected routing ID and pool URL, not the key. Admin API keys are for management, not model requests.

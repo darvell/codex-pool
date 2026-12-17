@@ -20,6 +20,7 @@ export function useAppSession() {
   const goToView = useCallback((nextView: View, params: Record<string, string | null> = {}) => {
     if (nextView === view && !Object.keys(params).length) return;
     updateURL({ ...viewChanges(nextView), ...params }, "push");
+    window.scrollTo(0, 0);
     setView(nextView);
   }, [view]);
 

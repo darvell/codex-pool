@@ -235,6 +235,7 @@ export interface PoolStats {
   active_accounts: number;
   total_pool_users: number;
   last_24h_tokens: number;
+  hourly_tokens?: Record<string, number> | null;
   accounts: AccountStats[];
   aggregate: {
     total_input_tokens: number;

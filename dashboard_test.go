@@ -33,6 +33,31 @@ func TestDashboardAvailability(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestDashboardHourlyThroughput(t *testing.T) {
+	store := testUsageStore(t)
+	now := time.Now().UTC().Truncate(time.Hour)
+	for i, provider := range []AccountType{AccountTypeCodex, AccountTypeClaude, AccountTypeCodex} {
+		when := now
+		if i == 2 {
+			when = now.Add(-2 * time.Hour)
+		}
+		if err := store.record(RequestUsage{AccountID: "a", UserID: "user", AccountType: provider, Timestamp: when, RequestID: string(rune('a' + i)), InputTokens: 10, CachedInputTokens: 7, OutputTokens: 2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &proxyHandler{pool: newPoolState([]*Account{contextTestAccount("a", "1")}, false), cfg: &config{}, store: store}
+	rec := httptest.NewRecorder()
+	h.handlePoolStats(rec, httptest.NewRequest("GET", "/api/pool/stats", nil))
+	var stats PoolStats
+	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if len(stats.HourlyTokens) != 2 || stats.HourlyTokens[now.Format("2006-01-02T15")] != 31 || stats.Last24hTokens != 43 {
+		t.Fatalf("hourly %v, total %d", stats.HourlyTokens, stats.Last24hTokens)
+	}
+}
+
 func TestDashboardGuestCatalog(t *testing.T) {
 	t.Setenv("POOL_AUTH_ENCRYPTION_KEY", "test-passport-encryption-key")
 	store := testUsageStore(t)

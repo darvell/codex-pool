@@ -490,6 +490,7 @@ type PoolStats struct {
 	AggregateUsage   AggregateStats    `json:"aggregate"`
 	CapacityAnalysis *CapacityAnalysis `json:"capacity_analysis,omitempty"`
 	Last24hTokens    int64             `json:"last_24h_tokens"`
+	HourlyTokens     map[string]int64  `json:"hourly_tokens"`
 	DailyCosts       []DailyCostEntry  `json:"daily_costs,omitempty"`
 	CyberPolicy      CyberPolicyStats  `json:"cyber_policy"`
 	GeneratedAt      time.Time         `json:"generated_at"`
@@ -851,12 +852,14 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 
 	if h.store != nil {
 		if hourly, err := h.store.getGlobalHourlyUsage(24); err == nil {
+			stats.HourlyTokens = make(map[string]int64, 24)
 			for _, hu := range hourly {
 				throughput := hu.InputTokens + hu.OutputTokens
 				if hu.AccountType == string(AccountTypeClaude) {
 					throughput += hu.CachedTokens
 				}
 				stats.Last24hTokens += throughput
+				stats.HourlyTokens[hu.Hour] += throughput
 			}
 		}
 	}

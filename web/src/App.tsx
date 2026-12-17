@@ -1,3 +1,6 @@
+import { Activity, ArrowRight, ArrowUpRight, Boxes, ChartNoAxesCombined, ChevronRight, CircleAlert, Clock3, Database, KeyRound, Laptop, LayoutDashboard, LockKeyhole, LogOut, Plug, RefreshCw, Search, Server, Ticket, UserPlus, Users, Zap } from "lucide-react";
+import { ProviderIcon } from "./ProviderIcon";
+import { Traffic } from "./Traffic";
 import { AccountContribution } from "./AccountContribution";
 import { apiStyle, recipe, languages, type Language } from "./recipes";
 import { navigationGroups, queryValue, updateURL, type View } from "./navigation";
@@ -179,8 +182,8 @@ function WeeklyPace({ account }: { account: AccountStats }) {
 }
 
 function ResetWindow({ label, available, used, resetMinutes, paceRatio, showPace = false, compact = false, className }: { label: string; available: boolean; used: number; resetMinutes: number; paceRatio?: number; showPace?: boolean; compact?: boolean; className?: string }) {
-  if (!available) return <span className={classNames("reset-window unavailable", compact && "compact", className)}><b>{label}</b><small>NOT REPORTED</small></span>;
-  if (compact) return <span className={classNames("reset-window compact", className)} aria-label={`${label} ${used.toFixed(0)}%, resets in ${formatReset(resetMinutes)}`}><b>{label}</b><strong>{used.toFixed(0)}%</strong><small>{formatReset(resetMinutes)}</small></span>;
+  if (!available) return <span className={classNames("reset-window unavailable", compact && "compact", className)}><b>{label}</b><small>Not reported</small></span>;
+  if (compact) return <span className={classNames("reset-window compact", className)} aria-label={`${label} ${used.toFixed(0)}%, resets in ${formatReset(resetMinutes)}`}><b>{label}</b><meter aria-hidden="true" value={used} min={0} max={100} /><strong>{used.toFixed(0)}%</strong><small>{formatReset(resetMinutes)}</small></span>;
   return <span className="reset-window"><b>{label} {used.toFixed(0)}%</b><small>Resets in {formatReset(resetMinutes)}{showPace ? ` · ${paceLabel(paceRatio)}` : ""}</small></span>;
 }
 
@@ -281,15 +284,14 @@ export function App() {
 
   return (
     <div className="signal-app">
-      <Header
-        stats={["pulse", "accounts", "insights"].includes(view) ? stats : null}
-        loading={loading}
-        operator={Boolean(operatorToken)}
-        onRefresh={["pulse","accounts","models","setup","insights","quota-waste"].includes(view) ? refresh : undefined}
-        onLock={lock}
-      />
+      <a href="#main-content" className="skip-link">Skip to content</a>
       <div className="app-grid">
-        <Navigation view={view} principal={passport} onChange={goToView} onSignOut={signOut} />
+        <Navigation view={view} principal={passport} onChange={goToView} onSignOut={signOut}
+          stats={["pulse", "accounts", "insights"].includes(view) ? stats : null}
+          loading={loading}
+          onRefresh={["pulse", "accounts", "models", "setup", "insights", "quota-waste"].includes(view) ? refresh : undefined}
+          onLock={operatorToken ? lock : undefined}
+        />
         <main className="signal-main" id="main-content">
           {error && <div className="signal-error" role="alert"> {error}</div>}
           {view === "pulse" && <Overview stats={stats} navigate={goToView} admins={adminAccounts} />}
@@ -799,7 +801,7 @@ function PassportMine({ principal, onPrincipal,onSetup }: { onSetup:()=>void; pr
 
     <div className="instrument-grid mine-instruments">
       <Instrument label="7-day billable" value={usageLoading ? "…" : formatTokens(total)} accent />
-      <Instrument label="API-equivalent value" value={usageLoading ? "…" : `$${cost.toFixed(2)}`} />
+      <Instrument label="API-equivalent value" value={usageLoading ? "…" : Number.isFinite(cost) ? `$${cost.toFixed(2)}` : "—"} />
       <Instrument label="Active clients" value={clientsLoading ? "…" : String(clients.filter((client) => client.status === "active").length)} />
     </div>
     <SignalPanel title="Usage · last 7 days">
@@ -1035,7 +1037,7 @@ function SetupPage({ models }: { models: ModelDescriptor[] }) {
       )}
       <div className="view-title">
         <h1>Connect to the pool</h1>
-        <p>Choose a client for this device or project. Each client has its own key and usage history.</p>
+        <p>Each client has its own key and usage history.</p>
       </div>
       <section className="setup-client-bar" aria-labelledby="setup-client-title">
         <div>
@@ -1054,7 +1056,7 @@ function SetupPage({ models }: { models: ModelDescriptor[] }) {
               aria-pressed={selected === client.id}
               onClick={() => reveal(client.id)}
             >
-              {client.label}
+              <Laptop size={16} aria-hidden="true" />{client.label}
             </button>
           ))}
           {!showMint && clients.length > 0 && (
@@ -1151,8 +1153,7 @@ function SetupPage({ models }: { models: ModelDescriptor[] }) {
               <CodeSample text={activeTool.install} />
               <h2>2. Connect {activeTool.name}</h2>
               <p>
-                Run in {windows ? "PowerShell" : "your terminal"}. This updates your local configuration. Keep this
-                command private, it contains your setup link.
+                Run in {windows ? "PowerShell" : "your terminal"} to update your configuration. Keep this command private.
               </p>
               <CodeSample text={windows ? activeTool.powershell : activeTool.oneliner} />
               <h2>3. Check the connection</h2>
@@ -1247,7 +1248,7 @@ function Passes() {
     {error && <div className="signal-error" role="alert">{error}</div>}
     <div className="view-title">
       <h1>Guest passes</h1>
-      <p>Send a guest their own link. They can connect a device and use the shared pool until the pass expires or you revoke it.</p>
+      <p>Each link grants access until it expires or you revoke it.</p>
       {!showForm && <button className="gold-button" onClick={() => { setEditing(null); setNote(""); setDisplayName(""); setExpiry(""); setShowForm(true); }}>Create a pass</button>}
     </div>
     {fresh && <div className="setup-secret"><strong>Send this link to your guest</strong><code>{window.location.origin + fresh.link}</code><CopyButton text={window.location.origin + fresh.link} label="Copy link" />{fresh.setupToken && <details><summary>Setup token</summary><code>{fresh.setupToken}</code><CopyButton text={fresh.setupToken} label="Copy token" /></details>}</div>}
@@ -1260,8 +1261,8 @@ function Passes() {
     <div className="pass-list" role="list" aria-label="Guest passes">
       {loading ? <div className="empty-state" role="status">Loading passes…</div> : passes.length === 0 ? (!showForm && <div className="empty-state">{error ? <button className="quiet-button" onClick={refresh}>Retry loading passes</button> : "No passes yet."}</div>) : passes.map((pass) => <article className="pass-row" role="listitem" key={pass.id}>
         <div className="passport-avatar small">{pass.avatar_url ? <img src={pass.avatar_url} alt="" /> : <span>{(pass.display_name || "G").slice(0, 2).toUpperCase()}</span>}</div>
-        <div className="pass-identity"><strong>{pass.note}</strong><span>{pass.display_name || pass.id.slice(0, 8)}</span><small>{pass.expires_at ? `Expires ${new Date(pass.expires_at).toLocaleDateString()}` : "No expiry"} · {pass.clients} client{pass.clients === 1 ? "" : "s"}</small></div>
-        <span className={classNames("pass-status", pass.status !== "active" && "inactive")}>{pass.status !== "active" ? pass.status : ""}</span>
+        <div className="pass-identity"><strong>{pass.note}</strong><span>{pass.display_name}</span><small>{pass.expires_at ? `Expires ${new Date(pass.expires_at).toLocaleDateString()}` : "No expiry"} · {pass.clients} client{pass.clients === 1 ? "" : "s"}</small></div>
+        <span className={classNames("pass-status", pass.status !== "active" && "inactive")}>{pass.status}</span>
         <div className="row-actions"><CopyButton text={window.location.origin + pass.link} label="Copy link" /><button disabled={busy} onClick={() => beginEdit(pass)}>Edit</button><button disabled={busy} onClick={() => window.confirm(`Replace the invitation link for ${pass.note}? The old link will stop working.`) && act(async () => { const result = await rotatePassLink(pass.id); setFresh({ link: result.link }); })}>Replace link</button>{pass.status === "active" ? <button className="danger-action" disabled={busy} onClick={() => window.confirm(`Revoke access for ${pass.note}? Their ${pass.clients} client${pass.clients === 1 ? "" : "s"} will lose pool access.`) && act(() => revokePass(pass.id))}>Revoke</button> : <button disabled={busy} onClick={() => act(() => restorePass(pass.id))}>Restore</button>}</div>
       </article>)}
     </div>
@@ -1449,7 +1450,7 @@ function PassportConsole({ principal }: { principal: PassportPrincipal }) {
             </div>}
           </div>
           <div className="detail-facts"><span>Account type <b>{memberRole(selected)}</b></span><span>Origin <b>{memberOrigin(selected)}</b></span><span>Status <b>{selected.status}</b></span><span>Created <b>{new Date(selected.created_at).toLocaleDateString()}</b></span><span>Username <b>{selected.username || "Not set"}</b></span><span>Display name <b>{selected.display_name || "Not set"}</b></span><span>Email <b>{selected.email || "Not set"}</b></span><span>Private note <b>{selected.note || "Not set"}</b></span><span>Last seen <b>{selected.last_seen_at ? new Date(selected.last_seen_at).toLocaleDateString() : "Never"}</b></span><span>Requests · {windowLabel} <b>{selected.request_count.toLocaleString()}</b></span><span>Billable tokens · {windowLabel} <b>{formatTokens(selected.billable_tokens)}</b></span><span>API-equivalent value · {windowLabel} <b>{preciseMoney.format(selected.api_equivalent_cost_usd)}</b></span>{selected.expires_at && <span>Expires <b>{new Date(selected.expires_at).toLocaleDateString()}</b></span>}</div>
-          <SignalPanel title={`Usage · ${windowLabel}`}>{usageLoading ? <div className="empty-state">Loading usage…</div> : chartData.length ? <div className="chart-stage medium"><AreaChart data={chartData} config={{ tokens: { label: "Tokens", color: "orange" } }} margins={{ left: 52, bottom: 34 }}><Grid horizontal /><Area dataKey="tokens" variant="hatched" isClickable /><XAxis dataKey="hour" tickFormatter={(value) => String(value).slice(5, 13)} maxTicks={7} /><YAxis tickFormatter={(value) => compact.format(Number(value))} /><Tooltip /></AreaChart></div> : <div className="empty-state">No usage in this period.</div>}</SignalPanel>
+          <SignalPanel title={`Usage · ${windowLabel}`}>{usageLoading ? <div className="empty-state">Loading usage…</div> : chartData.length ? <div className="chart-stage medium"><AreaChart animate={false} data={chartData} config={{ tokens: { label: "Tokens", color: "orange" } }} margins={{ left: 52, bottom: 34 }}><Grid horizontal /><Area dataKey="tokens" variant="hatched" isClickable /><XAxis dataKey="hour" tickFormatter={(value) => String(value).slice(5, 13)} maxTicks={7} /><YAxis tickFormatter={(value) => compact.format(Number(value))} /><Tooltip /></AreaChart></div> : <div className="empty-state">No usage in this period.</div>}</SignalPanel>
         </>}
       </aside>
     </div>
@@ -1459,36 +1460,6 @@ function PassportConsole({ principal }: { principal: PassportPrincipal }) {
     </details>
   </section>;
 }
-
-function Header({ stats, loading, operator, onRefresh, onLock }: {
-  stats: PoolStats | null;
-  loading: boolean;
-  operator: boolean;
-  onRefresh?: () => void;
-  onLock: () => void;
-}) {
-  const generated = stats ? new Date(stats.generated_at) : null;
-  return (
-    <header className="command-rail">
-      <a href="#main-content" className="skip-link">Skip to content</a>
-      <div className="command-brand">
-        <span className="command-mark" aria-hidden="true" />
-        <div className="command-brand-copy">
-          <span>Codex Pool</span>
-          <em>Shared model access</em>
-        </div>
-      </div>
-      <div className="rail-readouts">
-        {stats && <span>{stats.active_accounts} of {stats.total_accounts} accounts live</span>}
-        {stats && <span>{formatTokens(stats.last_24h_tokens)} tokens in 24h</span>}
-        {generated && <span>Updated {generated.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}
-        {onRefresh && <button onClick={onRefresh} disabled={loading}>{loading ? "Refreshing…" : "Refresh"}</button>}
-        {operator && <button className="operator-live" onClick={onLock}><span className="desktop-label">Lock operator</span><span className="mobile-label">Lock</span></button>}
-      </div>
-    </header>
-  );
-}
-
 
 export function OperatorAPIKeys() {
   const [tokens, setTokens] = useState<OperatorAPIToken[]>([]);
@@ -1570,78 +1541,100 @@ export function OperatorAPIKeys() {
     });
   };
 
-  return <div className="signal-view">
-    <div className="view-title"><h1>Operator API</h1><p>Issue separate automation credentials. They never authorize model inference or reveal pool credentials.</p></div>
+  return <div className="signal-view keys-page">
+    <div className="view-title"><h1>Admin API keys</h1><p>Use these keys for pool administration. They cannot run models or reveal account credentials.</p></div>
     {error && <p role="alert" className="signal-error">{error}</p>}
-    {secret && <section className="setup-step">
+    {secret && <section className="key-section">
       <h2>Copy this key now</h2><p>This secret is stored only as a digest and cannot be shown again.</p>
       <div className="command-well"><code>{secret}</code><button disabled={busy} onClick={() => void copySecret()}>Copy</button></div>
       <button disabled={busy} onClick={() => setSecret("")}>I saved it</button>
     </section>}
-    <section className="setup-step"><h2>Create API key</h2><form onSubmit={create} className="access-form">
+    <section className="key-section"><h2>Create API key</h2><form onSubmit={create} className="access-form">
       <label><span>Label</span><input disabled={busy || !!secret} value={label} onChange={(event) => setLabel(event.target.value)} maxLength={80} required placeholder="Pool diagnostics" /></label>
       <label><span>Access</span><select disabled={busy || !!secret} value={scope} onChange={(event) => setScope(event.target.value as "read" | "write")}><option value="read">Read-only · defaults to 90 days</option><option value="write">Read + write · defaults to 30 days</option></select></label>
       <label><span>Custom expiry (optional)</span><input disabled={busy || !!secret} type="date" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} /></label>
       <button disabled={busy || !!secret} type="submit">{busy ? "Working…" : "Issue key"}</button><small>Creating or replacing a key requires a password or passkey sign-in from the last 15 minutes. Sign out and back in if prompted.</small>
     </form></section>
-    <section className="setup-step"><h2>Issued keys</h2><div className="client-list">
+    <section className="key-section"><h2>Issued keys</h2><div className="client-list">
       {tokens.map((token) => <div className="client-row" key={token.id}>
         <span><b>{token.label}</b><small>{token.scope === "write" ? "READ + WRITE" : "READ-ONLY"} · created {new Date(token.created_at).toLocaleDateString()} · expires {new Date(token.expires_at).toLocaleDateString()}{token.last_used_at ? ` · used ${new Date(token.last_used_at).toLocaleString()}` : " · never used"}</small></span>
         <strong>{token.status}</strong>{token.status === "active" && <><button disabled={busy || !!secret} onClick={() => replace(token)}>Replace</button><button disabled={busy} onClick={() => revoke(token)}>Revoke</button></>}
       </div>)}
       {!tokens.length && <p>No operator API keys issued.</p>}
     </div></section>
-    <section className="setup-step"><h2>Cold start</h2><p>Give an agent only the pool base URL and this path:</p><div className="command-well"><code>/api/operator/v1</code></div><p>The authenticated discovery response links the deployed OpenAPI specification, effective permissions, dashboard data, accounting records, model manifest, and credential-free Pi export.</p></section>
+    <section className="key-section"><h2>API discovery</h2><p>Give an agent only the pool base URL and this path:</p><div className="command-well"><code>/api/operator/v1</code></div><p>The authenticated discovery response links the deployed OpenAPI specification, effective permissions, dashboard data, accounting records, model manifest, and credential-free Pi export.</p></section>
   </div>;
 }
 
-function Navigation({ view, principal, onChange, onSignOut }: { view: View; principal: PassportPrincipal | null; onChange: (view: View) => void; onSignOut: () => void | Promise<void> }) {
-  const groups = navigationGroups(principal?.kind ?? "member");
+const navIcons = {
+  pulse: LayoutDashboard, accounts: Server, insights: ChartNoAxesCombined, "quota-waste": Database,
+  console: Users, passes: Ticket, "operator-api": KeyRound, setup: Plug, models: Boxes, mine: Activity,
+};
+
+function Navigation({ view, principal, onChange, onSignOut, stats, loading, onRefresh, onLock }: {
+  view: View;
+  principal: PassportPrincipal;
+  onChange: (view: View) => void;
+  onSignOut: () => void | Promise<void>;
+  stats: PoolStats | null;
+  loading: boolean;
+  onRefresh?: () => void;
+  onLock?: () => void;
+}) {
+  const groups = navigationGroups(principal.kind);
+  const name = principal.display_name || principal.username || principal.email || "Pool member";
   return (
     <nav className="signal-nav" aria-label="Codex Pool">
-      <div className="mobile-nav">
-        <label>
-          <span>Workspace</span>
-          <select value={view} onChange={(event) => onChange(event.target.value as View)}>
-            {groups.map((group) => <optgroup label={group.label} key={group.label}>{group.items.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</optgroup>)}
-          </select>
-        </label>
-        <button onClick={onSignOut}>Sign out</button>
+      <div className="command-brand">
+        <svg width="29" height="29" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round">
+          {[0, 7, 14].map(y => <path key={y} transform={`translate(0 ${y})`} d="M3 10C12 10 11 4 17 4S22 10 29 8" />)}
+        </svg>
+        <span>Codex Pool</span>
       </div>
+      <select className="mobile-nav" aria-label="Workspace" value={view} onChange={event => onChange(event.target.value as View)}>
+        {groups.map(group => <optgroup label={group.label} key={group.label}>{group.items.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</optgroup>)}
+      </select>
       <div className="nav-groups">
-        {groups.map((group) => (
+        {groups.map(group => (
           <section className="nav-group" key={group.label} aria-label={group.label}>
             <h2>{group.label}</h2>
-            {group.items.map(([id, label]) => (
-              <button key={id} className={classNames("nav-item", view === id && "active")} onClick={() => onChange(id)} aria-current={view === id ? "page" : undefined}>
-                {label}
-              </button>
-            ))}
+            {group.items.map(([id, label]) => {
+              const Icon = navIcons[id];
+              return <button key={id} className="nav-item" onClick={() => onChange(id)} aria-current={view === id ? "page" : undefined}>
+                <Icon size={17} aria-hidden="true" />{label}
+              </button>;
+            })}
           </section>
         ))}
       </div>
+      <div className="rail-readouts">
+        {onLock && <button onClick={onLock} aria-label="Lock operator" title="Lock operator"><LockKeyhole size={16} /><span>Lock operator</span></button>}
+        {onRefresh && <button onClick={onRefresh} disabled={loading} aria-label="Refresh" title="Refresh">
+          <RefreshCw size={15} /><span>{loading ? "Refreshing…" : stats ? `Updated ${new Date(stats.generated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Refresh"}</span>
+        </button>}
+      </div>
       <div className="nav-account">
-        <span>{principal?.display_name || principal?.username || principal?.email || "Pool member"}</span>
-        <small>{principal?.kind ?? "member"}</small>
-        <button onClick={onSignOut}>Sign out</button>
+        <div aria-hidden="true">{name[0].toUpperCase()}</div>
+        <span>{name}<small>{principal.kind}</small></span>
+        <button aria-label="Sign out" title="Sign out" onClick={onSignOut}><LogOut size={16} /></button>
       </div>
     </nav>
   );
 }
 
 function QuotaWasteInsights({ data, error, days, onDaysChange }: { data: QuotaWasteResponse | null; error: string; days: number; onDaysChange: (days: number) => void }) {
-  if (error) return <section className="signal-section quota-waste-view"><header className="section-heading"><h1>Quota Waste</h1></header><div className="signal-error" role="alert">Quota-waste insights unavailable: {error}</div></section>;
-  if (!data) return <section className="signal-section quota-waste-view"><header className="section-heading"><h1>Quota Waste</h1></header><div className="empty-state" role="status">Gathering quota history…</div></section>;
-  return <section className="signal-section quota-waste-view">
+  if (error) return <section className="signal-view quota-waste-view"><header className="section-heading"><h1>Quota waste</h1></header><div className="signal-error" role="alert">Quota-waste insights unavailable: {error}</div></section>;
+  if (!data) return <section className="signal-view quota-waste-view"><header className="section-heading"><h1>Quota waste</h1></header><div className="empty-state" role="status">Gathering quota history…</div></section>;
+  return <section className="signal-view quota-waste-view">
     <header className="section-heading quota-waste-heading">
-      <div><p className="eyebrow">Operator economics</p><h1>Quota Waste</h1><p>Expired unused subscription quota, measured independently from failed requests.</p></div>
+      <div><h1>Quota waste</h1><p>Expired unused subscription quota, measured independently from failed requests.</p></div>
       <label className="quota-waste-days">History window <select value={days} onChange={(event) => onDaysChange(Number(event.target.value))}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option></select></label>
       <span className="status-pill">{data.confidence} confidence · {data.days} days</span>
     </header>
     {data.warning && <div className="quota-waste-warning" role="note"><strong>Warning:</strong> {data.warning}</div>}
     <SignalPanel title="Coverage and method"><p>{data.methodology}</p><p><strong>{String(data.coverage.observations ?? 0)}</strong> raw observations · <strong>{String(data.coverage.accounts ?? 0)}</strong> accounts · response is aggregated by account and window</p>{data.gaps.map((gap) => <p key={gap} className="muted">{gap}</p>)}</SignalPanel>
     <SignalPanel title="Independent seat scenarios"><p className="muted">Scenarios are not additive. Removing a problem account does not cure load-induced risk.</p>{data.candidates.length ? <div className="stack-list">{data.candidates.map((candidate) => <article className="stack-row quota-waste-candidate" key={candidate.seat_id}><div><strong>{candidate.provider} · {candidate.plan || "unknown plan"}</strong><small>{candidate.eligibility} · {candidate.confidence} · review burden {(candidate.review_burden * 100).toFixed(0)}%</small></div><span>{candidate.projected_peak_load === undefined ? "Load unknown" : `${Math.round(candidate.projected_peak_load * 100)}% modelled load`}</span><p>{candidate.rationale.join(" ")}</p></article>)}</div> : <div className="empty-state">No seat scenarios have sufficient evidence yet.</div>}</SignalPanel>
-    <SignalPanel title="Accounts and current windows"><div className="stack-list">{data.accounts.map((account) => <article className="stack-row quota-waste-account" key={account.id}><div><strong>{account.provider} · {account.plan || "unknown plan"}</strong><small>{account.status} · health {account.health}</small></div><div className="quota-waste-windows">{account.windows.length ? account.windows.map((window) => <div className="quota-waste-window" key={window.key}><strong>{window.key}</strong><span className="quota-limit">{window.used_fraction === undefined ? "usage unknown" : `${(window.used_fraction * 100).toFixed(0)}% used · ${(window.remaining_fraction! * 100).toFixed(0)}% remaining`}</span><small>status {window.status} · {window.confidence} confidence · source {window.source || "unknown"}</small>{window.last_closed_at && <small>closed evidence: {window.closed_window_count} window{window.closed_window_count === 1 ? "" : "s"}, last observed {new Date(window.last_closed_at).toLocaleString()} · {window.last_closed_unused_percent?.toFixed(0)}% unused</small>}</div>) : <span className="muted">No windows observed yet.</span>}</div></article>)}</div></SignalPanel>
+    <SignalPanel title="Accounts and current windows">{!data.accounts.length && <p>No account windows recorded for this period.</p>}<div className="stack-list">{data.accounts.map((account) => <article className="stack-row quota-waste-account" key={account.id}><div><strong>{account.provider} · {account.plan || "unknown plan"}</strong><small>{account.status} · health {account.health}</small></div><div className="quota-waste-windows">{account.windows.length ? account.windows.map((window) => <div className="quota-waste-window" key={window.key}><strong>{window.key}</strong><span className="quota-limit">{window.used_fraction === undefined ? "usage unknown" : `${(window.used_fraction * 100).toFixed(0)}% used · ${(window.remaining_fraction! * 100).toFixed(0)}% remaining`}</span><small>status {window.status} · {window.confidence} confidence · source {window.source || "unknown"}</small>{window.last_closed_at && <small>closed evidence: {window.closed_window_count} window{window.closed_window_count === 1 ? "" : "s"}, last observed {new Date(window.last_closed_at).toLocaleString()} · {window.last_closed_unused_percent?.toFixed(0)}% unused</small>}</div>) : <span className="muted">No windows observed yet.</span>}</div></article>)}</div></SignalPanel>
   </section>;
 }
 
@@ -1714,93 +1707,74 @@ function Overview({
       <div className="work-heading">
         <h1>Pool overview</h1>
         <div className="work-actions">
-          <button onClick={() => navigate("setup")}>Connect an app</button>
-          <button onClick={() => navigate("passes")}>Share access</button>
+          <button onClick={() => navigate("setup")}><Plug size={16} />Connect an app</button>
+          <button onClick={() => navigate("passes")}><UserPlus size={16} />Share access</button>
           <button className="primary" onClick={() => navigate("accounts", { add: "1" })}>
             + Add account
           </button>
         </div>
       </div>
-      <div className="overview-totals">
-        <div>
-          <span>Ready to route</span>
-          <b>
-            {stats.active_accounts} <small>/ {rows.length}</small>
-          </b>
-        </div>
-        <div>
-          <span>Requests in flight</span>
-          <b>{load(rows)}</b>
-        </div>
-        <div>
-          <span>Providers available</span>
-          <b>
-            {groups.filter((g) => g.ready).length} <small>/ {groups.length}</small>
-          </b>
-        </div>
-        <div>
-          <span>Tokens · last 24h</span>
-          <b>{formatTokens(stats.last_24h_tokens)}</b>
-        </div>
-      </div>
       <div className="overview-columns">
-        <section>
+        <Traffic stats={stats} onDemand={() => navigate("insights", { insight: "demand" })} />
+        <section className="routing">
+          <header>
+            <h2>Accounts ready to route</h2>
+            <button onClick={() => navigate("accounts")}>Accounts <ArrowUpRight size={15} /></button>
+          </header>
+          <strong className="reading">{stats.active_accounts} <small>/ {rows.length}</small></strong>
+          <div className="seat-strip" aria-hidden="true">
+            {rows.map((row, i) => <i key={row.id} className={i < stats.active_accounts ? "ready" : ""} />)}
+          </div>
+          <div className="routing-details">
+            <div><span><Server size={15} />Providers available</span><b>{groups.filter(g => g.ready).length} <small>/ {groups.length}</small></b></div>
+            <div><span><Zap size={15} />Requests in flight</span><b>{load(rows)}</b></div>
+          </div>
+        </section>
+        <section className="providers">
           <header>
             <h2>Provider availability</h2>
-            <button onClick={() => navigate("accounts")}>All accounts →</button>
+            <button onClick={() => navigate("insights", { insight: "flow" })}>View flow <ArrowUpRight size={15} /></button>
           </header>
           <div className="coverage labels">
-            <span>Provider</span>
-            <span>Ready / total</span>
-            <span>In flight</span>
-            <span />
+            <span>Provider</span><span>Ready / total</span><span>In flight</span><span />
           </div>
           {groups.map(({ type, seats, ready }) => (
             <button className="coverage" key={type} onClick={() => navigate("accounts", { provider: type })}>
-              <strong>
-                <i style={{ background: providerDisplay(type).color }} />
-                {providerDisplay(type).label}
-              </strong>
+              <strong><ProviderIcon type={type} />{providerDisplay(type).label}</strong>
               <span className="coverage-meter">
-                <meter min={0} max={seats.length} value={ready} />
-                {ready} / {seats.length}
+                <span className={classNames("seat-strip", !ready && "down")} aria-hidden="true">
+                  {seats.map(seat => <i key={seat.id} className={canRoute(seat) ? "ready" : ""} />)}
+                </span>
+                <span>{ready} <small>/ {seats.length}</small></span>
               </span>
               <span>{load(seats)}</span>
-              <span>→</span>
+              <ChevronRight size={15} />
             </button>
           ))}
           {!groups.length && <p>Add a provider account to start serving requests.</p>}
         </section>
-        <section>
+        <section className="attention">
           <header>
-            <h2>Needs attention · {review.length}</h2>
-            <button onClick={() => navigate("accounts", { accounts: "attention" })}>Review →</button>
+            <h2>Needs attention <span>{review.length}</span></h2>
+            <button onClick={() => navigate("accounts", { accounts: "attention" })}>Review all <ArrowRight size={15} /></button>
           </header>
-          {review.map((a) => {
-            const name = admins.find((x) => x.public_id === a.id)?.id;
+          {review.map(a => {
+            const name = admins.find(x => x.public_id === a.id)?.id;
+            const Icon = a.status === "cooldown" || a.status === "frozen" ? Clock3 : CircleAlert;
             return (
-              <button key={a.id} className="issue" onClick={() => navigate("accounts", { account: a.id })}>
-                <strong>
-                  {providerDisplay(a.type).label} · {name || a.alias || a.plan_type || "Account"}
-                </strong>
-                <span className={`health ${a.status}`}>{stateName[a.status]}</span>
+              <button key={a.id} className={`issue ${a.status}`} onClick={() => navigate("accounts", { account: a.id })}>
+                <Icon size={17} />
+                <strong>{providerDisplay(a.type).label} <span>/</span> {name || a.alias || a.plan_type || "Account"}</strong>
+                <span>{a.status === "healthy" ? "High usage" : stateName[a.status]}</span>
                 <small>{accountNote(a)}</small>
               </button>
             );
           })}
           {!review.length && <p>No accounts need attention.</p>}
-          <header>
-            <h2>Quick links</h2>
-          </header>
-          <button className="shortcut" onClick={() => navigate("models")}>
-            Find a model and get API code <span>→</span>
-          </button>
-          <button className="shortcut" onClick={() => navigate("console")}>
-            Manage members and usage <span>→</span>
-          </button>
-          <button className="shortcut" onClick={() => navigate("insights", { insight: "flow" })}>
-            Check traffic distribution <span>→</span>
-          </button>
+          <div className="shortcuts">
+            <button onClick={() => navigate("models")}><Boxes size={16} />Find a model<ChevronRight size={15} /></button>
+            <button onClick={() => navigate("console")}><Users size={16} />Manage members<ChevronRight size={15} /></button>
+          </div>
         </section>
       </div>
     </div>
@@ -1882,7 +1856,7 @@ function ValueGapChart({ data }: { data: SignalAnalytics["economics"] }) {
   };
   return (
     <div className="chart-stage large">
-      <AreaChart data={chartData} config={config} margins={{ left: 54, bottom: 28 }} bloom="low" bloomOnHover>
+      <AreaChart animate={false} data={chartData} config={config} margins={{ left: 54, top: 48, bottom: 28 }} bloom="low" bloomOnHover>
         <Grid horizontal />
         <Area dataKey="value" variant="hatched" isClickable />
         <Area dataKey="spend" variant="solid" strokeVariant="dashed" isClickable />
@@ -1916,7 +1890,7 @@ function BurnChart({ hourly }: { hourly: HourlyUsage[] }) {
   const config = Object.fromEntries(providers.map((provider) => [provider, { label: PROVIDERS[provider].label, color: PROVIDERS[provider].dither }])) as ChartConfig;
   return (
     <div className="chart-stage large">
-      <LineChart data={data} config={config} margins={{ left: 48, bottom: 28 }} bloom="low" bloomOnHover>
+      <LineChart animate={false} data={data} config={config} margins={{ left: 48, top: 48, bottom: 28 }} bloom="low" bloomOnHover>
         <Grid horizontal />
         {providers.map((provider) => <Line key={provider} dataKey={provider} isClickable />)}
         <XAxis dataKey="hour" tickFormatter={(value) => String(value).slice(5).replace("T", " ")} maxTicks={6} />
@@ -1985,7 +1959,7 @@ function TokenComposition({ hourly }: { hourly: HourlyUsage[] }) {
   };
   return (
     <div className="chart-stage medium">
-      <AreaChart data={data} config={config} stackType="stacked" margins={{ left: 46, bottom: 28 }}>
+      <AreaChart animate={false} data={data} config={config} stackType="stacked" margins={{ left: 46, top: 48, bottom: 28 }}>
         <Grid horizontal />
         <Area dataKey="input" variant="dotted" isClickable />
         <Area dataKey="cached" variant="hatched" isClickable />
@@ -2037,7 +2011,7 @@ function DemandTrendChart({ hourly }: { hourly: HourlyUsage[] }) {
   };
   return (
     <div className="chart-stage large">
-      <LineChart data={data} config={config} margins={{ left: 52, bottom: 28 }} bloom="low" bloomOnHover>
+      <LineChart animate={false} data={data} config={config} margins={{ left: 52, top: 48, bottom: 28 }} bloom="low" bloomOnHover>
         <Grid horizontal />
         <Line dataKey="demand" isClickable />
         <Line dataKey="trend" isClickable />
@@ -2053,17 +2027,17 @@ function DemandTrendChart({ hourly }: { hourly: HourlyUsage[] }) {
 function CapacityForecastTable({ forecasts }: { forecasts: CapacityForecast[] }) {
   return (
     <div className="capacity-table" role="table" aria-label="Provider capacity forecast">
-      <div className="capacity-row capacity-head" role="row"><span>PROVIDER</span><span>LOAD</span><span>SUPPLY</span><span>MIN</span><span>+20%</span><span>ACTION</span></div>
+      <div className="capacity-row capacity-head" role="row"><span>Provider</span><span>Load</span><span>Active</span><span>Min.</span><span>+20%</span><span>Action</span></div>
       {forecasts.map((forecast) => {
         const state = forecast.minimumToAdd > 0 ? "gap" : forecast.bufferedToAdd > 0 ? "buffer" : "covered";
         return (
           <div className={classNames("capacity-row", state)} role="row" key={forecast.provider} style={{ "--provider": PROVIDERS[forecast.provider].color } as CSSProperties}>
-            <span className="capacity-provider"><i className="provider-mark" aria-hidden="true" /><b>{PROVIDERS[forecast.provider].label}</b><small>{forecast.measuredAccounts} measured</small></span>
-            <span><b>{forecast.loadEquivalents.toFixed(1)}</b><small>ACCOUNT LOAD</small></span>
-            <span><b>{forecast.activeAccounts}</b><small>ACTIVE</small></span>
-            <span><b>{forecast.baselineAccounts}</b><small>BASELINE</small></span>
-            <span><b>{forecast.bufferedAccounts}</b><small>TARGET</small></span>
-            <span className="capacity-action"><b>{forecast.minimumToAdd > 0 ? `+${forecast.minimumToAdd} NOW` : forecast.bufferedToAdd > 0 ? `+${forecast.bufferedToAdd} BUFFER` : "COVERED"}</b><small>{forecast.earliestFullMinutes !== null ? `FULL IN ${formatReset(Math.floor(forecast.earliestFullMinutes))}` : "LASTS TO RESET"}</small></span>
+            <span className="capacity-provider"><ProviderIcon type={forecast.provider} /><b>{PROVIDERS[forecast.provider].label}</b><small>{forecast.measuredAccounts} measured</small></span>
+            <span><b>{forecast.loadEquivalents.toFixed(1)}</b><small>Load</small></span>
+            <span><b>{forecast.activeAccounts}</b><small>Active</small></span>
+            <span><b>{forecast.baselineAccounts}</b><small>Minimum</small></span>
+            <span><b>{forecast.bufferedAccounts}</b><small>Target</small></span>
+            <span className="capacity-action"><b>{forecast.minimumToAdd > 0 ? `+${forecast.minimumToAdd} now` : forecast.bufferedToAdd > 0 ? `+${forecast.bufferedToAdd} buffer` : "Covered"}</b><small>{forecast.earliestFullMinutes !== null ? `Full in ${formatReset(Math.floor(forecast.earliestFullMinutes))}` : "Lasts to reset"}</small></span>
           </div>
         );
       })}
@@ -2172,7 +2146,7 @@ function CapacityHistoryChart({ rows }: { rows: QuotaCapacityPoint[] }) {
   })) as ChartConfig;
   return (
     <div className="chart-stage large">
-      <LineChart data={data} config={config} margins={{ left: 52, bottom: 28 }} bloom="low" bloomOnHover>
+      <LineChart animate={false} data={data} config={config} margins={{ left: 52, top: 48, bottom: 28 }} bloom="low" bloomOnHover>
         <Grid horizontal />
         {series.map((key) => <Line key={key} dataKey={key} isClickable />)}
         <XAxis dataKey="week" tickFormatter={(value) => String(value).slice(5)} maxTicks={6} />
@@ -2276,7 +2250,7 @@ function ScenarioPlanner({ forecasts, onAccounts }: { forecasts: CapacityForecas
       <div className="scenario-controls">
         <label><span>DEMAND</span><b>{demandPct}%</b><input type="range" min="50" max="200" step="5" value={demandPct} onChange={(event) => setDemandPct(Number(event.target.value))} /></label>
         <label><span>RESERVE</span><b>{reservePct}%</b><input type="range" min="0" max="50" step="5" value={reservePct} onChange={(event) => setReservePct(Number(event.target.value))} /></label>
-        <div className={classNames("scenario-outcome", totalAdds > 0 && "risk")}><span>POOL ACTION</span><strong>{totalAdds ? `ADD ${totalAdds}` : "CAPACITY HOLDS"}</strong><button onClick={onAccounts}>OPEN ACCOUNTS →</button></div>
+        <div className={classNames("scenario-outcome", totalAdds > 0 && "risk")}><span>POOL ACTION</span><strong>{totalAdds ? `ADD ${totalAdds}` : "CAPACITY HOLDS"}</strong><button onClick={onAccounts}>Open accounts →</button></div>
       </div>
       <div className="scenario-rows">
         {rows.map((row) => <div key={row.provider} style={{ "--provider": PROVIDERS[row.provider].color } as CSSProperties}><b><i className="provider-mark" aria-hidden="true" /> {PROVIDERS[row.provider].label}</b><span>{row.scenarioLoad.toFixed(1)} account-equivalent demand</span><span>{row.activeAccounts} active</span><strong>{row.add ? `+${row.add} REQUIRED` : `${row.required} REQUIRED`}</strong></div>)}
@@ -2479,7 +2453,7 @@ function DemandDashboard({ stats, signal }: { stats: PoolStats; signal: SignalAn
     <div className="insight-dashboard">
       <section className="inline-instruments insights-instruments">
         <Instrument label="24H DEMAND" value={formatTokens(demand.current24)} accent />
-        <Instrument label="P95 BURST" value={`${demand.peakFactor.toFixed(1)}×`} danger={demand.peakFactor > 2} />
+        <Instrument label="P95 burst" value={`${demand.peakFactor.toFixed(1)}×`} danger={demand.peakFactor > 2} />
         <Instrument label="ACTIVE ORIGINS" value={String(concentration.origins)} />
         <Instrument label="TOP ORIGIN SHARE" value={`${concentration.topOriginShare.toFixed(1)}%`} danger={concentration.topOriginShare > 40} />
         <Instrument label="TOP 3 SHARE" value={`${concentration.topThreeShare.toFixed(1)}%`} />
@@ -2561,13 +2535,13 @@ function InsightsOverview({ stats, signal, onAccounts }: { stats: PoolStats; sig
   const directiveForecasts = minimumAdds > 0 ? required : reserves;
   const directiveBreakdown = directiveForecasts.map((forecast) => {
     const count = minimumAdds > 0 ? forecast.minimumToAdd : forecast.bufferedToAdd;
-    return `${PROVIDERS[forecast.provider].label.toUpperCase()} ${count}`;
+    return `${PROVIDERS[forecast.provider].label} ${count}`;
   }).join(" · ");
   const directiveTitle = minimumAdds > 0
-    ? `ADD ${minimumAdds} ACCOUNT${minimumAdds === 1 ? "" : "S"} NOW`
+    ? `Add ${minimumAdds} account${minimumAdds === 1 ? "" : "s"} now`
     : bufferedAdds > 0
-      ? `ADD ${bufferedAdds} ACCOUNT${bufferedAdds === 1 ? "" : "S"} FOR RESERVE`
-      : forecasts.length > 0 ? "CURRENT CAPACITY HOLDS" : "WAITING FOR WEEKLY QUOTA HISTORY";
+      ? `Add ${bufferedAdds} account${bufferedAdds === 1 ? "" : "s"} for reserve`
+      : forecasts.length > 0 ? "Current capacity holds" : "Waiting for weekly quota history";
   const directiveDetail = minimumAdds > 0
     ? `${directiveBreakdown}. The 20% reserve target is +${bufferedAdds} total.`
     : bufferedAdds > 0
@@ -2583,19 +2557,19 @@ function InsightsOverview({ stats, signal, onAccounts }: { stats: PoolStats; sig
   return (
     <>
       <section className="inline-instruments insights-instruments" aria-label="Capacity planning summary">
-        <Instrument label="DEMAND / 24H" value={formatTokens(demand.current24)} accent />
-        <Instrument label="DAY / DAY" value={demandDirection} danger={demand.deltaPct > 20} />
-        <Instrument label="7D DAILY AVG" value={formatTokens(demand.averageDay7d)} />
-        <Instrument label="P95 BURST" value={`${demand.peakFactor.toFixed(1)}×`} danger={demand.peakFactor > 2} />
-        <Instrument label="MINIMUM ADDS" value={`+${minimumAdds}`} danger={minimumAdds > 0} />
-        <Instrument label="20% BUFFER ADDS" value={`+${bufferedAdds}`} accent />
+        <Instrument label="Demand · 24h" value={formatTokens(demand.current24)} accent />
+        <Instrument label="Daily change" value={demandDirection} danger={demand.deltaPct > 20} />
+        <Instrument label="7-day average" value={formatTokens(demand.averageDay7d)} />
+        <Instrument label="P95 burst" value={`${demand.peakFactor.toFixed(1)}×`} danger={demand.peakFactor > 2} />
+        <Instrument label="Minimum additions" value={`+${minimumAdds}`} danger={minimumAdds > 0} />
+        <Instrument label="With 20% reserve" value={`+${bufferedAdds}`} accent />
       </section>
 
       <section className={classNames("capacity-directive", minimumAdds > 0 ? "urgent" : bufferedAdds > 0 ? "advisory" : "clear")}>
         <span>Recommended action</span>
         <strong>{directiveTitle}</strong>
         <p>{directiveDetail}</p>
-        <button onClick={onAccounts}>OPEN ACCOUNTS →</button>
+        <button onClick={onAccounts}>Open accounts →</button>
       </section>
 
       <section className="insights-grid">
@@ -2764,7 +2738,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
       </div>
       {message && <div className={classNames("account-message", message.tone)} role="status" aria-live="polite">{message.text}</div>}
       <section className="account-filters" aria-label="Filter accounts">
-        <label><span>Search accounts</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, plan or ID" /></label>
+        <label><span>Search accounts</span><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, plan or ID" /></label>
         <select className="work-select" aria-label="Provider" value={providerFilter} onChange={e=>{setProviderFilter(e.target.value);updateURL({provider:e.target.value||null},"push")}}><option value="">All providers</option>{[...new Set(stats.accounts.map(a=>a.type))].sort().map(type=><option key={type} value={type}>{providerDisplay(type).label}</option>)}</select>
         <div>
           <button className={!attentionOnly ? "active" : ""} aria-pressed={!attentionOnly} onClick={() => { updateURL({ accounts: null }, "push"); setAttentionOnly(false); }}>All <b>{matching.length}</b></button>
@@ -2788,7 +2762,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
                 style={{ "--provider": provider.color } as CSSProperties}
                 aria-label={`Open ${provider.label} ${nameOf(account)} details: ${accountNote(account)}`}
               >
-                <span className="account-identity"><i className="provider-mark" aria-hidden="true" /><b>{nameOf(account)}</b><small>{provider.label} · {account.plan_type || "No plan"}</small></span>
+                <span className="account-identity"><ProviderIcon type={account.type} /><b>{nameOf(account)}</b><small>{provider.label} · {account.plan_type || "No plan"}</small></span>
                 <span className="route-note"><b className={`health ${account.status}`}>{stateName[account.status]}</b>{needsAttention(account) && <small>{accountNote(account)}</small>}</span>
                 <span className="account-windows" data-label="Quota used · resets in"><AccountWindows account={account} compact /></span>
                 <span data-label="In flight">{account.inflight ?? "—"}</span>
@@ -2812,8 +2786,8 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
                 <span className="inspector-code">Account details · {stateName[selectedAccount.status]}</span>
                 <h2 id="account-inspector-title">{nameOf(selectedAccount)}</h2>
                 <p className="account-note">{accountNote(selectedAccount)}</p>
-                <div className="inspector-provider" style={{ color: providerDisplay(selectedAccount.type).color }}>{providerDisplay(selectedAccount.type).label} · {selectedAccount.plan_type}</div>
-                <div className="account-admission">Added {formatAdmission(selectedAccount.account_added_at)} · Spend {money.format(selectedAccount.subscription_spend)}</div>
+                <div className="inspector-provider"><ProviderIcon type={selectedAccount.type} />{providerDisplay(selectedAccount.type).label} · {selectedAccount.plan_type}</div>
+                <div className="account-admission">{selectedAccount.account_added_at && <>Added {formatAdmission(selectedAccount.account_added_at)} · </>}Spend {money.format(selectedAccount.subscription_spend)}</div>
                 <div className="inspector-windows" aria-label="Account usage reset windows">
                   <AccountWindows account={selectedAccount} />
                 </div>
@@ -2822,7 +2796,7 @@ function Accounts({ stats, adminAccounts, operatorToken, onUnlocked, onAccountsC
                   <section className="inspector-reset-credits" aria-label="Banked usage resets">
                     <header><span>Banked usage resets</span><strong>{selectedAccount.reset_credits_known ? selectedAccount.reset_credits_available ?? 0 : "—"}</strong></header>
                     <div>{selectedAccount.reset_credits_known ? <ResetCreditExpirations account={selectedAccount} /> : <span>Reset credit data is not reported.</span>}</div>
-                    <small>Expiration times use your local timezone.</small>
+                    {selectedAccount.reset_credits_known && <small>Expiration times use your local timezone.</small>}
                   </section>
                 )}
                 <div className="inspector-metrics">
@@ -2913,7 +2887,7 @@ function Models({ models, onUse }: { models: ModelDescriptor[]; onUse: (id: stri
       <div className="view-title">
         <h1>Models</h1>
         <p>
-          {available} of {models.length} routing IDs available now. Choose a model for a ready-to-run API example.
+          {available} of {models.length} models available. Choose one to get an API example.
         </p>
       </div>
       <div className="catalog-filters">
@@ -2950,7 +2924,7 @@ function Models({ models, onUse }: { models: ModelDescriptor[]; onUse: (id: stri
           return (
             <div className="catalog-row" key={`${model.provider}:${model.id}`}>
               <div>
-                <strong>{model.id}</strong>
+                <strong><ProviderIcon type={model.provider} />{model.id}</strong>
                 <small>
                   {[
                     providerDisplay(model.provider).label,
@@ -2983,7 +2957,7 @@ function Models({ models, onUse }: { models: ModelDescriptor[]; onUse: (id: stri
             </div>
           );
         })}
-        {filtered.length === 0 && <div className="model-empty">NO ROUTING NAMES MATCH THIS FILTER</div>}
+        {filtered.length === 0 && <div className="model-empty">No models match these filters.</div>}
       </div>
     </div>
   );

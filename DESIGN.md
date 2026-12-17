@@ -83,7 +83,7 @@ components:
 
 ## Overview
 
-**Creative North Star: The Gilded Console.** The interface is a private technical instrument housed in blackened metal: ceremonial at entry, exact once opened. Gold signals permission, selection, and valuable state; it is never general decoration. The shell can feel tactile and mechanical, but the work inside it must remain direct enough for a technical, impatient user.
+**Creative North Star: The Gilded Console.** The interface is a private technical instrument housed in blackened metal: ceremonial at entry, exact once opened. Gold signals permission, selection, and the primary traffic series; it is never general decoration. The shell can feel tactile and mechanical, but the work inside it must remain direct enough for a technical, impatient user.
 
 **The Threshold Rule.** The login may feel rarefied and deliberate. After authentication, hierarchy shifts toward operation: setup path first, commands second, diagnostics and raw configuration on demand.
 
@@ -99,31 +99,20 @@ The system is built from near-black tonal layers and one aged metallic accent. P
 - **Neutral:** Void is the page field; Console is the main shell; Code Well is reserved for commands and raw configuration. Ink is primary text, Muted Ink is tertiary text, and the two rule colors separate interactive objects without bright outlines.
 - **Semantic:** Success and Error are reserved for actual state. Warnings use an amber distinct from the brand gold when confusion is possible.
 
-**The Gold Has Meaning Rule.** Gold always means access, current selection, primary action, or a deliberately precious detail. If every heading and border is gold, the hierarchy has failed.
+**The Gold Has Meaning Rule.** Gold means access, current selection, primary action, or the traffic series. If every heading and border is gold, the hierarchy has failed.
 
 **The Black Is Layered Rule.** Separate surfaces through small tonal steps, inset treatment, and whitespace. Do not solve every grouping with a new bordered card.
 
 ## Typography
 
-**Display Font:** Cormorant Garamond (with Georgia and serif fallback)
+The sign-in screen retains Cormorant Garamond for display type. Inside the workspace use self-hosted Inter Variable for navigation, prose, controls and numeric readouts. Use IBM Plex Mono for commands, model IDs and source text. Keep the existing condensed face for legacy analytics only. All faces are served locally through `web/src/main.tsx`.
 
-**Body Font:** IBM Plex Mono (with a native monospace fallback)
+### Workspace hierarchy
 
-**Label/Mono Font:** IBM Plex Mono
-
-The authenticated console also uses IBM Plex Sans Condensed for compact explanatory copy. Cormorant Garamond remains reserved for page-level display titles. These fonts are self-hosted in `web/src/main.tsx`; do not add remote font dependencies.
-
-**Character:** Cormorant carries the club's ceremonial voice in page titles and the friend mark. IBM Plex Mono makes setup instructions, controls, status, and analytics feel exact and inspectable. The contrast between them is the identity; do not introduce a fourth family.
-
-### Hierarchy
-
-- **Display** (400, 2rem, 1.1): login title and the authenticated page title only.
-- **Headline** (400, approximately 1.6rem, 1.15): major entry or empty-state moments.
-- **Title** (400, 1.35rem, 1.2): setup sections and analytics groups.
-- **Body** (400, 0.875rem, 1.65): explanations and operational guidance, capped near 70 characters where prose runs long.
-- **Label** (700, 0.7rem, 0.14em, uppercase): navigation groups, field labels, small actions, and compact metadata.
-
-**The Split Voice Rule.** Serif is ceremonial; monospace is operational. Display type is forbidden in buttons, tabs, data labels, and code-adjacent UI.
+- Page titles: 28px desktop, 25px phone, semibold. Section headings: 17px.
+- Labels and rows: 12–14px. Align numeric columns with tabular figures.
+- Overview: put the hourly trace alongside account readiness. Keep provider availability and actionable account notes below, with direct links into the account inspector. Do not repeat the totals in navigation.
+- Use charcoal surfaces and quiet dividers. Mint marks routable accounts; preserve numeric counts and text for every state. Keep gold for the traffic trace, active route and primary action. Within Setup, distinguish clients, integration tabs and platform or language switches without giving all three the same treatment.
 
 ## Elevation
 
@@ -169,7 +158,7 @@ Chips are reserved for model names, providers, compact filters, and status. They
 
 ### Navigation
 
-Desktop navigation is a quiet vertical index with grouped labels and one gilded active item. Mobile navigation becomes a grouped two-column selector that keeps all setup paths visible without horizontal scrolling. Hover is subtle; selection is decisive. Navigation labels remain monospace and operational.
+Desktop navigation is a quiet vertical index with grouped labels and one gilded active item. At 960px and below, the rail becomes a single toolbar with a grouped view selector. Keep refresh, lock and sign-out reachable without repeating pool metrics above the page.
 
 ### Command Wells
 
@@ -183,9 +172,9 @@ The operator-key screen is a security ceremony, not a generic settings list. Per
 
 ### Operator UI implementation contract
 
-The authenticated operator surfaces use a small set of shared control rules, currently implemented at the end of `web/src/styles.css` while the view-specific styles are being separated:
+The authenticated operator surfaces use a small set of shared control rules, in `web/src/workspace.css`, layered over `web/src/styles.css`:
 
-- interactive controls have a 44px minimum touch target;
+- aim for 44px touch targets on phones and tablets; use compact controls on desktop;
 - primary, quiet, destructive, and copy actions share the same geometry and focus treatment;
 - long identifiers and commands wrap inside their column instead of expanding the page;
 - dense desktop data becomes a reduced grid or stacked surface below 760px;
@@ -199,7 +188,7 @@ New operator UI should use these contracts rather than introducing a view-specif
 - **Do** preserve the black, gold, heraldic, terminal-adjacent identity while making setup faster to scan.
 - **Do** reserve Gilded for permission, current selection, primary actions, and valuable state.
 - **Do** keep the shortest copy-paste setup path before manual configuration.
-- **Do** use Cormorant Garamond for ceremony and IBM Plex Mono for operation.
+- **Do** use Cormorant Garamond for entry, Inter for the workspace, and IBM Plex Mono for code.
 - **Do** make commands, controls, errors, and live usage data readily legible even when decorative text remains low-light.
 - **Do** show reduced-motion alternatives and preserve keyboard focus across every interactive component.
 
