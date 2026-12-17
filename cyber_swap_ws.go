@@ -139,19 +139,33 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 		return codexCyberSwapResult{statusCode: http.StatusGatewayTimeout, err: errUpstreamFirstByteTimeout, finalAccount: opts.InitialAccount}
 	}
 	excluded := map[string]bool{opts.InitialAccount.ID: true}
-	for attempt := 0; err != nil && upstreamResp != nil && upstreamResp.StatusCode == http.StatusUnauthorized; attempt++ {
-		if upstreamTokenRevoked(upstreamResp) {
-			persistDeadAccount(opts.InitialAccount, "upstream token revoked")
-		}
-		if h.retryPoolAuth(ctx, opts.InitialAccount) {
-			_ = upstreamResp.Body.Close()
-			upstreamConn, upstreamResp, opts.InitialContextAccount, err = h.dialSwappedUpstream(ctx, opts, opts.InitialAccount, subprotocols)
-			if err == nil || upstreamResp == nil || upstreamResp.StatusCode != http.StatusUnauthorized {
-				break
+	for attempt := 0; err != nil && upstreamResp != nil; attempt++ {
+		if upstreamResp.StatusCode == http.StatusUnauthorized {
+			if upstreamTokenRevoked(upstreamResp) {
+				persistDeadAccount(opts.InitialAccount, "upstream token revoked")
+			}
+			if h.retryPoolAuth(ctx, opts.InitialAccount) {
+				_ = upstreamResp.Body.Close()
+				upstreamConn, upstreamResp, opts.InitialContextAccount, err = h.dialSwappedUpstream(ctx, opts, opts.InitialAccount, subprotocols)
+				if err == nil || upstreamResp == nil {
+					break
+				}
 			}
 		}
-		h.applyWebSocketStatusEffects(opts.ReqID, opts.InitialAccount, "", false, false, http.StatusUnauthorized)
-		if attempt+1 >= h.cfg.maxAttempts {
+		if upstreamResp.StatusCode == http.StatusUnauthorized {
+			h.applyWebSocketStatusEffects(opts.ReqID, opts.InitialAccount, "", false, false, http.StatusUnauthorized)
+			if attempt+1 >= h.cfg.maxAttempts {
+				break
+			}
+		} else if upstreamResp.StatusCode == http.StatusTooManyRequests && upstreamResp.Body != nil {
+			// The dialer retains a bounded copy of a rejected handshake.
+			// A generic 429 is not evidence of an exhausted subscription.
+			body, readErr := readBodyPrefix(upstreamResp.Body, 4096)
+			if readErr != nil || !codexSeatQuota(body) {
+				break
+			}
+			opts.InitialAccount.holdCodexQuota(upstreamResp.Header, body)
+		} else {
 			break
 		}
 		next := h.pool.candidateForTier(opts.ConversationID, excluded, AccountTypeCodex, opts.RequiredPlan, opts.ClientIP, opts.Model, opts.ServiceTier)

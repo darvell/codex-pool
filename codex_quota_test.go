@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,13 +20,20 @@ const seatQuotaFailed = `{"type":"response.failed","response":{"id":"resp_limit"
 
 func TestCodexSeatQuotaFailover(t *testing.T) {
 	t.Setenv("POOL_JWT_SECRET", "context-proxy-secret")
-	for _, mode := range []string{"ws", "ws-failed", "sse", "spooled-sse", "spooled-429", "http-429", "nonstream"} {
+	for _, mode := range []string{"ws", "ws-failed", "ws-429", "sse", "sse-delayed", "spooled-delayed", "spooled-sse", "spooled-429", "http-429", "nonstream"} {
 		t.Run(mode, func(t *testing.T) {
 			var calls atomic.Int32
 			var first atomic.Value
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 				defer cancel()
+				if mode == "ws-429" && calls.Load() == 0 {
+					first.Store(r.Header.Get("Authorization"))
+					calls.Add(1)
+					w.WriteHeader(429)
+					fmt.Fprint(w, seatQuota)
+					return
+				}
 				var conn *websocket.Conn
 				if isWebSocketUpgradeRequest(r) {
 					var err error
@@ -61,6 +69,15 @@ func TestCodexSeatQuotaFailover(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
+				if strings.HasSuffix(mode, "delayed") && reply == seatQuota {
+					fmt.Fprint(w, `data: {"type":"response.created","response":{"id":"abandoned"}}`+"\n\n")
+					w.(http.Flusher).Flush()
+					time.Sleep(100 * time.Millisecond)
+					fmt.Fprint(w, "data: "+reply[:13])
+					w.(http.Flusher).Flush()
+					fmt.Fprint(w, reply[13:]+"\n\n")
+					return
+				}
 				fmt.Fprintf(w, "data: %s\n\n", reply)
 			}))
 			defer server.Close()
@@ -94,7 +111,7 @@ func TestCodexSeatQuotaFailover(t *testing.T) {
 			} else {
 				_, result = contextProxyCall(t, proxy, http.MethodPost, "/v1/responses", "test", []byte(body), nil)
 			}
-			if calls.Load() != 2 || !bytes.Contains(result, []byte("resp_lite")) || bytes.Contains(result, []byte("usage_limit")) || quotaHeld(a) == quotaHeld(b) {
+			if calls.Load() != 2 || !bytes.Contains(result, []byte("resp_lite")) || bytes.Contains(result, []byte("usage_limit")) || bytes.Contains(result, []byte("abandoned")) || quotaHeld(a) == quotaHeld(b) {
 				t.Fatalf("attempts=%d, reply=%s", calls.Load(), result)
 			}
 		})
@@ -127,5 +144,65 @@ func TestCodexQuotaBoundaries(t *testing.T) {
 		if p.accountByID(a.ID).upstreamWait() < 59*time.Minute {
 			t.Fatal("lost quota deadline across reload")
 		}
+	}
+}
+
+func TestCodexSlowPreamble(t *testing.T) {
+	preamble := `data: {"type":"response.created","response":{"id":"valid"}}` + "\n\n"
+	rest := "data: " + persistentOK + "\n\n"
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	go func() { _, _ = io.WriteString(w, preamble) }()
+	ready := make(chan io.ReadCloser, 1)
+	go func() { body, _ := stageCodexSSE(r); ready <- body }()
+	var body io.ReadCloser
+	select {
+	case body = <-ready:
+	case <-time.After(time.Second):
+		t.Fatal("preamble stalled waiting for output")
+	}
+	go func() { _, _ = io.WriteString(w, rest); w.Close() }()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != preamble+rest {
+		t.Fatalf("slow valid stream: %q, %v", got, err)
+	}
+}
+
+func TestCodexHandshakeNoQuota(t *testing.T) {
+	t.Setenv("POOL_JWT_SECRET", "context-proxy-secret")
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(status)
+				fmt.Fprint(w, quotaFrame)
+			}))
+			defer upstream.Close()
+			_, p := contextProxyFixture(t, upstream.URL, contextTestAccount("one", "a"), contextTestAccount("two", "b"))
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			c, r, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(p.URL, "http")+"/v1/responses", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + generateClaudePoolToken("context-proxy-secret", "test")}}})
+			if c != nil {
+				c.CloseNow()
+			}
+			if err == nil || r == nil || r.StatusCode != status || calls.Load() != 1 {
+				t.Fatalf("rejection %d calls=%d err=%v", status, calls.Load(), err)
+			}
+		})
+	}
+}
+
+func TestCodexPreambleClose(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	go func() { _, _ = io.WriteString(w, "data: {\"type\":\"response.created\"}\n\n") }()
+	body, _ := stageCodexSSE(r)
+	if err := body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("unreachable")); err == nil {
+		t.Fatal("closed stage left upstream open")
 	}
 }

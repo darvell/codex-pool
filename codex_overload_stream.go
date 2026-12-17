@@ -4,49 +4,87 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"time"
 )
 
-// stageCodexSSE checks the first read for a shed without delaying a flushed
-// preamble. Once that read goes to the client, errors are delivered in-band.
+// A quota error may follow a flushed response.created in a separate read.
+// Only hold a partial event or non-output preamble, never a visible delta.
+// After the grace period the pending read belongs to the normal stream.
 func stageCodexSSE(body io.ReadCloser) (io.ReadCloser, []byte) {
 	var chunk [4096]byte
 	n, err := body.Read(chunk[:])
-	prefix := chunk[:n]
-	staged := &stagedCodexBody{ReadCloser: body, prefix: bytes.NewReader(prefix), readErr: err}
+	staged := &stagedCodexBody{ReadCloser: body, prefix: bytes.NewReader(chunk[:n]), readErr: err}
 	var framer sseFramer
-	for len(prefix) > 0 {
-		event, advance, ok := framer.next(prefix)
-		if !ok {
-			break
-		}
-		prefix = prefix[advance:]
-		kind, data := parseSSEEvent(event)
-		if len(data) == 0 {
-			continue
-		}
-		if kind == "" {
-			kind = codexEventType(data)
-		}
-		switch kind {
-		case "response.created", "response.in_progress", "keepalive":
-			continue
-		case "error", "response.failed":
-			if isServerOverloadedError(data) || codexSeatQuota(data) {
-				return staged, data
+	offset := 0
+	var timer *time.Timer
+	for {
+		for offset < n {
+			event, advance, ok := framer.next(chunk[offset:n])
+			if !ok {
+				break
 			}
+			offset += advance
+			kind, data := parseSSEEvent(event)
+			if len(data) == 0 {
+				continue
+			}
+			if kind == "" {
+				kind = codexEventType(data)
+			}
+			switch kind {
+			case "response.created", "response.in_progress", "keepalive":
+				continue
+			case "error", "response.failed":
+				if isServerOverloadedError(data) || codexSeatQuota(data) {
+					return staged, data
+				}
+			}
+			return staged, nil
 		}
-		break
+		if err != nil || n == len(chunk) || n == 0 {
+			return staged, nil
+		}
+		if timer == nil {
+			timer = time.NewTimer(250 * time.Millisecond)
+			defer timer.Stop()
+		}
+		pending := make(chan stagedRead, 1)
+		go func(dst []byte) { m, e := body.Read(dst); pending <- stagedRead{dst[:m], e} }(chunk[n:])
+		select {
+		case read := <-pending:
+			n += len(read.data)
+			err = read.err
+			staged.readErr = err
+			staged.prefix.Reset(chunk[:n])
+			if len(read.data) == 0 {
+				return staged, nil
+			}
+		case <-timer.C:
+			staged.pending = pending
+			return staged, nil
+		}
 	}
-	return staged, nil
+}
+
+type stagedRead struct {
+	data []byte
+	err  error
 }
 
 type stagedCodexBody struct {
 	io.ReadCloser
 	prefix  *bytes.Reader
+	pending <-chan stagedRead
 	readErr error
 }
 
 func (b *stagedCodexBody) Read(p []byte) (int, error) {
+	if b.prefix.Len() == 0 && b.pending != nil {
+		read := <-b.pending
+		b.pending = nil
+		b.prefix.Reset(read.data)
+		b.readErr = read.err
+	}
 	if b.prefix.Len() > 0 {
 		return b.prefix.Read(p)
 	}
