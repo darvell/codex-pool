@@ -1,0 +1,64 @@
+.signal-main .setup-page {
+  display: grid; grid-template-columns: 274px minmax(0,1fr); align-items: start; gap: 16px;
+  max-width: 1040px; margin-block: clamp(0px,5vh,76px); font: 14px/1.55 var(--ui);
+}
+.tool-shelf, .setup-instructions { min-width: 0; border-radius: 19px; background: #15161a; }
+.tool-shelf { background: #111218; min-height: 600px; display: flex; flex-direction: column; overflow: hidden; position: sticky; top: 88px; }
+.tool-shelf h2 { padding: 25px 24px 19px; font: 570 17px var(--ui); letter-spacing: -.035em; }
+.tool-options { display: grid; gap: 4px; margin-inline: 12px; }
+.tool-options button { display: flex; align-items: center; gap: 12px; font: 500 14px var(--ui); cursor: pointer; text-align: left; color: #ced1da; padding: 13px; }
+.tool-options button:hover { background: #ffffff0a; }
+.tool-options button[aria-pressed=true] { background: #202f4e; color: #e3f0ff; }
+.tool-options button > svg:not(:first-child) { margin-left: auto; color: var(--gold); }
+.tool-options .provider-icon { object-fit: contain; }
+.tool-shelf select { display: none; }
+.pour { height: 140px; margin-top: auto; background: url('./assets/pour.webp') center bottom/100% auto no-repeat; mask-image: linear-gradient(transparent,#000 30%); }
+.setup-instructions { padding: clamp(22px,3vw,40px); }
+.setup-instructions h1 { font: 590 30px/1.2 var(--ui); letter-spacing: -.05em; margin: 0 0 20px; }
+.setup-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; margin-bottom: 20px; }
+.setup-title h1 { margin: 0; }
+.setup-instructions .setup-client-bar { padding: 0 0 24px; border-bottom: 1px solid var(--rule); }
+.setup-instructions .setup-clients { gap: 6px; }
+.setup-page .client-pill { background: #1d1e23; border-color: transparent; color: #c3c6ce; }
+.setup-page .client-pill.active { background: #202f4e; border-color: #395487; color: #cde1ff; }
+.setup-page .client-pill.add { color: var(--gold-hot); background: transparent; }
+.setup-page .tool-detail, .setup-page .setup-loading { min-height: 0; margin-top: 23px; }
+.setup-directions, .install-choice, .setup-command header, .keep-private, .usage-link, .launcher summary { display: flex; gap: 9px; align-items: center; }
+.setup-directions { justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.launcher h2 { font: 560 18px var(--ui); letter-spacing: -.035em; }
+.launcher p { color: #b2b6c1; margin: 8px 0; }
+.launcher code { font: 13px "IBM Plex Mono", monospace; color: #c3dcff; background: #253047; padding: 2px 4px; border-radius: 4px; }
+.setup-directions select, .tool-shelf select { background: #22242a; border: 1px solid #33353b; font: 500 13px var(--ui); min-height: var(--control-height); padding: 6px 10px; min-width: 0; cursor: pointer; }
+.install-choice { cursor: pointer; min-height: 40px; color: #c5c9d3; width: fit-content; font-size: 13px; }
+.install-choice input { width: 15px; height: 15px; accent-color: var(--gold); }
+.install-choice span { color: var(--muted); font-size: 12px; }
+.setup-command { margin-top: 6px; background: #090a0e; border-radius: 13px; overflow: hidden; }
+.setup-command header { padding: 10px 12px 10px 19px; color: var(--muted); font-size: 13px; border-bottom: 1px solid #1f2127; flex-wrap: wrap; }
+.setup-command .copy-btn { position: static; background: #eff4ff; color: #101114; font: 600 13px var(--ui); border-radius: 30px; margin-left: auto; padding: 0 21px; }
+.setup-command .copy-btn:hover { background: #bad4ff; }
+.setup-command pre { font: 13.5px/1.75 "IBM Plex Mono", monospace; color: #b8d7ff; padding: 20px; overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
+.launcher .keep-private { font-size: 12px; margin: 12px 0 26px; }
+.usage-link, .launcher summary { color: var(--gold); cursor: pointer; font-size: 13px; font-weight: 500; }
+.usage-link:hover, .launcher summary:hover { color: var(--gold-hot); }
+.launcher .manual-setup { margin: 17px 0 -5px; border-top: 1px solid var(--rule); padding-top: 8px; }
+.launcher summary { color: var(--muted); padding: 0; }
+.launcher summary::-webkit-details-marker { display: none; }
+.launcher details[open] summary svg { transform: rotate(90deg); }
+.connection .api-shell { margin: 22px 0 9px; }
+.connection .api-shell h2 { margin: 0; }
+.connection .connection-info { margin-top: 12px; }
+.connection summary { cursor: pointer; text-decoration: none; font-size: 13px; }
+.connection .connection-info > div:last-child code { grid-column: auto / -1; }
+@media (max-width: 880px) {
+  .signal-main .setup-page { grid-template-columns: minmax(0,1fr); margin: 0 auto; gap: 12px; }
+  .tool-shelf { display: flex; flex-direction: row; min-height: 0; align-items: center; justify-content: space-between; gap: 6px; position: static; padding: 14px 17px; background: linear-gradient(90deg,#161b26 22%,#161b2655),url('./assets/pour.webp') 55% 45%/180px auto no-repeat, #111218; }
+  .tool-shelf select { display: block; }
+  .tool-shelf h2 { padding: 0; font-size: 15px; }
+  .tool-options, .pour { display: none; }
+  .setup-instructions { padding: 19px; }
+  .setup-instructions h1 { font-size: 25px; }
+  .setup-command pre { padding: 15px; font-size: 12px; }
+  .setup-directions h2 { font-size: 16px; }
+  .setup-instructions .setup-client-bar { gap: 7px; padding-bottom: 15px; }
+}
+@media (max-height: 640px) { .tool-shelf { position: static; } }

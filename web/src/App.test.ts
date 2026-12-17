@@ -263,7 +263,7 @@ describe("Mine client API keys", () => {
       if (url === "/api/me/clients" && init?.method === "POST") {
         const client = { id: "new-client", label: "New client", status: "active" };
         clients = [...clients, client];
-        return jsonResponse({ ...client, setup_token: "setup-new-client" });
+        return jsonResponse({ id: client.id, label: client.label, expires_at: null, setup_token: "setup-new-client" });
       }
       if (url === "/api/me/clients") return jsonResponse(clients);
       if (url.endsWith("/reveal")) return jsonResponse({ setup_token: `setup-${url.split("/")[4]}` });
@@ -305,6 +305,44 @@ describe("Mine client API keys", () => {
     expect(container.querySelector(".client-api-key")).not.toBeNull();
   });
 
+  it("keeps a new device selectable after switching to an existing device", async () => {
+    await click("Setup");
+    await click("+ Add device");
+    await act(async () => { container.querySelector(".setup-client-create")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
+    const command = () => container.querySelector(".setup-command pre")?.textContent;
+    expect(command()).toContain("/setup/codex/setup-new-client");
+    await click("Work laptop");
+    expect(command()).toContain("/setup/codex/setup-laptop");
+    await click("New client");
+    expect(command()).toContain("/setup/codex/setup-new-client");
+  });
+
+  it("copies only the chosen shell, installation step and device", async () => {
+    await click("Setup");
+    const select = async (name: string, value: string) => {
+      const field = container.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!;
+      await act(async () => {
+        field.value = value;
+        field.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      });
+    };
+    await select("Operating system", "unix");
+    await click("Copy", container.querySelector(".setup-command")!);
+    expect(clipboard).toHaveBeenLastCalledWith('curl -sL "https://pool.example.test/setup/codex/setup-laptop" | bash');
+    await select("Operating system", "windows");
+    await act(async () => container.querySelector<HTMLInputElement>(".install-choice input")!.click());
+    await click("Home server");
+    await click("Copy", container.querySelector(".setup-command")!);
+    expect(clipboard).toHaveBeenLastCalledWith('npm install -g @openai/codex\nirm "https://pool.example.test/setup/codex/setup-server?shell=powershell" | iex');
+    await click("API & SDKs");
+    await click("Copy PowerShell command");
+    expect(clipboard).toHaveBeenLastCalledWith("$env:POOL_API_KEY='signed-key-setup-server'");
+    expect(container.querySelector(".connection")?.textContent).toContain("py hello.py");
+    await select("Shell", "bash");
+    await click("Copy shell command");
+    expect(clipboard).toHaveBeenLastCalledWith("export POOL_API_KEY='signed-key-setup-server'");
+    expect(container.querySelector("a[download]")?.getAttribute("href")).not.toContain("signed-key");
+  });
   it("renders Astra onboarding examples in the OpenAI SDK setup", async () => {
     await click("Setup");
     await click("API & SDKs");

@@ -14,7 +14,7 @@ describe("provider demand", () => {
     accounts: [seat, seat, {...seat, type: "claude", status: "cooldown"}],
   } as PoolStats;
   it("orders by demand, fills missing hours and keeps idle accounts", () => {
-    const groups = groupTraffic({...pool, provider_requests: {
+    const {groups} = groupTraffic({...pool, provider_requests: {
       claude: {"2026-10-06T11": 6, "2026-10-05T12": 2, "2026-10-05T11": 400},
       grok: {"2026-10-06T10": 2},
     }});
@@ -23,9 +23,16 @@ describe("provider demand", () => {
     ]);
     expect(groups[0].hourly).toEqual([2, ...Array(22).fill(0), 6]);
   });
+  it("includes unmapped traffic in both the pool chart and the denominator", () => {
+    const {groups, hourly} = groupTraffic({...pool, provider_requests: {
+      codex: {"2026-10-06T11": 3}, future: {"2026-10-06T11": 1},
+    }});
+    expect(hourly[23]).toBe(4);
+    expect(groups[0].share).toBe(.75);
+  });
   it("distinguishes unavailable history from zero requests", () => {
-    expect(groupTraffic(pool)[0].count).toBeNull();
-    expect(groupTraffic({...pool, provider_requests: {}})[0]).toMatchObject({count: 0, share: null});
+    expect(groupTraffic(pool).groups[0].count).toBeNull();
+    expect(groupTraffic({...pool, provider_requests: {}}).groups[0]).toMatchObject({count: 0, share: null});
   });
 });
 

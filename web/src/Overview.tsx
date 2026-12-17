@@ -1,12 +1,13 @@
-import { ArrowUpRight, ChevronRight, Plus, RotateCcw } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Plus, RotateCcw, ArrowRight, ChevronDown, CircleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Sparkline } from "./components/dither-kit";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProviderUsage } from "./ProviderUsage";
 import { queryValue, updateURL, type View } from "./navigation";
 import { accountNote, duration, groupTraffic, needsAttention, providerDisplay, runway, stateName } from "./runway";
 import type { AdminAccount, PoolStats } from "./types";
 
-type Group = ReturnType<typeof groupTraffic>[number];
+type Group = ReturnType<typeof groupTraffic>["groups"][number];
 type Navigate = (view: View, params?: Record<string, string | null>) => void;
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 const short = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -18,26 +19,61 @@ function share(group: Group) {
   return `${+(group.share * 100).toFixed(1)}%`;
 }
 
-function ProviderSwitch({ groups, active, choose }: { groups: Group[]; active: Group; choose: (value: string) => void }) {
-  const leaders = groups.slice(0, 3);
-  if (!leaders.includes(active)) leaders[2] = active;
-  return <div className="provider-switch" role="group" aria-label="Share of recorded requests by provider">
-    {leaders.map(group => {
-      const peak = Math.max(1, ...group.hourly);
-      return <button key={group.type} aria-pressed={group === active} onClick={() => choose(group.type)}>
-        <span><ProviderIcon type={group.type} />{providerDisplay(group.type).label}</span>
-        <strong>{share(group)}</strong>
-        {group.count !== null && <svg viewBox="0 0 96 32" preserveAspectRatio="none" aria-hidden="true">
-          {group.hourly.map((n, i) => <rect key={i} x={4*i} y={31 - n/peak*30} width="2.9" height={1 + n/peak*30} opacity={n ? 1 : .3} />)}
-        </svg>}
-        <small>{group.ready}/{group.seats.length} ready</small>
-      </button>;
-    })}
-    <select aria-label="All providers" value="" onChange={event => choose(event.target.value)}>
-      <option value="" disabled>All {groups.length} providers</option>
-      {groups.map(g => <option value={g.type} key={g.type}>{providerDisplay(g.type).label} · {share(g)} · {g.ready}/{g.seats.length} ready</option>)}
-    </select>
-  </div>;
+function PoolTraffic({ groups, active, choose, stats, navigate, hours }: {
+  hours: number[]; groups: Group[]; active: Group; choose: (value: string) => void; stats: PoolStats; navigate: Navigate;
+}) {
+  const [cursor, setCursor] = useState<number | null>(null);
+  const total = hours.reduce((sum, n) => sum + n, 0);
+  const end = new Date(stats.generated_at).setUTCMinutes(0, 0, 0);
+  const time = (i: number) => new Date(end - (23 - i) * 3600000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const label = (i: number) => `${time(i)} · ${hours[i].toLocaleString()} requests${i === 23 ? " (partial)" : ""}`;
+  return <aside className="pool-breakdown">
+    <section className="volume tile">
+      <header><h2>Pool traffic</h2><button onClick={() => navigate("insights", {insight:"demand"})}>Last 24h <ArrowUpRight size={14}/></button></header>
+      <strong>{stats.provider_requests ? total.toLocaleString() : "–"}</strong> requests
+      {!!total && <div className="volume-chart">
+        <Sparkline data={hours} color="blue" variant="dotted" markerIndex={cursor} bloom="low"/>
+        <input type="range" min="0" max="23" aria-label="Hourly requests" value={cursor ?? 23} aria-valuetext={label(cursor ?? 23)}
+          onFocus={e => setCursor(e.target.valueAsNumber)} onBlur={() => setCursor(null)} onChange={e => setCursor(e.target.valueAsNumber)}
+          onPointerLeave={() => setCursor(null)} onPointerMove={e => {
+            const box = e.currentTarget.getBoundingClientRect();
+            setCursor(Math.min(23, Math.max(0, Math.round((e.clientX - box.left) / box.width * 23))));
+          }}/>
+        {cursor !== null && <output>{label(cursor)}</output>}
+      </div>}
+      <div className="volume-axis">{total ? <><span>{time(0)}</span><span>{time(8)}</span><span>{time(16)}</span><span>Now</span></> : stats.provider_requests ? "No recorded traffic" : "History unavailable"}</div>
+      {stats.hourly_tokens && <footer>{short.format(stats.last_24h_tokens)} tokens <span>Current hour partial</span></footer>}
+    </section>
+    <section className="provider-list tile" aria-label="Choose a provider">
+      <header><h2>Providers</h2><span>Share</span><span>Ready</span></header>
+      {groups.map(g => <button key={g.type} aria-pressed={g === active} onClick={() => choose(g.type)}>
+        <ProviderIcon type={g.type}/><b>{providerDisplay(g.type).label}</b><span>{share(g)}</span>
+        <span className={g.ready ? "" : "down"}>{g.ready}/{g.seats.length}</span>
+      </button>)}
+    </section>
+  </aside>;
+}
+
+function Capacity({ group, groups, choose, navigate }: {group: Group; groups: Group[]; choose: (value: string) => void; navigate: Navigate}) {
+  const provider = group.type;
+  const live = group.seats.every(a => a.inflight !== undefined);
+  const inflight = group.seats.reduce((n, a) => n + (a.inflight ?? 0), 0);
+  return <section className="capacity-art tile">
+    <header><h1><ProviderIcon type={provider}/><span>{providerDisplay(provider).label}</span>
+        <label className="mobile-provider">
+          <select aria-label="Provider" value={provider} onChange={e => choose(e.target.value)}>
+            {groups.map(g => <option key={g.type} value={g.type}>{providerDisplay(g.type).label}</option>)}
+          </select><ChevronDown size={18}/>
+        </label>
+      </h1>
+      <button onClick={() => navigate("accounts", {provider})}>Accounts <ArrowUpRight size={14}/></button>
+    </header>
+    <div className="ready-total"><b>{group.ready}</b><span>/ {group.seats.length}</span> ready
+      {live && group.seats.length > 0 && <small>{inflight} in flight</small>}
+    </div>
+    {group.count !== null && <p>{group.count.toLocaleString()} requests in 24h{group.share !== null && ` · ${share(group)} of pool`}</p>}
+    <div className="nightscape" aria-hidden="true"/>
+  </section>;
 }
 
 function AccountTimeline({ group, admins, navigate }: { group: Group; admins: AdminAccount[]; navigate: Navigate }) {
@@ -51,11 +87,10 @@ function AccountTimeline({ group, admins, navigate }: { group: Group; admins: Ad
   const ticks = Array.from({length: Math.min(days, 7) + 1}, (_, i) => Math.round(days * i / Math.min(days, 7)));
   const name = (a: Group["seats"][number]) => admins.find(x => x.public_id === a.id)?.id || a.alias || `Account ${group.seats.indexOf(a) + 1}`;
   const provider = group.type;
-  const first = risks[0];
   return <section className="runways" aria-label="Account routing and quota">
     <header><h2>{weekly ? "Weekly quota" : "Account limits"}</h2>
-      <button onClick={() => navigate("accounts", {provider})}>Accounts <ArrowUpRight size={15}/></button></header>
-    {first && <p className="pace-call"><b>{risks.length} of {group.ready} ready {group.ready === 1 ? "account" : "accounts"}</b> could hit the 99% cutoff before reset. <button onClick={() => navigate("accounts", {provider, account: first.account.id})}>{name(first.account)} first in ~{duration(first.limit!)} <ArrowUpRight size={14}/></button></p>}
+      <button onClick={() => navigate("accounts", {provider, add:"1"})}><Plus size={14}/>Add account</button></header>
+    {!!risks.length && <p className="pace-call"><CircleAlert size={14}/>{risks.length} of {group.ready} ready accounts could hit 99% before reset.</p>}
     {!rows.length && <p>No accounts configured for this provider.</p>}
     {!!rows.length && <div className={`lanes ${hasPace ? "forecast" : "readings"}`}>
       <div className="lane lane-labels" aria-hidden="true">
@@ -95,8 +130,8 @@ function AccountTimeline({ group, admins, navigate }: { group: Group; admins: Ad
 }
 
 export function Overview({ stats, navigate, admins }: {stats: PoolStats; navigate: Navigate; admins: AdminAccount[]}) {
-  const groups = groupTraffic(stats);
-  const [panel, setPanel] = useState(() => queryValue("panel") === "usage" ? "usage" : "accounts");
+  const {groups, hourly} = groupTraffic(stats);
+  const [models, setModels] = useState(() => queryValue("panel") === "models");
   const usageHours = () => {
     const period = Number(queryValue("period"));
     return period === 24 || period === 720 ? period : 168;
@@ -113,41 +148,31 @@ export function Overview({ stats, navigate, admins }: {stats: PoolStats; navigat
     const restore = () => {
       setChosen(queryValue("provider") || "");
       setHours(usageHours());
-      setPanel(queryValue("panel") === "usage" ? "usage" : "accounts");
+      setModels(queryValue("panel") === "models");
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, [provider]);
   useEffect(() => {
-    updateURL({panel: panel === "usage" ? panel : null, period: hours !== 168 ? String(hours) : null});
-  }, [hours, panel]);
+    updateURL({panel: models ? "models" : null, period: hours !== 168 ? String(hours) : null});
+  }, [hours, models]);
   const econ = stats.aggregate.economics;
   const review = stats.accounts.filter(needsAttention).length;
-  const load = active?.seats.reduce((n, a) => n + (a.inflight ?? 0), 0);
+
   return <div className="signal-view overview">
-    <div className="work-heading"><h1>Request mix</h1><div className="work-actions">
-      {!!review && <button onClick={() => navigate("accounts", {accounts:"attention"})}>Review {review} {review === 1 ? "account" : "accounts"}</button>}
-      <button className="primary" onClick={() => navigate("accounts", {add:"1"})}><Plus size={16}/>Add account</button>
-    </div></div>
-    {!active ? <p>Add a provider account to start routing requests.</p> : <>
-      <div className="period"><span>{stats.provider_requests ? "Last 24 hours · includes this hour" : "Request history unavailable"}</span>
-        <button onClick={() => navigate("insights", {insight:"demand"})}>{stats.hourly_tokens && `${short.format(stats.last_24h_tokens)} tokens · `}Demand <ArrowUpRight size={15}/></button></div>
-      <ProviderSwitch groups={groups} active={active} choose={setChosen}/>
-      <div className="provider-title"><h2><ProviderIcon type={provider}/>{providerDisplay(provider).label}</h2>
-        <span><b>{active.ready} of {active.seats.length}</b> ready</span>
-        {active.count !== null && <span><b>{active.count.toLocaleString()}</b> recorded requests</span>}
-        {active.seats.length > 0 && active.seats.every(a => a.inflight !== undefined) && <span><b>{load}</b> in flight</span>}
-      </div>
-      <div className="provider-panel-choice" role="group" aria-label="Provider detail">
-        <button aria-pressed={panel === "accounts"} onClick={() => setPanel("accounts")}>Limits</button>
-        <button aria-pressed={panel === "usage"} onClick={() => setPanel("usage")}>People &amp; models</button>
-      </div>
-      <div className={`provider-detail show-${panel}`}>
+    {!active ? <div className="tile empty-pool"><h1>Connect your first account</h1><button onClick={() => navigate("accounts", {add:"1"})}><Plus size={16}/>Add account</button></div> : <>
+      <PoolTraffic hours={hourly} groups={groups} active={active} choose={setChosen} stats={stats} navigate={navigate}/>
+      <div className="desk">
+        <div className="desk-top">
+          <Capacity group={active} groups={groups} choose={setChosen} navigate={navigate}/>
+          <ProviderUsage key={provider} provider={provider} snapshot={stats} hours={hours} setHours={setHours} showModels={models} onToggle={setModels} onMember={member => navigate("console", {member, period: String(hours)})}/>
+        </div>
         <AccountTimeline group={active} admins={admins} navigate={navigate}/>
-        <ProviderUsage key={provider} provider={provider} snapshot={stats} hours={hours} setHours={setHours} onMember={member => navigate("console", {member, period: String(hours)})}/>
       </div>
     </>}
-    {econ && <footer className="pool-spend"><b>Whole pool · 30 days</b><span>{dollars.format(econ.recent_subscription_cost)} allocated subscriptions</span><span>{dollars.format(econ.recent_api_value)} est. API value</span>
-      <button onClick={() => navigate("insights", {insight:"costs"})}>{econ.unknown_accounts > 0 ? "Incomplete costs" : "Costs"} <ArrowUpRight size={15}/></button></footer>}
+    <footer className="pool-spend">
+      {review > 0 && <button onClick={() => navigate("accounts", {accounts:"attention"})}>Review {review} pool accounts <ArrowRight size={14}/></button>}
+      {econ && <button onClick={() => navigate("insights", {insight:"costs"})}>Pool · 30d · {dollars.format(econ.recent_subscription_cost)} subscriptions · {dollars.format(econ.recent_api_value)} est. API value {econ.unknown_accounts > 0 ? "(partial costs)" : ""} <ArrowUpRight size={15}/></button>}
+    </footer>
   </div>;
 }

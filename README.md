@@ -54,10 +54,10 @@ The freeze blocks new traffic, including warm chats, last-resort routing, probes
 
 ## Using the dashboard
 
-- **Overview:** start with the busiest provider or select another. Request share covers 23 closed hourly buckets plus this partial hour. Each account shows its own quota and reset, not a share of a combined budget. Where a measured secondary window supports a pace estimate, stripes mark the gap between the 99% routing cutoff and reset if average use continues. This is not an outage prediction. Open a row for details and controls. Unlock and confirm before changing an account.
+- **Overview:** select a provider in the list or use the provider name on mobile. The chart covers 23 closed hours plus the current partial hour. Request share is a share of recorded requests, not of capacity. Each account has its own quota and reset. Peach dots mark the possible gap between the 99% routing cutoff and reset if average use continues. Open a row for details and controls. Unlock and confirm before changing an account.
 - **People & models:** compare the selected provider’s billable tokens and estimated API value over 24 hours, 7 days or 30 days. A person opens in Members with the same period across all providers. **Insights → Demand** has the interactive hourly token chart. **Costs** compares pool-wide subscription spend and estimated API value.
 - **Guest passes:** share the invitation link, not your own device credentials. Set an expiry for temporary access. A guest opens Setup after joining. Revoking the pass cuts off its clients.
-- **Setup → Coding agents:** create a separate client for each device, choose an agent and shell, then run the generated installer. Treat the setup URL as a secret.
+- **Setup:** choose your tool and check the operating system. If the tool isn't installed, select the install option. Copy the command into a private terminal, open the tool and send a message. **Check your usage** shows the last seven days. An invite already includes a default device. Use **Add device** for a separate key on another machine. Keep setup URLs private.
 - **Models → Use model:** choose a text model and download a Python, TypeScript or curl example. Set `POOL_API_KEY` in the process environment using Setup. The example contains the selected routing ID and pool URL, not the key. Admin API keys are for management, not model requests.
 
 ## Quick Start

@@ -1,6 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { accountFlow, capacityForecasts, dailyDemandSeries, demandSummary, modelMix, originConcentration, peakHeatmap, weeklyQuotaEstimate } from "./insights";
 import type { AccountStats, HourlyUsage, ModelDailyUsage, OriginWeeklyUsage } from "./types";
+import { personalActivity } from "./throughput";
+
+it("keeps idle hours and combines personal usage across devices and providers", () => {
+  const end = Date.parse("2026-10-06T11:25:00Z");
+  const series = personalActivity([
+    {hour: "2026-09-29T11", billable_tokens: 7},
+    {hour: "2026-10-06T11", billable_tokens: 2},
+    {hour: "2026-10-06T11", billable_tokens: 5},
+  ], 168, end);
+  expect(series.map(row => row.tokens)).toEqual([7, ...Array(167).fill(0), 7]);
+  expect(personalActivity([], 168, end)).toEqual([]);
+  const month = personalActivity([
+    {hour: "2026-09-06T12", billable_tokens: 3},
+    {hour: "2026-10-06T00", billable_tokens: 2},
+    {hour: "2026-10-06T11", billable_tokens: 5},
+  ], 720, end);
+  expect(month.map(row => row.tokens)).toEqual([3, ...Array(29).fill(0), 7]);
+});
 
 function account(overrides: Partial<AccountStats>): AccountStats {
   return {

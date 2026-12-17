@@ -14,6 +14,7 @@ import "@fontsource-variable/inter";
 import "./styles.css";
 import "./workspace.css";
 import "./overview.css";
+import "./setup.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

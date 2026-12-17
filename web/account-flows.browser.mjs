@@ -47,8 +47,9 @@ const open = async (path = '/?view=mine', mode = 'signed-in') => {
       body = clientRows;
       if (request.method() === 'POST') {
         if (mode === 'create') {
-          body = { id: 'new-client', label: JSON.parse(request.postData()).label, status: 'active', setup_token: 'fixture-new-client' };
-          clientRows.push(body);
+          const client = { id: 'new-client', label: JSON.parse(request.postData()).label, expires_at: null };
+          body = { ...client, setup_token: 'fixture-new-client' };
+          clientRows.push({ ...client, status: 'active' });
         }
         else { status = 503; body = { error: 'Unable to create client. Try again.' }; }
       }
@@ -201,7 +202,7 @@ try {
   });
   await check('failed client creation preserves input', async () => {
     const { page } = await open('/?view=setup', 'empty');
-    await clickText(page, 'button', 'Create a client');
+    await clickText(page, 'button', 'Add device');
     await page.type('.setup-client-create input', 'Travel laptop');
     await page.click('.setup-client-create .gold-button');
     await page.waitForSelector('[role="alert"]');
@@ -210,11 +211,12 @@ try {
   });
   await check('new clients open their own setup immediately', async () => {
     const { page } = await open('/?view=setup', 'create');
-    await clickText(page, 'button', 'Create a client');
+    await clickText(page, 'button', 'Add device');
     await page.type('.setup-client-create input', 'Travel laptop');
     await page.click('.setup-client-create .gold-button');
     await page.waitForSelector('.tool-detail');
     assert.equal(await page.$eval('.client-pill.active', el => el.textContent), 'Travel laptop');
+    assert.equal(await page.$eval('.client-pill.active', el => el.disabled), false);
     assert.ok(await page.$eval('.tool-detail', el => el.textContent.includes('fixture-new-client')));
     await page.close();
   });

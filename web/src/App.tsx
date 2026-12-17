@@ -1,4 +1,7 @@
-import { Activity, Boxes, ChartNoAxesCombined, Database, KeyRound, Laptop, LayoutDashboard, LockKeyhole, LogOut, Plug, RefreshCw, Search, Server, Ticket, Users } from "lucide-react";
+import { Activity, Boxes, ChevronDown, Terminal, ChartNoAxesCombined, Database, KeyRound, Laptop, LayoutDashboard, LockKeyhole, LogOut, Plug, RefreshCw, Search, Server, Ticket, Users } from "lucide-react";
+import can from "./assets/can.webp";
+import piMark from "@lobehub/icons-static-svg/icons/pi.svg";
+import { ArrowUpRight, Check, ChevronRight, CodeXml, ShieldCheck } from "lucide-react";
 import { ProviderIcon } from "./ProviderIcon";
 import { Overview } from "./Overview";
 import { Traffic } from "./Traffic";
@@ -8,11 +11,11 @@ import { AccountContribution } from "./AccountContribution";
 import { apiStyle, recipe, languages, type Language } from "./recipes";
 import { navigationGroups, queryValue, updateURL, type View } from "./navigation";
 import { setupCommands } from "./setupCommands";
-import { tokenThroughput } from "./throughput";
+import { personalActivity, tokenThroughput } from "./throughput";
 import { useSignedCredential } from "./useSignedCredential";
 import { useAppSession } from "./useAppSession";
 import { isUnclaimedLegacy, memberName as accountDisplayName, memberOrigin, memberRole } from "./memberIdentity";
-import { type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import {
   Area,
@@ -253,7 +256,7 @@ export function App() {
         <Navigation view={view} principal={passport} onChange={goToView} onSignOut={signOut}
           stats={["pulse", "accounts", "insights"].includes(view) ? stats : null}
           loading={loading}
-          onRefresh={["pulse", "accounts", "models", "setup", "insights", "quota-waste"].includes(view) ? refresh : undefined}
+          onRefresh={["pulse", "accounts", "models", "insights", "quota-waste"].includes(view) ? refresh : undefined}
           onLock={operatorToken ? lock : undefined}
         />
         <main className="signal-main" id="main-content">
@@ -275,7 +278,7 @@ export function App() {
           )}
 		  {view === "models" && <Models models={models} onUse={id=>goToView("setup",{model:id})} />}
           {view === "operator-api" && passport.kind === "operator" && <OperatorAPIKeys />}
-          {view === "setup" && <SetupPage models={models} />}
+          {view === "setup" && <SetupPage models={models} onUsage={() => goToView("mine")} />}
         </main>
       </div>
     </div>
@@ -484,6 +487,19 @@ export function AccessGate({ onAccess }: { onAccess: (principal: PassportPrincip
   );
 }
 
+function ActivityChart({ usage, hours }: { usage: PassportUsagePoint[]; hours: number }) {
+  const data = useMemo(() => personalActivity(usage, hours), [usage, hours]);
+  return <>
+    <div className="activity-chart">
+      <BarChart animate={false} data={data} config={{tokens:{label:"Billable tokens", color:"blue"}}} margins={{left:48, bottom:28}}>
+        <Grid horizontal/><Bar dataKey="tokens" variant="dotted" isClickable/>
+        <XAxis dataKey="time" tickFormatter={value => hours === 24 ? `${String(value).slice(11)}:00` : String(value).slice(5, 10)} maxTicks={4}/>
+        <YAxis tickFormatter={value => compact.format(Number(value))}/><Tooltip/>
+      </BarChart>
+    </div>
+    <p>{hours > 168 ? "Daily" : "Hourly"} activity in UTC · Excludes passthrough</p>
+  </>;
+}
 function PassportMine({ principal, onPrincipal,onSetup }: { onSetup:()=>void; principal: PassportPrincipal; onPrincipal: (principal: PassportPrincipal) => void }) {
   const [clients, setClients] = useState<ClientCredential[]>([]);
   const [passkeys, setPasskeys] = useState<PasskeyCredential[]>([]);
@@ -555,13 +571,7 @@ function PassportMine({ principal, onPrincipal,onSetup }: { onSetup:()=>void; pr
 
   const total = usage.reduce((sum, row) => sum + row.billable_tokens, 0);
   const cost = usage.reduce((sum, row) => sum + row.api_equivalent_cost_usd, 0);
-  const chartData = Array.from(usage.reduce((hours, row) => {
-    const key = row.hour;
-    const existing = hours.get(key) ?? { hour: key, tokens: 0 };
-    existing.tokens += row.billable_tokens;
-    hours.set(key, existing);
-    return hours;
-  }, new Map<string, { hour: string; tokens: number }>()).values()).sort((a, b) => a.hour.localeCompare(b.hour));
+
   const platforms = Object.fromEntries(Object.entries(setupCommands(window.location.origin, setupToken)).map(([id, tool]) => [id, tool.oneliner]));
 
   const hideKey = () => {
@@ -704,7 +714,7 @@ function PassportMine({ principal, onPrincipal,onSetup }: { onSetup:()=>void; pr
     <div className="work-heading"><h1>Your usage</h1><div className="work-actions"><button className="primary" onClick={onSetup}>Connect a device or app</button></div></div>
     <div className="identity-strip">
       <div className="passport-avatar">{principal.avatar_url ? <img src={principal.avatar_url} alt="" /> : <span>{(principal.display_name || principal.email || "G").slice(0, 2).toUpperCase()}</span>}</div>
-      <div><strong>{principal.display_name || principal.email || `Guest ${principal.id.slice(0, 8)}`}</strong><small>{principal.kind}</small></div>
+      <div><strong>{principal.display_name || principal.email || "Guest"}</strong><small>{principal.kind}</small></div>
       <button className="quiet-button" onClick={() => setShowProfile(!showProfile)}>{showProfile ? "Close profile" : "Edit profile"}</button>
     </div>
 
@@ -727,6 +737,14 @@ function PassportMine({ principal, onPrincipal,onSetup }: { onSetup:()=>void; pr
       </div>
     </SignalPanel>}
 
+    <section className="my-activity" aria-label="Your pool activity">
+      <header><h2>Last 7 days</h2><button onClick={loadUsageData} disabled={usageLoading}><RefreshCw size={14}/>Refresh usage</button></header>
+      {usageLoading ? <div className="empty-state">Loading usage…</div> : errors.usage ? <p>Usage unavailable</p> : usage.length ? <>
+        <div className="activity-totals"><b>{formatTokens(total)}</b> billable tokens <span>{preciseMoney.format(cost)} est. API value</span></div>
+        <ActivityChart usage={usage} hours={168}/>
+      </> : <p>No usage in the last 7 days. Send a message from your tool, then refresh here.</p>}
+    </section>
+
     <section className="mine-clients" aria-labelledby="client-heading">
       <header className="section-heading">
         <div><h2 id="client-heading">Clients</h2><p>Use a separate client for each device.</p></div>
@@ -739,7 +757,7 @@ function PassportMine({ principal, onPrincipal,onSetup }: { onSetup:()=>void; pr
       </form>}
       {clientsLoading ? <div className="empty-state">Loading clients…</div> : clients.length === 0 && !showMint ? <div className="empty-state client-empty"><p>No client credentials yet.</p><button className="gold-button" onClick={() => setShowMint(true)}>Create first client</button></div> : clients.map((client) => <article key={client.id} className="client-card">
         <div className="client-header">
-          <span><strong>{client.label}</strong>{client.status !== "active" && <small>{client.status}</small>}</span>
+          <span><strong>{client.label === "DEFAULT" ? "Default" : client.label}</strong>{client.status !== "active" && <small>{client.status}</small>}</span>
           <div className="row-actions">
             <button disabled={Boolean(busy) || client.status !== "active"} onClick={() => setupFor === client.id ? hideKey() : reveal(client.id)}>{busy === `reveal:${client.id}` ? "Loading…" : setupFor === client.id ? "Hide key" : "Show key"}</button>
             <button disabled={Boolean(busy)} onClick={() => rotate(client)}>{busy === `rotate:${client.id}` ? "Updating…" : client.status === "active" ? "Replace key" : "Restore"}</button>
@@ -763,14 +781,6 @@ function PassportMine({ principal, onPrincipal,onSetup }: { onSetup:()=>void; pr
       </article>)}
     </section>
 
-    <div className="instrument-grid mine-instruments">
-      <Instrument label="7-day billable" value={usageLoading ? "…" : formatTokens(total)} accent />
-      <Instrument label="API-equivalent value" value={usageLoading ? "…" : Number.isFinite(cost) ? `$${cost.toFixed(2)}` : "—"} />
-      <Instrument label="Active clients" value={clientsLoading ? "…" : String(clients.filter((client) => client.status === "active").length)} />
-    </div>
-    <SignalPanel title="Usage · last 7 days">
-      {usageLoading ? <div className="empty-state">Loading usage…</div> : chartData.length ? <div className="chart-stage medium"><BarChart data={chartData} config={{ tokens: { label: "Tokens", color: "orange" } }} margins={{ left: 52, bottom: 34 }}><Grid horizontal /><Bar dataKey="tokens" variant="hatched" isClickable /><XAxis dataKey="hour" tickFormatter={(value) => String(value).slice(11, 16)} maxTicks={8} /><YAxis tickFormatter={(value) => compact.format(Number(value))} /><Tooltip /></BarChart></div> : <div className="empty-state">No usage in the last 7 days.</div>}
-    </SignalPanel>
 
   </section>;
 }
@@ -820,13 +830,16 @@ function CodeSample({ text }: { text: string }) {
   );
 }
 
-function ApiExample({ models, token }: { models: ModelDescriptor[]; token: string }) {
+function ApiExample({ models, token, windows, setWindows }: {
+  models: ModelDescriptor[]; token: string; windows: boolean; setWindows: (value: boolean) => void;
+}) {
   const [id, setID] = useState(() => queryValue("model") || "");
   const [language, setLanguage] = useState<Language>("Python");
   const { apiKey, error, retry } = useSignedCredential(token);
   const choices = models.filter((m) => apiStyle(m)).sort((a, b) => Number(b.available_now) - Number(a.available_now));
   const selected = id ? choices.find((m) => m.id === id) : choices[0];
-  const example = selected && recipe(selected, window.location.origin, language);
+  const powershell = windows && language !== "curl";
+  const example = selected && recipe(selected, window.location.origin, language, powershell);
   return (
     <div className="connection tool-detail">
       <div className="recipe-pickers">
@@ -868,35 +881,32 @@ function ApiExample({ models, token }: { models: ModelDescriptor[]; token: strin
           {!selected.available_now && (
             <p className="signal-error">No capacity for this model right now. You can still save the example.</p>
           )}
-          <div className="connection-info">
-            <div>
-              <span>Base URL</span>
-              <code>{example.url}</code>
-              <CopyButton label="Copy URL" text={example.url} />
+          <details className="manual-setup">
+            <summary>Base URL, model ID and endpoint</summary>
+            <div className="connection-info">
+              <div><span>Base URL</span><code>{example.url}</code><CopyButton label="Copy URL" text={example.url} /></div>
+              <div><span>Model ID</span><code>{selected.id}</code><CopyButton label="Copy ID" text={selected.id} /></div>
+              <div><span>{example.style}</span><code>POST {example.endpoint}</code></div>
             </div>
-            <div>
-              <span>{example.style}</span>
-              <code>POST {example.endpoint}</code>
-              <CopyButton label="Copy ID" text={selected.id} />
-            </div>
+          </details>
+          <div className="setup-directions api-shell">
+            <h2>1. Set your API key</h2>
+            {language !== "curl" && <select aria-label="Shell" value={powershell ? "powershell" : "bash"} onChange={e => setWindows(e.target.value === "powershell")}>
+              <option value="bash">Bash / Zsh</option><option value="powershell">PowerShell</option>
+            </select>}
           </div>
-          <h2>1. Set your API key</h2>
-          <p>
-            Copy the key into your app’s secret store as <code>POOL_API_KEY</code>, or paste the export into a private
-            terminal. The sample file never contains your key.
-          </p>
+          <p>Paste the command into a private terminal. It sets <code>POOL_API_KEY</code> for this session only. The sample file never contains your key.</p>
           {error ? (
             <button onClick={retry}>Retry API key</button>
           ) : apiKey ? (
             <div className="work-actions">
+              <CopyButton className="primary" text={`${powershell ? "$env:" : "export "}POOL_API_KEY='${apiKey}'`} label={powershell ? "Copy PowerShell command" : "Copy shell command"} />
               <CopyButton text={apiKey} label="Copy API key" />
-              <CopyButton text={`export POOL_API_KEY='${apiKey}'`} label="Copy shell export" />
-              <CopyButton text={`$env:POOL_API_KEY='${apiKey}'`} label="Copy PowerShell export" />
             </div>
           ) : (
             <p role="status">Loading API key…</p>
           )}
-          <h2>2. {language === "curl" ? "Send a request" : `Save ${example.file}`}</h2>
+          <h2>2. {language === "curl" ? "Send a request in Bash" : `Save ${example.file}`}</h2>
           <CodeSample text={example.code} />
           <a download={example.file} href={`data:text/plain;charset=utf-8,${encodeURIComponent(example.code + "\n")}`}>
             Download {example.file}
@@ -913,11 +923,12 @@ function ApiExample({ models, token }: { models: ModelDescriptor[]; token: strin
   );
 }
 
-function SetupPage({ models }: { models: ModelDescriptor[] }) {
-  const [clients, setClients] = useState<ClientCredential[]>([]);
+function SetupPage({ models, onUsage }: { models: ModelDescriptor[]; onUsage: () => void }) {
+  const [clients, setClients] = useState<Pick<ClientCredential, "id" | "label" | "status">[]>([]);
   const [selected, setSelected] = useState("");
   const [setupToken, setSetupToken] = useState("");
   const [tool, setTool] = useState(queryValue("model") ? "api" : "codex");
+  const [install, setInstall] = useState(false);
   const [windows, setWindows] = useState(() => /Windows/i.test(navigator.userAgent));
   const [label, setLabel] = useState("");
   const [showMint, setShowMint] = useState(false);
@@ -975,7 +986,7 @@ function SetupPage({ models }: { models: ModelDescriptor[] }) {
     try {
       const result = await createMyClient(label);
       revealVersion.current++;
-      setClients((current) => [...current, result]);
+      setClients((current) => [...current, { id: result.id, label: result.label, status: "active" }]);
       setSelected(result.id);
       setSetupToken(result.setup_token);
       setRevealing(false);
@@ -991,155 +1002,138 @@ function SetupPage({ models }: { models: ModelDescriptor[] }) {
   const token = setupToken || "…";
   const cliTools = setupCommands(base, token);
   const activeTool = cliTools[tool];
+  const hasActiveDevice = clients.some(client => client.status === "active");
+  const useDefault = clients.length === 1 && clients[0].label === "DEFAULT" && hasActiveDevice && !showMint;
+
+  const choices = [...Object.entries(cliTools).map(([id, item]) => ({id, name: item.name})), {id: "api", name: "API & SDKs"}];
+  const choose = (id: string) => {
+    setTool(id);
+    setInstall(false);
+    if (id !== "api") updateURL({model: null});
+  };
+  const shell = windows ? "PowerShell" : "Terminal";
+  const command = activeTool && [
+    install ? activeTool.install : "",
+    windows ? activeTool.powershell : activeTool.oneliner,
+  ].filter(Boolean).join("\n");
 
   return (
     <section className="signal-view setup-page">
-      {error && (
-        <div className="signal-error" role="alert">
-          {error}
+      <aside className="tool-shelf">
+        <h2>Choose your tool</h2>
+        <div className="tool-options">
+          {choices.map(({id, name}) => <button key={id} aria-pressed={tool === id} onClick={() => choose(id)}>
+            {id === "api" ? <CodeXml size={19}/> : id === "pi" ? <img src={piMark} alt="" className="provider-icon mono"/>
+              : Object.hasOwn(PROVIDERS, id) ? <ProviderIcon type={id as Provider}/> : <img src={can} className="provider-icon" alt=""/>}
+            {name}{tool === id && <Check size={15}/>}
+          </button>)}
         </div>
-      )}
-      <div className="view-title">
-        <h1>Connect to the pool</h1>
-        <p>Each client has its own key and usage history.</p>
-      </div>
-      <section className="setup-client-bar" aria-labelledby="setup-client-title">
-        <div>
-          <span id="setup-client-title">Client</span>
+        <select aria-label="Choose your tool" value={tool} onChange={e => choose(e.target.value)}>
+          {choices.map(({id,name}) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        <div className="pour" aria-hidden="true"/>
+      </aside>
+      <div className="setup-instructions">
+        <div className="setup-title">
+          <h1>{activeTool ? `Connect ${activeTool.name}` : "Use the API"}</h1>
+          {useDefault && <button className="client-pill add" onClick={() => setShowMint(true)}>+ Add device</button>}
         </div>
-        <div className="setup-clients">
-          {clients.map((client) => (
-            <button
-              key={client.id}
-              className={classNames(
-                "client-pill",
-                selected === client.id && "active",
-                client.status !== "active" && "inactive",
+        {error && <div role="alert" className="signal-error">{error}</div>}
+        {!useDefault && (clients.length > 0 || showMint) && (
+          <section className="setup-client-bar" aria-labelledby="setup-client-title">
+            <div>
+              <span id="setup-client-title">Device</span>
+            </div>
+            <div className="setup-clients">
+              {clients.map((client) => (
+                <button
+                  key={client.id}
+                  className={classNames(
+                    "client-pill",
+                    selected === client.id && "active",
+                    client.status !== "active" && "inactive",
+                  )}
+                  disabled={client.status !== "active" || creating || showMint}
+                  aria-pressed={selected === client.id}
+                  onClick={() => reveal(client.id)}
+                >
+                  <Laptop size={16} aria-hidden="true" />{client.label === "DEFAULT" ? "Default" : client.label}
+                </button>
+              ))}
+              {!showMint && hasActiveDevice && (
+                <button className="client-pill add" onClick={() => setShowMint(true)}>
+                  + Add device
+                </button>
               )}
-              disabled={client.status !== "active" || creating}
-              aria-pressed={selected === client.id}
-              onClick={() => reveal(client.id)}
-            >
-              <Laptop size={16} aria-hidden="true" />{client.label}
-            </button>
-          ))}
-          {!showMint && clients.length > 0 && (
-            <button className="client-pill add" onClick={() => setShowMint(true)}>
-              Add client
-            </button>
-          )}
-          {showMint && (
-            <form className="setup-client-create" onSubmit={create}>
-              <input
-                aria-label="Client name"
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                placeholder="Work laptop"
-                maxLength={80}
-                required
-                autoFocus
-              />
-              <button className="gold-button" disabled={creating}>
-                {creating ? "Creating…" : "Add client"}
-              </button>
-              <button type="button" className="quiet-button" onClick={() => setShowMint(false)}>
-                Cancel
-              </button>
-            </form>
-          )}
-        </div>
-      </section>
-      {!loading && !error && !clients.some((client) => client.status === "active") && !showMint && (
-        <div className="empty-state setup-empty">
-          <p>No active clients. Create one to connect a tool.</p>
-          <button className="gold-button" onClick={() => setShowMint(true)}>
-            Create a client
-          </button>
-        </div>
-      )}
-      {loading || revealing ? (
-        <div className="empty-state setup-loading" role="status">
-          Loading setup…
-        </div>
-      ) : (
-        error &&
-        !setupToken && (
-          <button className="quiet-button" onClick={() => (selected ? reveal(selected) : refresh())}>
-            Retry setup
-          </button>
-        )
-      )}
-      {setupToken && (
-        <>
-          <div className="work-actions setup-mode">
-            <button
-              className={tool !== "api" ? "primary" : ""}
-              aria-pressed={tool !== "api"}
-              onClick={() => {
-                setTool("codex");
-                updateURL({ model: null });
-              }}
-            >
-              Coding agents
-            </button>
-            <button
-              className={tool === "api" ? "primary" : ""}
-              aria-pressed={tool === "api"}
-              onClick={() => setTool("api")}
-            >
-              API & SDKs
+              {showMint && (
+                <form className="setup-client-create" onSubmit={create}>
+                  <input
+                    aria-label="Device name"
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                    placeholder="Device name, e.g. Work laptop"
+                    maxLength={80}
+                    required
+                    autoFocus
+                  />
+                  <button className="gold-button" disabled={creating}>
+                    {creating ? "Creating…" : "Add device"}
+                  </button>
+                  <button type="button" className="quiet-button" disabled={creating} onClick={() => {
+                    setShowMint(false);
+                    setError("");
+                    if (selected && !setupToken && !revealing) void reveal(selected);
+                  }}>
+                    Cancel
+                  </button>
+                </form>
+              )}
+            </div>
+          </section>
+        )}
+        {!loading && !error && !hasActiveDevice && !showMint && (
+          <div className="empty-state setup-empty">
+            <p>Name this device to get a private setup command.</p>
+            <button className="gold-button" onClick={() => setShowMint(true)}>
+              Add device
             </button>
           </div>
-          {activeTool && (
-            <div className="connection tool-detail">
-              <div className="recipe-pickers">
-                <label>
-                  Coding agent
-                  <select value={tool} onChange={(e) => setTool(e.target.value)}>
-                    {Object.entries(cliTools).map(([key, t]) => (
-                      <option key={key} value={key}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="work-actions">
-                  <button aria-pressed={!windows} onClick={() => setWindows(false)}>
-                    macOS / Linux
-                  </button>
-                  <button aria-pressed={windows} onClick={() => setWindows(true)}>
-                    Windows
-                  </button>
-                </div>
-              </div>
-              <h2>1. Install {activeTool.name}</h2>
-              <p>Skip this if you already have it installed.</p>
-              <CodeSample text={activeTool.install} />
-              <h2>2. Connect {activeTool.name}</h2>
-              <p>
-                Run in {windows ? "PowerShell" : "your terminal"} to update your configuration. Keep this command private.
-              </p>
-              <CodeSample text={windows ? activeTool.powershell : activeTool.oneliner} />
-              <h2>3. Check the connection</h2>
-              <p>
-                Restart {activeTool.name}
-                {tool === "pi" || tool === "codex" ? ", open /model and select a pool model" : ""}. Send a short
-                request, then check this client under Your usage.
-              </p>
-              <details className="manual-setup">
-                <summary>Download configuration manually</summary>
-                {activeTool.manual.map((item) => (
-                  <div key={item.file}>
-                    <p>{item.file}</p>
-                    <CodeSample text={`curl -fsSL "${item.url}"`} />
-                  </div>
-                ))}
-              </details>
-            </div>
-          )}
-          {tool === "api" && <ApiExample models={models} token={setupToken} />}
-        </>
-      )}
+        )}
+        {loading || revealing ? (
+          <div className="empty-state setup-loading" role="status">
+            Preparing your command…
+          </div>
+        ) : (
+          error && !showMint &&
+          !setupToken && (
+            <button className="quiet-button" onClick={() => (selected ? reveal(selected) : refresh())}>
+              Retry setup
+            </button>
+          )
+        )}
+        {setupToken && activeTool && !showMint && <div className="tool-detail launcher" key={tool}>
+          <div className="setup-directions">
+            <h2>Run in {shell}</h2>
+            <select aria-label="Operating system" value={windows ? "windows" : "unix"} onChange={e => setWindows(e.target.value === "windows")}>
+              <option value="unix">macOS / Linux</option><option value="windows">Windows</option>
+            </select>
+          </div>
+          {activeTool.install ? <label className="install-choice"><input type="checkbox" checked={install} onChange={e => setInstall(e.target.checked)}/>Install {activeTool.name} first{install && <span>Requires npm</span>}</label> : <p>This command installs and configures {activeTool.name}.</p>}
+          <div className="setup-command">
+            <header><Terminal size={16}/>{windows ? "PowerShell" : "Bash / Zsh"}<CopyButton className="copy-btn" text={command}/></header>
+            <pre>{command}</pre>
+          </div>
+          <p className="keep-private"><ShieldCheck size={15}/>This command grants access to your account. Keep it private.</p>
+          <h2>Try it out</h2>
+          <p>Open a new terminal and run <code>{tool}</code>. {tool === "pi" || tool === "codex" ? <>Choose a pool model with <code>/model</code>, then send a message.</> : "Send a message to check the connection."}</p>
+          <button className="usage-link" onClick={onUsage}>Check your usage <ArrowUpRight size={14}/></button>
+          <details className="manual-setup">
+            <summary><ChevronRight size={15}/>Manual configuration</summary>
+            {activeTool.manual.map(item => <div key={item.file}><p>{item.file}</p><CodeSample text={windows ? `irm "${item.url}"` : `curl -fsSL "${item.url}"`}/></div>)}
+          </details>
+        </div>}
+        {setupToken && tool === "api" && !showMint && <ApiExample models={models} token={setupToken} windows={windows} setWindows={setWindows}/>}
+      </div>
     </section>
   );
 }
@@ -1370,7 +1364,6 @@ function PassportConsole({ principal }: { principal: PassportPrincipal }) {
     return (memberFilter === "all" || memberFilter === category) &&
       (!normalizedMemberQuery || [accountDisplayName(item), memberRole(item), item.note, item.email, item.username, item.id, item.status, memberOrigin(item)].some((value) => value?.toLowerCase().includes(normalizedMemberQuery)));
   });
-  const chartData = usage.map((row) => ({ hour: row.hour, tokens: row.billable_tokens, cost: row.api_equivalent_cost_usd }));
   const windowLabel = hours === 24 ? "24 hours" : hours === 168 ? "7 days" : hours === 720 ? "30 days" : "1 year";
   const auditLabel = (action: string) => action.split(".").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 
@@ -1422,8 +1415,12 @@ function PassportConsole({ principal }: { principal: PassportPrincipal }) {
               <button className={selected.status === "active" ? "danger-action" : "quiet-button"} disabled={busy === `status:${selected.id}`} onClick={() => changeStatus(selected)}>{busy === `status:${selected.id}` ? "Updating…" : selected.status === "active" ? "Suspend" : "Restore"}</button>
             </div>}
           </div>
-          <div className="detail-facts"><span>Account type <b>{memberRole(selected)}</b></span><span>Origin <b>{memberOrigin(selected)}</b></span><span>Status <b>{selected.status}</b></span><span>Created <b>{new Date(selected.created_at).toLocaleDateString()}</b></span><span>Username <b>{selected.username || "Not set"}</b></span><span>Display name <b>{selected.display_name || "Not set"}</b></span><span>Email <b>{selected.email || "Not set"}</b></span><span>Private note <b>{selected.note || "Not set"}</b></span><span>Last seen <b>{selected.last_seen_at ? new Date(selected.last_seen_at).toLocaleDateString() : "Never"}</b></span><span>Requests · {windowLabel} <b>{selected.request_count.toLocaleString()}</b></span><span>Billable tokens · {windowLabel} <b>{formatTokens(selected.billable_tokens)}</b></span><span>API-equivalent value · {windowLabel} <b>{preciseMoney.format(selected.api_equivalent_cost_usd)}</b></span>{selected.expires_at && <span>Expires <b>{new Date(selected.expires_at).toLocaleDateString()}</b></span>}</div>
-          <SignalPanel title={`Usage · ${windowLabel}`}>{usageLoading ? <div className="empty-state">Loading usage…</div> : chartData.length ? <div className="chart-stage medium"><AreaChart animate={false} data={chartData} config={{ tokens: { label: "Tokens", color: "orange" } }} margins={{ left: 52, bottom: 34 }}><Grid horizontal /><Area dataKey="tokens" variant="hatched" isClickable /><XAxis dataKey="hour" tickFormatter={(value) => String(value).slice(5, 13)} maxTicks={7} /><YAxis tickFormatter={(value) => compact.format(Number(value))} /><Tooltip /></AreaChart></div> : <div className="empty-state">No usage in this period.</div>}</SignalPanel>
+          <section className="my-activity" aria-label={`Usage · ${windowLabel}`}>
+            <div className="activity-totals"><b>{formatTokens(selected.billable_tokens)}</b> billable tokens <span>{preciseMoney.format(selected.api_equivalent_cost_usd)} est. API value</span></div>
+            <p>{selected.request_count.toLocaleString()} requests in {windowLabel}</p>
+            {usageLoading ? <p>Loading usage…</p> : usage.length ? <ActivityChart usage={usage} hours={hours}/> : <p>{error ? "Usage unavailable" : "No usage in this period."}</p>}
+          </section>
+          <div className="detail-facts"><span>Account type <b>{memberRole(selected)}</b></span><span>Origin <b>{memberOrigin(selected)}</b></span><span>Status <b>{selected.status}</b></span><span>Created <b>{new Date(selected.created_at).toLocaleDateString()}</b></span><span>Username <b>{selected.username || "Not set"}</b></span><span>Display name <b>{selected.display_name || "Not set"}</b></span><span>Email <b>{selected.email || "Not set"}</b></span><span>Private note <b>{selected.note || "Not set"}</b></span><span>Last seen <b>{selected.last_seen_at ? new Date(selected.last_seen_at).toLocaleDateString() : "Never"}</b></span>{selected.expires_at && <span>Expires <b>{new Date(selected.expires_at).toLocaleDateString()}</b></span>}</div>
         </>}
       </aside>
     </div>
@@ -1558,38 +1555,35 @@ function Navigation({ view, principal, onChange, onSignOut, stats, loading, onRe
   const name = principal.display_name || principal.username || principal.email || "Pool member";
   return (
     <nav className="signal-nav" aria-label="Codex Pool">
-      <div className="command-brand">
-        <svg width="29" height="29" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round">
-          {[0, 7, 14].map(y => <path key={y} transform={`translate(0 ${y})`} d="M3 10C12 10 11 4 17 4S22 10 29 8" />)}
-        </svg>
-        <span>Codex Pool</span>
+      <div className="command-bar">
+        <div className="command-brand"><img src={can} alt=""/><span>Codex Pool</span></div>
+        <label className="workspace-menu">
+          <select aria-label="Workspace" value={view} onChange={event => onChange(event.target.value as View)}>
+            {groups.map(group => <optgroup label={group.label} key={group.label}>{group.items.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</optgroup>)}
+          </select><ChevronDown size={14}/>
+        </label>
+        <div className="rail-readouts">
+          {onLock && <button onClick={onLock} aria-label="Lock operator" title="Lock operator"><LockKeyhole size={16}/></button>}
+          {onRefresh && <button onClick={onRefresh} disabled={loading} aria-label="Refresh" title="Refresh">
+            <RefreshCw size={14}/><span>{loading ? "Refreshing…" : stats ? `Updated ${new Date(stats.generated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Refresh"}</span>
+          </button>}
+        </div>
+        {view !== "setup" && view !== "mine" && <button className="setup-shortcut" onClick={() => onChange("setup")}><Terminal size={15}/>Setup</button>}
+        <div className="nav-account">
+          <div aria-hidden="true">{principal.avatar_url ? <img src={principal.avatar_url} alt=""/> : name[0].toUpperCase()}</div>
+          <span>{name}<small>{principal.kind}</small></span>
+          <button aria-label="Sign out" title="Sign out" onClick={onSignOut}><LogOut size={16}/></button>
+        </div>
       </div>
-      <select className="mobile-nav" aria-label="Workspace" value={view} onChange={event => onChange(event.target.value as View)}>
-        {groups.map(group => <optgroup label={group.label} key={group.label}>{group.items.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</optgroup>)}
-      </select>
       <div className="nav-groups">
-        {groups.map(group => (
-          <section className="nav-group" key={group.label} aria-label={group.label}>
-            <h2>{group.label}</h2>
-            {group.items.map(([id, label]) => {
-              const Icon = navIcons[id];
-              return <button key={id} className="nav-item" onClick={() => onChange(id)} aria-current={view === id ? "page" : undefined}>
-                <Icon size={17} aria-hidden="true" />{label}
-              </button>;
-            })}
-          </section>
-        ))}
-      </div>
-      <div className="rail-readouts">
-        {onLock && <button onClick={onLock} aria-label="Lock operator" title="Lock operator"><LockKeyhole size={16} /><span>Lock operator</span></button>}
-        {onRefresh && <button onClick={onRefresh} disabled={loading} aria-label="Refresh" title="Refresh">
-          <RefreshCw size={15} /><span>{loading ? "Refreshing…" : stats ? `Updated ${new Date(stats.generated_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Refresh"}</span>
-        </button>}
-      </div>
-      <div className="nav-account">
-        <div aria-hidden="true">{name[0].toUpperCase()}</div>
-        <span>{name}<small>{principal.kind}</small></span>
-        <button aria-label="Sign out" title="Sign out" onClick={onSignOut}><LogOut size={16} /></button>
+        {groups.map(group => <section className="nav-group" key={group.label} aria-label={group.label}>
+          {group.items.map(([id, label]) => {
+            const Icon = navIcons[id];
+            return <button key={id} className="nav-item" onClick={() => onChange(id)} aria-label={label} aria-current={view === id ? "page" : undefined}>
+              <Icon size={18} aria-hidden="true"/><span>{label}</span>
+            </button>;
+          })}
+        </section>)}
       </div>
     </nav>
   );

@@ -86,13 +86,16 @@ export function groupTraffic(stats: PoolStats) {
   for (const type of Object.keys(requests ?? {})) {
     if (Object.hasOwn(PROVIDERS, type)) types.add(type as Provider);
   }
-  const total = Object.values(requests ?? {}).reduce((sum, buckets) => sum + hours.reduce((n, h) => n + (buckets[h] ?? 0), 0), 0);
-  return [...types].map(type => {
+  const buckets = Object.values(requests ?? {});
+  const hourly = hours.map(hour => buckets.reduce((sum, row) => sum + (row[hour] ?? 0), 0));
+  const total = hourly.reduce((sum, n) => sum + n, 0);
+  const groups = [...types].map(type => {
     const seats = stats.accounts.filter(a => a.type === type);
     const hourly = hours.map(h => requests?.[type]?.[h] ?? 0);
     const count = hourly.reduce((n, value) => n + value, 0);
     return { type, seats, ready: seats.filter(canRoute).length, hourly, count: requests ? count : null, share: total ? count / total : null };
   }).sort((a,b) => (b.count ?? 0) - (a.count ?? 0) || b.seats.length - a.seats.length || a.type.localeCompare(b.type));
+  return {groups, hourly};
 }
 
 // New work stops at the router's secondaryHardExcludeThreshold, before literal depletion.

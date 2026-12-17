@@ -82,7 +82,7 @@ export async function uploadMyAvatar(file: File): Promise<{ avatar_url: string }
 export async function loadMyClients(): Promise<ClientCredential[]> {
   return decode(await fetch("/api/me/clients", { cache: "no-store", credentials: "same-origin" }));
 }
-export async function createMyClient(label: string): Promise<ClientCredential & { setup_token: string }> {
+export async function createMyClient(label: string): Promise<Pick<ClientCredential, "id" | "label" | "expires_at"> & { setup_token: string }> {
   return decode(await fetch("/api/me/clients", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, body: JSON.stringify({ label }) }));
 }
 export async function rotateMyClient(id: string): Promise<ClientCredential & { setup_token: string }> {

@@ -13,7 +13,7 @@ export function apiStyle(model: ModelDescriptor) {
 
 // A model ID is catalog data, not shell or program source.
 const sh = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
-export function recipe(model: ModelDescriptor, origin: string, language: Language) {
+export function recipe(model: ModelDescriptor, origin: string, language: Language, windows = false) {
   const style = apiStyle(model);
   if (!style) return null;
   const anthropic = style === "Messages";
@@ -38,6 +38,7 @@ export function recipe(model: ModelDescriptor, origin: string, language: Languag
   );
   const id = JSON.stringify(model.id);
   const python = language === "Python";
+  const pythonCommand = windows ? "py" : "python3";
   const file = python ? "hello.py" : language === "curl" ? "hello.sh" : "hello.ts";
   const pkg = anthropic ? "anthropic" : "openai";
   const install =
@@ -46,9 +47,9 @@ export function recipe(model: ModelDescriptor, origin: string, language: Languag
       : python
         ? gemini
           ? ""
-          : `python3 -m pip install ${pkg}`
+          : `${pythonCommand} -m pip install ${pkg}`
         : `npm install ${gemini ? "" : anthropic ? "@anthropic-ai/sdk " : "openai "}tsx`;
-  const run = python ? "python3 hello.py" : language === "curl" ? "sh hello.sh" : "npx tsx hello.ts";
+  const run = python ? `${pythonCommand} hello.py` : language === "curl" ? "sh hello.sh" : "npx tsx hello.ts";
   let code: string;
   if (language === "curl") {
     const auth = anthropic
