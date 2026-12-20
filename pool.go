@@ -876,7 +876,7 @@ func (p *poolState) candidateForModel(conversationID string, exclude map[string]
 
 func (p *poolState) candidateForModelAttempt(conversationID string, exclude map[string]bool, accountType AccountType, requiredPlan, clientIP, model string, fallback bool) *Account {
 	requiresEntitlement := p.discoveredModelRequiresEntitlement(accountType, model)
-	if !requiresEntitlement && !(accountType == AccountTypeCodex && isAstra63(model)) {
+	if !requiresEntitlement && !(accountType == AccountTypeCodex && isGatedCodexModel(model)) {
 		return p.candidateAttempt(conversationID, exclude, accountType, requiredPlan, clientIP, fallback)
 	}
 
@@ -891,7 +891,7 @@ func (p *poolState) candidateForModelAttempt(conversationID string, exclude map[
 		account.mu.Lock()
 		_, supported := accountDiscoveredModel(account, model)
 		account.mu.Unlock()
-		if (requiresEntitlement && !supported) || account.blocksAstra(model) {
+		if (requiresEntitlement && !supported) || account.blocksCodexModel(model) {
 			filtered[account.ID] = true
 		}
 	}

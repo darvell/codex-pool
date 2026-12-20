@@ -168,7 +168,7 @@ func generateCuteCodeSettingsJSON(publicURL, apiKey string, pool *poolState) ([]
 	for _, accountType := range []AccountType{AccountTypeCodex, AccountTypeClaude, AccountTypeKimi, AccountTypeMinimax, AccountTypeZAI, AccountTypeXiaomi, AccountTypeAdverserial} {
 		settings.CustomModels = append(settings.CustomModels, cuteModelsForProvider(baseURL, apiKey, accountType, pool)...)
 	}
-	if !pool.astraBlockedByFlags() {
+	if !pool.codexBlockedByFlags(astraSlug) {
 		astra, _ := discoveredMetadataForPool(pool, AccountTypeCodex, astraSlug)
 		descriptor := projectModel(AccountTypeCodex, astraSlug, astraSlug, astra)
 		settings.CustomModels = append(settings.CustomModels, cuteOpenAIModel(baseURL, apiKey, astraSlug, astraName, descriptor.ContextWindow, descriptor.Description))

@@ -224,9 +224,9 @@ func poolModelAvailability(pool *poolState, accountType AccountType, modelIDs ..
 	now := time.Now()
 	supportingAccounts := 0
 	availableAccounts := 0
-	var astraSeats map[*astraGate]bool
-	if accountType == AccountTypeCodex && isAstra63(model.ID) {
-		astraSeats = make(map[*astraGate]bool)
+	var gatedSeats map[*astraGate]bool
+	if accountType == AccountTypeCodex && isGatedCodexModel(model.ID) {
+		gatedSeats = make(map[*astraGate]bool)
 	}
 	pool.mu.RLock()
 	defer pool.mu.RUnlock()
@@ -235,7 +235,7 @@ func poolModelAvailability(pool *poolState, accountType AccountType, modelIDs ..
 			continue
 		}
 		account.mu.Lock()
-		if account.blocksAstra(model.ID) {
+		if account.blocksCodexModel(model.ID) {
 			account.mu.Unlock()
 			continue
 		}
@@ -246,10 +246,10 @@ func poolModelAvailability(pool *poolState, accountType AccountType, modelIDs ..
 			}
 		}
 		available := accountAvailableForRoutingLocked(account, now) && !account.NeedsVerification && !pool.chatGPTReservedLocked(account)
-		if astraSeats != nil {
+		if gatedSeats != nil {
 			available = available && !account.frozen()
-			wasAvailable, seen := astraSeats[account.astra]
-			astraSeats[account.astra] = wasAvailable || available
+			wasAvailable, seen := gatedSeats[account.astra]
+			gatedSeats[account.astra] = wasAvailable || available
 			if !seen {
 				supportingAccounts++
 			}
@@ -299,7 +299,7 @@ func modelCatalogRank(id string) int {
 	switch strings.ToLower(id) {
 	case astraSlug:
 		return 0
-	case "gpt-6.2-sol":
+	case solSlug:
 		return 1
 	case "gpt-6.2-astra":
 		return 2
@@ -317,20 +317,21 @@ func isGPT5CatalogModel(id string) bool {
 }
 
 const (
+	solSlug   = "gpt-6.2-sol"
 	astraSlug = "gpt-6.3-astra"
 	astraName = "GPT-6.3 Astra"
 )
 
-// Cold discovery alone must not remove Astra. Hide it only when flags
+// Cold discovery alone must not remove a model. Hide it only when flags
 // exclude every potential provider, including a sole discovered seat.
-func (p *poolState) astraBlockedByFlags() bool {
+func (p *poolState) codexBlockedByFlags(model string) bool {
 	if p == nil {
 		return false
 	}
-	known := p.discoveredModelKnown(AccountTypeCodex, astraSlug)
+	known := p.discoveredModelKnown(AccountTypeCodex, model)
 	blocked := false
 	for _, a := range p.allAccounts() {
-		if a.Type != AccountTypeCodex || (known && !accountSupportsDiscoveredModel(a, astraSlug)) {
+		if a.Type != AccountTypeCodex || (known && !accountSupportsDiscoveredModel(a, model)) {
 			continue
 		}
 		if a.astraFlag() == nil {
@@ -345,7 +346,12 @@ func (p *poolState) astraBlockedByFlags() bool {
 // account availability or borrowing a different model's native instructions.
 func pickerModels(pool *poolState) []poolModelDescriptor {
 	models := poolModelDescriptors(pool)
-	if pool.astraBlockedByFlags() {
+	if pool.codexBlockedByFlags(solSlug) {
+		models = slices.DeleteFunc(models, func(m poolModelDescriptor) bool {
+			return m.Provider == string(AccountTypeCodex) && codexGateModel(m.ID) == solSlug
+		})
+	}
+	if pool.codexBlockedByFlags(astraSlug) {
 		return slices.DeleteFunc(models, func(m poolModelDescriptor) bool { return strings.EqualFold(m.ID, astraSlug) })
 	}
 	for _, model := range models {

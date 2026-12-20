@@ -581,8 +581,8 @@ func (w *webSocketWriter) Write(ctx context.Context, msgType websocket.MessageTy
 	defer w.mu.Unlock()
 	if w.seat != nil && !w.seat.astraVerified() && isCodexResponseCreate(data) {
 		model := extractCodexWebSocketRequestedModel(data)
-		if isAstra63(model) {
-			return errAstraFlagged
+		if w.seat.blocksCodexModel(model) {
+			return errSeatModelBlocked
 		}
 	}
 	if w.seat.frozen() {

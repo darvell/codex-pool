@@ -281,11 +281,11 @@ func (seen *codexTurnOutcomes) event(a *Account, conversation string, attempt *c
 }
 
 func (h *proxyHandler) roundTripForSeat(a *Account, model string, req *http.Request) (*http.Response, error) {
-	if a.blocksAstra(model) {
+	if a.blocksCodexModel(model) {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
-		return nil, errAstraFlagged
+		return nil, errSeatModelBlocked
 	}
 	if a.frozen() {
 		if req.Body != nil {

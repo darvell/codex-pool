@@ -725,7 +725,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	for attempt := 1; attempt <= attempts; attempt++ {
 		releaseAttempt()
 		acc := retryAccount
-		if acc.frozen() || acc.blocksAstra(requestedModel) {
+		if acc.frozen() || acc.blocksCodexModel(requestedModel) {
 			acc = nil
 		}
 		retryAccount = nil
@@ -808,7 +808,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 
 		serving = acc
 
-		if errors.Is(err, errAstraFlagged) {
+		if errors.Is(err, errSeatModelBlocked) {
 			if attempt < attempts {
 				continue
 			}
@@ -882,7 +882,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				if retryOtherSeat(attempt) {
 					continue
 				}
-				prelude.httpError(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+				prelude.httpError(w, errSeatModelBlocked.Error(), http.StatusServiceUnavailable)
 				return
 			}
 			if nativeCodex && resp.StatusCode == http.StatusBadRequest && astraPersistentRejected(requestedModel, errBody) && retryOtherSeat(attempt) {
@@ -1087,7 +1087,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				if retryOtherSeat(attempt) {
 					continue
 				}
-				prelude.httpError(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+				prelude.httpError(w, errSeatModelBlocked.Error(), http.StatusServiceUnavailable)
 				return
 			}
 			if shed != nil && codexSeatQuota(shed) {
@@ -1187,7 +1187,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					if retryOtherSeat(attempt) {
 						continue
 					}
-					prelude.httpError(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+					prelude.httpError(w, errSeatModelBlocked.Error(), http.StatusServiceUnavailable)
 					return
 				}
 				if codexSeatQuota(failure) && retryQuota(acc, resp.Header, failure, attempt) {

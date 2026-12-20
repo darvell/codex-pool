@@ -426,7 +426,7 @@ func discoveredModelsForPool(pool *poolState) []poolModelDescriptor {
 				entry = &aggregate{model: model, sourceID: id, provider: account.Type}
 				aggregates[key] = entry
 			}
-			if account.Type == AccountTypeCodex && isAstra63(id) {
+			if account.Type == AccountTypeCodex && isGatedCodexModel(id) {
 				continue
 			}
 			entry.supporting++
@@ -456,7 +456,7 @@ func discoveredModelsForPool(pool *poolState) []poolModelDescriptor {
 		} else {
 			metadata.Tools = true
 		}
-		if entry.provider == AccountTypeCodex && isAstra63(entry.sourceID) {
+		if entry.provider == AccountTypeCodex && isGatedCodexModel(entry.sourceID) {
 			entry.supporting, entry.available, _ = poolModelAvailability(pool, entry.provider, entry.sourceID)
 		}
 		if entry.provider == AccountTypeSubQ {

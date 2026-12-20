@@ -765,7 +765,7 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 			}
 			s.failTurn(turn, reason+"_unavailable")
 			if reason == "astra_audio" {
-				return astraUnavailableFrame(), nil
+				return seatModelUnavailableFrame(), nil
 			}
 			return data, nil
 		}
@@ -908,7 +908,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	model = extractCodexWebSocketRequestedModel(data)
 	if model == "" {
 		model = s.activeModel
-		if isAstra63(model) {
+		if isGatedCodexModel(model) {
 			data, err = redirectWSModel(data, model)
 			if err != nil {
 				return nil, err
@@ -933,7 +933,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	unavailable, unsupported := false, false
 	if s.h != nil && s.h.pool != nil && s.activeAccount != nil {
 		current = s.h.pool.currentCodexSeat(s.activeAccount)
-		unavailable = current == nil || current.blocksAstra(model) || !s.h.pool.codexTurnEligible(current, s.opts.RequiredPlan, s.opts.ClientIP, false)
+		unavailable = current == nil || current.blocksCodexModel(model) || !s.h.pool.codexTurnEligible(current, s.opts.RequiredPlan, s.opts.ClientIP, false)
 		unsupported = !unavailable && !s.h.pool.codexSupportsTurn(current, model, tier)
 		// The handshake may not carry any ID. Honor an established owner
 		// before forwarding an independent first frame, never mid-chain.
@@ -1206,8 +1206,8 @@ func (s *codexRelayState) historyFor(conversationID string) []json.RawMessage {
 	return s.history[key]
 }
 
-func astraUnavailableFrame() []byte {
-	return []byte(`{"type":"error","status":503,"error":{"type":"server_error","code":"model_unavailable","message":"No verified GPT-6.3 Astra account is available."}}`)
+func seatModelUnavailableFrame() []byte {
+	return []byte(`{"type":"error","status":503,"error":{"type":"server_error","code":"model_unavailable","message":"No eligible account is available for the requested model."}}`)
 }
 
 // surfaceRelayErr writes the client-visible frame for a terminal relay
@@ -1219,8 +1219,8 @@ func (s *codexRelayState) surfaceRelayErr(err error) (int, bool) {
 	case errors.Is(err, errUpstreamFirstByteTimeout):
 		s.writeClientFrame(upstreamFirstByteTimeoutFrame())
 		return 101, true
-	case errors.Is(err, errAstraFlagged):
-		s.writeClientFrame(astraUnavailableFrame())
+	case errors.Is(err, errSeatModelBlocked):
+		s.writeClientFrame(seatModelUnavailableFrame())
 		return 101, true
 	case errors.Is(err, errPreviousResponseUnreplayable):
 		return 101, true
@@ -1610,9 +1610,9 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 	turn.responseID = ""
 	turn.restartHealthClock()
 	active := s.activeAccount
-	if active.blocksAstra(turn.model) {
+	if active.blocksCodexModel(turn.model) {
 		s.turnMu.Unlock()
-		return errAstraFlagged
+		return errSeatModelBlocked
 	}
 	if active.frozen() {
 		s.turnMu.Unlock()
@@ -1720,9 +1720,9 @@ func (s *codexRelayState) replaceTurnUpstream(cand *Account, turn *codexRelayTur
 		}
 	}
 	replay = scopeCodexDeviceBody(replay, cand, s.opts.UserID)
-	if cand.blocksAstra(turn.model) {
+	if cand.blocksCodexModel(turn.model) {
 		newConn.CloseNow()
-		return errAstraFlagged
+		return errSeatModelBlocked
 	}
 	if cand.frozen() {
 		newConn.CloseNow()
@@ -1810,9 +1810,9 @@ func (s *codexRelayState) doSwap(cand *Account) error {
 		}
 	}
 	replay = scopeCodexDeviceBody(replay, cand, s.opts.UserID)
-	if cand.blocksAstra(turn.model) {
+	if cand.blocksCodexModel(turn.model) {
 		newConn.CloseNow()
-		return errAstraFlagged
+		return errSeatModelBlocked
 	}
 	if cand.frozen() {
 		newConn.CloseNow()

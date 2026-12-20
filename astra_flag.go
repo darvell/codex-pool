@@ -15,7 +15,7 @@ import (
 const astraFlagBucket = "codex_astra_audio_flags_v1"
 const astraRecheckInterval = time.Hour
 
-var errAstraFlagged = errors.New("GPT-6.3 Astra is unavailable on this account")
+var errSeatModelBlocked = errors.New("requested model is unavailable on this account")
 
 // Immutable snapshots let selection run without waiting on a probe or disk.
 // No snapshot means unknown, never permission to serve Astra.
@@ -83,15 +83,42 @@ func (a *Account) astraVerified() bool {
 	return f != nil && f.Verified && f.Since.IsZero()
 }
 
-func isAstra63(model string) bool {
+func codexGateModel(model string) string {
 	model, _, _ = parseThinkingSuffix(strings.TrimSpace(model))
 	model = strings.TrimSuffix(strings.ToLower(model), "[1m]")
 	base, _, _ := stripCodexModelSuffixes(model)
-	return base == astraSlug
+	base = strings.TrimSuffix(base, "[1m]")
+	if target, ok := defaultModelAliases[base]; ok {
+		return target
+	}
+	return base
 }
 
-func (a *Account) blocksAstra(model string) bool {
-	return a != nil && a.Type == AccountTypeCodex && isAstra63(model) && !a.astraVerified()
+func isAstra63(model string) bool {
+	return codexGateModel(model) == astraSlug
+}
+
+func isGatedCodexModel(model string) bool {
+	switch codexGateModel(model) {
+	case astraSlug, solSlug:
+		return true
+	}
+	return false
+}
+
+func (a *Account) blocksCodexModel(model string) bool {
+	if a == nil || a.Type != AccountTypeCodex {
+		return false
+	}
+	switch codexGateModel(model) {
+	case astraSlug:
+		return !a.astraVerified()
+	case solSlug:
+		// Only a confirmed Astra rejection rules out Sol. New seats and
+		// inconclusive audio checks do not require verification for Sol.
+		return a.astraFlag() != nil
+	}
+	return false
 }
 
 // Handle native HTTP errors and the error / response.failed stream envelopes.

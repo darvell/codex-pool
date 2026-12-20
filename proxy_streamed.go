@@ -179,7 +179,7 @@ retryAccount:
 	if provider.Type() == AccountTypeCodex && upstreamTokenRevoked(resp) {
 		persistDeadAccount(acc, "upstream token revoked")
 	}
-	if errors.Is(err, errAstraFlagged) {
+	if errors.Is(err, errSeatModelBlocked) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -216,7 +216,7 @@ retryAccount:
 		setPoolAuth(retry, provider, authAccount, requestedModel)
 		resp, err = h.roundTripForSeat(acc, requestedModel, retry)
 		captureCodexResponseState(acc, resp, reqID)
-		if errors.Is(err, errAstraFlagged) {
+		if errors.Is(err, errSeatModelBlocked) {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
@@ -277,7 +277,7 @@ retryAccount:
 	}
 	defer resp.Body.Close()
 	if audioRejected {
-		http.Error(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+		http.Error(w, errSeatModelBlocked.Error(), http.StatusServiceUnavailable)
 		return
 	}
 
