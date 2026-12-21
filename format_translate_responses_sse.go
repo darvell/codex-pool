@@ -10,7 +10,8 @@ import (
 )
 
 type responsesBufferingWriter struct {
-	tools responsesToolCalls
+	onUsage func(map[string]any)
+	tools   responsesToolCalls
 	sseEventBuffer
 	id                  string
 	model               string
@@ -46,6 +47,10 @@ func (bw *responsesBufferingWriter) processEvent(event []byte) {
 	}
 	if eventType == "" {
 		eventType, _ = obj["type"].(string)
+	}
+	if bw.onUsage != nil && (eventType == "response.completed" || eventType == "response.incomplete" || eventType == "response.failed") {
+		bw.onUsage(obj)
+		bw.onUsage = nil
 	}
 	switch eventType {
 	case "response.created":

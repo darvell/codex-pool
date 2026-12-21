@@ -309,6 +309,7 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 }
 
 type codexRelayTurn struct {
+	requestedTier   string
 	outcomes        codexTurnOutcomes
 	started         time.Time
 	request         []byte
@@ -929,6 +930,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	}
 	s.turns = append(s.turns, turn)
 	tier := serviceTierFromJSON(data)
+	turn.requestedTier = accountingTier(tier)
 	var current *Account
 	unavailable, unsupported := false, false
 	if s.h != nil && s.h.pool != nil && s.activeAccount != nil {
@@ -1279,6 +1281,7 @@ func (s *codexRelayState) recordCompletedUsage(data []byte, turn *codexRelayTurn
 	account := s.activeAccount
 	if turn != nil {
 		account = turn.account
+		ru.RequestedTier = turn.requestedTier
 	}
 	ru.AccountID = account.ID
 	ru.AccountType = account.Type

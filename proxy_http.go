@@ -1154,13 +1154,36 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			log.Printf("[%s] response: isSSE=%v content-type=%s translateDir=%d status=%d", reqID, isSSE, respContentType, translateDir, resp.StatusCode)
 		}
 
+		recordBufferedUsage := func(obj map[string]any) {
+			ru := provider.ParseUsage(obj)
+			if ru == nil {
+				return
+			}
+			ru.AccountID, ru.AccountType, ru.UserID, ru.OriginID = acc.ID, acc.Type, userID, originID
+			if accountType == AccountTypeCodex {
+				ru.RequestedTier = accountingTier(requestedTier)
+			}
+			if ru.Model == "" {
+				ru.Model = requestedModel
+			}
+			if ru.PrimaryUsedPct == 0 {
+				ru.PrimaryUsedPct = headerPrimaryPct
+			}
+			if ru.SecondaryUsedPct == 0 {
+				ru.SecondaryUsedPct = headerSecondaryPct
+			}
+			acc.mu.Lock()
+			ru.PlanType = acc.PlanType
+			acc.mu.Unlock()
+			h.recordUsage(acc, *ru)
+		}
 		// Client wanted non-streaming but Codex requires streaming:
 		// buffer SSE events and assemble a non-streaming response.
 		if clientWantsNonStreaming && isSSE && translateDir == TranslateNone && accountType == AccountTypeCodex && strings.HasPrefix(r.URL.Path, "/v1/responses") {
 			w.Header().Del("Content-Length")
 			w.Header().Set("Content-Type", "application/json")
 
-			bufWriter := &responsesBufferingWriter{model: requestedModel}
+			bufWriter := &responsesBufferingWriter{model: requestedModel, onUsage: recordBufferedUsage}
 			inspectWriter := h.wrapBufferedSSEWithCyberDetector(bufWriter, accountType, acc, conversationID, requiredPlan, originIP, reqID, &cyberPinned)
 			inspectWriter = &hostedMCPResponseFilterWriter{w: inspectWriter}
 			if _, err := io.Copy(inspectWriter, resp.Body); err != nil {
@@ -1239,18 +1262,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 						outcomes.event(acc, conversationID, tracked, obj, data)
 						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
-					if ru := provider.ParseUsage(obj); ru != nil {
-						if ru.PrimaryUsedPct == 0 && headerPrimaryPct > 0 {
-							ru.PrimaryUsedPct = headerPrimaryPct
-						}
-						if ru.SecondaryUsedPct == 0 && headerSecondaryPct > 0 {
-							ru.SecondaryUsedPct = headerSecondaryPct
-						}
-						ru.UserID = userID
-						ru.OriginID = originID
-						ru.AccountType = acc.Type
-						h.recordUsage(acc, *ru)
-					}
+					recordBufferedUsage(obj)
 				}
 			}
 
@@ -1284,7 +1296,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			w.Header().Del("Content-Length")
 			w.Header().Set("Content-Type", "application/json")
 
-			bufWriter := &responsesBufferingWriter{model: requestedModel}
+			bufWriter := &responsesBufferingWriter{model: requestedModel, onUsage: recordBufferedUsage}
 			inspectWriter := h.wrapBufferedSSEWithCyberDetector(bufWriter, accountType, acc, conversationID, requiredPlan, originIP, reqID, &cyberPinned)
 			var rawImageStream bytes.Buffer
 			if accountType == AccountTypeCodex {
@@ -1333,18 +1345,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 						outcomes.event(acc, conversationID, tracked, obj, data)
 						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
-					if ru := provider.ParseUsage(obj); ru != nil {
-						if ru.PrimaryUsedPct == 0 && headerPrimaryPct > 0 {
-							ru.PrimaryUsedPct = headerPrimaryPct
-						}
-						if ru.SecondaryUsedPct == 0 && headerSecondaryPct > 0 {
-							ru.SecondaryUsedPct = headerSecondaryPct
-						}
-						ru.UserID = userID
-						ru.OriginID = originID
-						ru.AccountType = acc.Type
-						h.recordUsage(acc, *ru)
-					}
+					recordBufferedUsage(obj)
 				}
 			}
 
@@ -1393,18 +1394,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 						outcomes.event(acc, conversationID, tracked, obj, data)
 						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
-					if ru := provider.ParseUsage(obj); ru != nil {
-						if ru.PrimaryUsedPct == 0 && headerPrimaryPct > 0 {
-							ru.PrimaryUsedPct = headerPrimaryPct
-						}
-						if ru.SecondaryUsedPct == 0 && headerSecondaryPct > 0 {
-							ru.SecondaryUsedPct = headerSecondaryPct
-						}
-						ru.UserID = userID
-						ru.OriginID = originID
-						ru.AccountType = acc.Type
-						h.recordUsage(acc, *ru)
-					}
+					recordBufferedUsage(obj)
 				}
 			}
 
@@ -1448,7 +1438,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			if sampleBuf != nil {
 				sampleBuf.Write(respBody)
 			}
-			h.updateUsageFromBody(acc, respBody, userID, originID)
+			h.updateUsageFromBody(acc, respBody, userID, originID, requestedTier)
 
 			var translated []byte
 			if resp.StatusCode >= 400 {
@@ -1558,6 +1548,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 				}
 				ru := provider.ParseUsage(obj)
+				if ru != nil && accountType == AccountTypeCodex {
+					ru.RequestedTier = accountingTier(requestedTier)
+				}
 				if ru == nil {
 					return
 				}
@@ -1733,7 +1726,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				log.Printf("[%s] response body sample (%d bytes): %s", reqID, len(respSample), safeText(respSample))
 			}
 			if !isSSE && len(respSample) > 0 {
-				h.updateUsageFromBody(acc, respSample, userID, originID)
+				h.updateUsageFromBody(acc, respSample, userID, originID, requestedTier)
 			}
 		}
 

@@ -280,7 +280,7 @@ func TestAsyncAnalyticsWritesDrainOnClose(t *testing.T) {
 	}
 	store.enableAsyncWrites()
 	for i := 0; i < 1000; i++ {
-		if err := store.recordRequest(RequestUsage{Timestamp: time.Now(), AccountID: "a", AccountType: AccountTypeCodex, Model: "m"}, 1); err != nil {
+		if err := store.recordRequest(RequestUsage{Timestamp: time.Now(), AccountID: "a", AccountType: AccountTypeCodex, Model: "m", OriginID: "ip_test", RequestedTier: "priority", ReportedTier: "default"}, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -293,7 +293,7 @@ func TestAsyncAnalyticsWritesDrainOnClose(t *testing.T) {
 	}
 	defer db.Close()
 	var count int
-	if err := db.QueryRow("SELECT COUNT(*) FROM request_costs").Scan(&count); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM request_costs WHERE origin_id='ip_test' AND requested_tier='priority' AND reported_tier='default'").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1000 {

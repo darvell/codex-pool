@@ -267,12 +267,29 @@ func (p *CodexProvider) RefreshToken(ctx context.Context, acc *Account, transpor
 }
 
 func (p *CodexProvider) ParseUsage(obj map[string]any) *RequestUsage {
-	// Try token_count event format first
-	if ru := p.parseTokenCountEvent(obj); ru != nil {
-		return ru
+	ru := p.parseTokenCountEvent(obj)
+	if ru == nil {
+		ru = p.parseResponseUsage(obj)
 	}
-	// Then try response usage format
-	return p.parseResponseUsage(obj)
+	if ru != nil {
+		tier, _ := obj["service_tier"].(string)
+		if resp, ok := obj["response"].(map[string]any); ok {
+			if value, ok := resp["service_tier"].(string); ok && value != "" {
+				tier = value
+			}
+		}
+		ru.ReportedTier = accountingTier(tier)
+	}
+	return ru
+}
+
+func accountingTier(tier string) string {
+	switch value := strings.ToLower(strings.TrimSpace(tier)); value {
+	case "", "default", "standard", "auto", "priority", "fast", "ultrafast", "flex", "scale":
+		return value
+	default:
+		return "other"
+	}
 }
 
 // parseTokenCountEvent delegates to the shared implementation in usage.go.

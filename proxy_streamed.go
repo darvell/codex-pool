@@ -424,6 +424,9 @@ retryAccount:
 				acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 			}
 			ru := provider.ParseUsage(obj)
+			if ru != nil && accountType == AccountTypeCodex {
+				ru.RequestedTier = accountingTier(requestedTier)
+			}
 			if ru == nil {
 				return
 			}
@@ -543,7 +546,7 @@ retryAccount:
 		log.Printf("[%s] response body sample (%d bytes): %s", reqID, len(respSample), safeText(respSample))
 	}
 	if !isSSE && len(respSample) > 0 {
-		h.updateUsageFromBody(acc, respSample, userID, originID)
+		h.updateUsageFromBody(acc, respSample, userID, originID, requestedTier)
 	}
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {

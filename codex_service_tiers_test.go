@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -298,5 +299,50 @@ func TestUltrafastWebSocketCannotFallback(t *testing.T) {
 	_, err := state.inspectClient([]byte(`{"type":"response.create","model":"gpt-6-astra","service_tier":"ultrafast"}`))
 	if err == nil || !strings.Contains(err.Error(), "service tier") || len(state.turns) != 0 {
 		t.Fatalf("unsupported tier err=%v turns=%d", err, len(state.turns))
+	}
+}
+
+func TestCodexTierAccounting(t *testing.T) {
+	t.Setenv("POOL_JWT_SECRET", "tier-test-secret")
+	for _, mode := range []string{"stream", "disk", "buffered"} {
+		t.Run(mode, func(t *testing.T) {
+			h := preflightHandler(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				reply := preflightReply()
+				reply.Body = io.NopCloser(strings.NewReader(`data: {"type":"response.created","response":{"status":"in_progress","usage":{}}}` + "\n\n" + `data: {"type":"response.completed","response":{"id":"resp_test","model":"gpt-5.5","service_tier":"default","status":"completed","output":[],"usage":{"input_tokens":1220,"output_tokens":31}}}` + "\n\n"))
+				return reply, nil
+			}))
+			h.cfg.maxSpoolBodyBytes = 1 << 20
+			h.cfg.disableRefresh = true
+			h.store = testUsageStore(t)
+			a, err := newAnalyticsStore(filepath.Join(t.TempDir(), "costs.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			h.analyticsStore = a
+			body := `{"model":"gpt-5.5","input":"hello","service_tier":"priority","stream":true}`
+			if mode == "buffered" {
+				body = strings.Replace(body, "true", "false", 1)
+			}
+			r := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+			if mode == "disk" {
+				r.ContentLength = -1
+			}
+			r.Header.Set("Authorization", "Bearer "+generateClaudePoolToken("tier-test-secret", "member"))
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.proxyRequest(w, r, "tier-accounting")
+			if w.Code != 200 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			rows, err := h.store.getRecentRequestUsage(1)
+			if err != nil || len(rows) != 1 || rows[0].RequestedTier != "priority" || rows[0].ReportedTier != "default" || rows[0].OriginID == "" {
+				t.Fatalf("Bolt: %+v %v", rows, err)
+			}
+			var n int
+			if err := a.db.QueryRow(`SELECT COUNT(*) FROM request_costs WHERE origin_id=? AND requested_tier='priority' AND reported_tier='default' AND account_id='codex'`, rows[0].OriginID).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("cost rows %d: %v", n, err)
+			}
+		})
 	}
 }

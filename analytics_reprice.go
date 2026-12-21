@@ -52,10 +52,7 @@ func (s *AnalyticsStore) rebuildPricingFromBoltDB(store *usageStore, pricing *Pr
 		return err
 	}
 
-	requestStmt, err := tx.Prepare(`INSERT INTO request_costs
-		(timestamp, account_id, account_type, user_id, model, input_tokens, cached_tokens,
-		 cache_creation_tokens, output_tokens, reasoning_tokens, cost_usd)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	requestStmt, err := tx.Prepare(insertCostSQL)
 	if err != nil {
 		return err
 	}
@@ -98,11 +95,7 @@ func (s *AnalyticsStore) rebuildPricingFromBoltDB(store *usageStore, pricing *Pr
 			row.cost += cost
 
 			if !ru.Timestamp.Before(cutoff) {
-				_, err := requestStmt.Exec(
-					ru.Timestamp.UTC().Format(time.RFC3339), ru.AccountID, string(ru.AccountType),
-					ru.UserID, ru.Model, ru.InputTokens, ru.CachedInputTokens,
-					ru.CacheCreationTokens, ru.OutputTokens, ru.ReasoningTokens, cost,
-				)
+				_, err := requestStmt.Exec(costArgs(ru, cost)...)
 				if err != nil {
 					return err
 				}

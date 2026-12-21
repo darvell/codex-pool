@@ -172,6 +172,11 @@ func createAnalyticsTables(db *sql.DB) error {
 	if err := ensureAnalyticsColumn(db, "subscription_rates", "subscription_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	for _, column := range []string{"origin_id", "requested_tier", "reported_tier"} {
+		if err := ensureAnalyticsColumn(db, "request_costs", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
 	return createQuotaWasteTables(db)
 }
 
@@ -223,6 +228,12 @@ func ensureAnalyticsColumn(db *sql.DB, table, column, definition string) error {
 	return err
 }
 
+const insertCostSQL = `INSERT INTO request_costs (timestamp, account_id, account_type, user_id, model, input_tokens, cached_tokens, cache_creation_tokens, output_tokens, reasoning_tokens, cost_usd, origin_id, requested_tier, reported_tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+func costArgs(ru RequestUsage, costUSD float64) []any {
+	return []any{ru.Timestamp.UTC().Format(time.RFC3339), ru.AccountID, string(ru.AccountType), ru.UserID, ru.Model, ru.InputTokens, ru.CachedInputTokens, ru.CacheCreationTokens, ru.OutputTokens, ru.ReasoningTokens, costUSD, ru.OriginID, ru.RequestedTier, ru.ReportedTier}
+}
+
 // enableAsyncWrites removes SQLite from the response critical path. Tests and
 // one-off callers retain synchronous recordRequest semantics unless enabled.
 func (s *AnalyticsStore) enableAsyncWrites() {
@@ -249,7 +260,7 @@ func (s *AnalyticsStore) recordRequest(ru RequestUsage, costUSD float64) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`INSERT INTO request_costs (timestamp, account_id, account_type, user_id, model, input_tokens, cached_tokens, cache_creation_tokens, output_tokens, reasoning_tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ru.Timestamp.UTC().Format(time.RFC3339), ru.AccountID, string(ru.AccountType), ru.UserID, ru.Model, ru.InputTokens, ru.CachedInputTokens, ru.CacheCreationTokens, ru.OutputTokens, ru.ReasoningTokens, costUSD)
+	_, err := s.db.Exec(insertCostSQL, costArgs(ru, costUSD)...)
 	return err
 }
 
@@ -266,11 +277,10 @@ func (s *AnalyticsStore) runWriter() {
 		tx, err := s.db.Begin()
 		if err == nil {
 			var stmt *sql.Stmt
-			stmt, err = tx.Prepare(`INSERT INTO request_costs (timestamp, account_id, account_type, user_id, model, input_tokens, cached_tokens, cache_creation_tokens, output_tokens, reasoning_tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			stmt, err = tx.Prepare(insertCostSQL)
 			if err == nil {
 				for _, item := range batch {
-					ru := item.ru
-					_, err = stmt.Exec(ru.Timestamp.UTC().Format(time.RFC3339), ru.AccountID, string(ru.AccountType), ru.UserID, ru.Model, ru.InputTokens, ru.CachedInputTokens, ru.CacheCreationTokens, ru.OutputTokens, ru.ReasoningTokens, item.costUSD)
+					_, err = stmt.Exec(costArgs(item.ru, item.costUSD)...)
 					if err != nil {
 						break
 					}

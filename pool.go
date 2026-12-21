@@ -194,6 +194,8 @@ type RequestUsage struct {
 	PlanType            string
 	UserID              string
 	OriginID            string
+	RequestedTier       string
+	ReportedTier        string
 	PromptCacheKey      string
 	RequestID           string
 	ProxyRequestID      string
