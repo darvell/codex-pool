@@ -18,6 +18,18 @@ import (
 
 func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqID string) {
 	start := time.Now()
+	stripFastBeta(r.Header)
+	if !isWebSocketUpgradeRequest(r) {
+		r.Header.Del(codexRoutingHintHeader)
+	}
+	if r.Method == http.MethodPost && (isCodexResponsesPath(r.URL.Path) || codexPassthroughNeedsBodyRewrite(r.URL.Path)) {
+		switch strings.ToLower(strings.TrimSpace(strings.Join(r.Header.Values("Content-Encoding"), ","))) {
+		case "", "identity", "gzip", "zstd":
+		default:
+			responsesSpoolError(w, "", errResponsesUnsupportedEncoding)
+			return
+		}
+	}
 	authHeader := r.Header.Get("Authorization")
 
 	// codex_apps MCP and other noop paths must never require a pool token.
@@ -291,6 +303,17 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	if redirectModel != "" || forcedTier != "" || accountType == AccountTypeAdverserial || accountType == AccountTypeGrok || isMistralType(accountType) {
 		streamBody = false
 	}
+	if streamBody && r.Method == http.MethodPost && accountType == AccountTypeClaude {
+		done, err := h.standardUpload(w, r)
+		if err != nil {
+			responsesSpoolError(w, "Messages controls: ", err)
+			return
+		}
+		defer done()
+	}
+	if accountType == AccountTypeCodex && codexPassthroughNeedsBodyRewrite(r.URL.Path) {
+		streamBody = false
+	}
 	if streamBody {
 		if h.cfg.debug.Load() {
 			log.Printf("[%s] streaming request body: method=%s path=%s provider=%s content-length=%d",
@@ -427,7 +450,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 
 	if forcedTier != "" && isOpenAIModel(requestedModel) {
 		var err error
-		bodyBytes, err = forceServiceTier(bodyBytes, forcedTier)
+		bodyBytes, err = forceServiceTier(bodyBytes, poolTier(forcedTier))
 		if err != nil {
 			http.Error(w, "invalid service tier request", http.StatusBadRequest)
 			return
@@ -491,6 +514,13 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		logTranslation(reqID, translateDir, h.cfg.debug.Load())
 	}
 
+	if r.Method == http.MethodPost && (accountType == AccountTypeClaude || (accountType == AccountTypeCodex && (isCodexResponsesPath(r.URL.Path) || codexPassthroughNeedsBodyRewrite(r.URL.Path)))) {
+		bodyBytes, err = standardControls(bodyBytes, accountType == AccountTypeClaude)
+		if err != nil {
+			http.Error(w, "invalid service controls", http.StatusBadRequest)
+			return
+		}
+	}
 	imageGenerationRequest := false
 	compactRequest := accountType == AccountTypeCodex && r.Method == http.MethodPost && isCompactPath(r.URL.Path)
 	if accountType == AccountTypeCodex {

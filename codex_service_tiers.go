@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -49,6 +50,101 @@ func forceServiceTier(body []byte, tier string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	return json.Marshal(obj)
+}
+
+// Only bounded-cost tiers may leave the pool, even when an account advertises more.
+func poolTier(tier string) string {
+	switch tier {
+	case "", "default", "flex":
+		return tier
+	}
+	return "default"
+}
+
+func stripFastBeta(h http.Header) {
+	var keep []string
+	for _, line := range h.Values("Anthropic-Beta") {
+		for _, value := range strings.Split(line, ",") {
+			value = strings.TrimSpace(value)
+			if value != "" && !strings.HasPrefix(strings.ToLower(value), "fast-mode") {
+				keep = append(keep, value)
+			}
+		}
+	}
+	h.Del("Anthropic-Beta")
+	if len(keep) > 0 {
+		h.Set("Anthropic-Beta", strings.Join(keep, ","))
+	}
+}
+
+func standardControls(body []byte, claude bool) ([]byte, error) {
+	if !bytes.Contains(body, []byte("service_tier")) && !bytes.Contains(body, []byte("speed")) && !bytes.Contains(body, []byte(`\`)) {
+		return body, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return nil, err
+	}
+	if !cleanControls(obj, claude, "") {
+		return body, nil
+	}
+	return json.Marshal(obj)
+}
+
+func cleanControls(obj map[string]json.RawMessage, claude bool, override string) bool {
+	changed := false
+	if _, ok := obj["speed"]; ok {
+		delete(obj, "speed")
+		changed = true
+	}
+	if raw, ok := obj["service_tier"]; ok || override != "" {
+		if claude {
+			delete(obj, "service_tier")
+			return true
+		}
+		var tier string
+		if json.Unmarshal(raw, &tier) != nil || tier == "" {
+			tier = "default"
+		}
+		if override != "" {
+			tier = override
+		}
+		obj["service_tier"], _ = json.Marshal(poolTier(tier))
+		changed = true
+	}
+	return changed
+}
+
+func standardFrame(data []byte, override string) ([]byte, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
+		return nil, errInvalidRedirectFrame
+	}
+	clean := func(fields map[string]json.RawMessage) bool {
+		changed := cleanControls(fields, false, override)
+		var model string
+		if json.Unmarshal(fields["model"], &model) == nil && strings.HasSuffix(strings.ToLower(model), "-fast") {
+			fields["model"], _ = json.Marshal(model[:len(model)-5])
+			fields["service_tier"] = json.RawMessage(`"default"`)
+			changed = true
+		}
+		return changed
+	}
+	changed := clean(obj)
+	if raw, ok := obj["response"]; ok {
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(raw, &nested) != nil || nested == nil {
+			return nil, errInvalidRedirectFrame
+		}
+		if clean(nested) {
+			obj["response"], _ = json.Marshal(nested)
+			changed = true
+		}
+	}
+	if !changed {
+		return data, nil
 	}
 	return json.Marshal(obj)
 }
@@ -145,7 +241,7 @@ func mergeCodexServiceTiers(body []byte, pool *poolState) []byte {
 					byModel[id] = make(map[string]modelServiceTier)
 				}
 				for _, tier := range model.ServiceTiers {
-					if tier.ID != "" {
+					if tier.ID != "" && poolTier(tier.ID) == tier.ID {
 						byModel[id][tier.ID] = tier
 					}
 				}
@@ -163,14 +259,14 @@ func mergeCodexServiceTiers(body []byte, pool *poolState) []byte {
 		if !known {
 			// Injected fallback rows may inherit tiers from a different model.
 			// Never advertise a catalog-defined tier without discovered support.
-			if !strings.HasPrefix(slug, "gpt-") {
+			if !strings.HasPrefix(slug, "gpt-") && row["service_tiers"] == nil && row["default_service_tier"] == nil {
 				continue
 			}
 			tiers = make(map[string]modelServiceTier)
 			var advertised []modelServiceTier
 			_ = json.Unmarshal(row["service_tiers"], &advertised)
 			for _, tier := range advertised {
-				if !tierNeedsDiscovery(tier.ID) {
+				if !tierNeedsDiscovery(tier.ID) && poolTier(tier.ID) == tier.ID {
 					tiers[tier.ID] = tier
 				}
 			}

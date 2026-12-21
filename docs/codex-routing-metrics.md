@@ -21,3 +21,5 @@ SELECT origin_id, model, requested_tier, reported_tier, count(*) AS calls,
 FROM request_costs WHERE account_type='codex' AND timestamp >= :since_utc
 GROUP BY 1,2,3,4 ORDER BY calls DESC;
 ```
+
+Fast mode is disabled at the proxy. Codex accelerated tier requests (including `-fast`, priority, and ultrafast) are downgraded to `default` before selection and replay. `flex` remains available. Origin overrides cannot enable acceleration. Claude Messages lose the fast-mode beta and speed control. GPT-6 Sol and GPT-6.1 Sol aliases route to GPT-6.2 Sol, including 1M aliases.

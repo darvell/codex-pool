@@ -313,7 +313,7 @@ func TestResponsesPooledSuffixAndEffortCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	reasoning := obj["reasoning"].(map[string]any)
-	if obj["model"] != "gpt-5.6" || obj["service_tier"] != "priority" || reasoning["effort"] != "medium" || reasoning["summary"] != "auto" {
+	if obj["model"] != "gpt-5.6" || obj["service_tier"] != "default" || reasoning["effort"] != "medium" || reasoning["summary"] != "auto" {
 		t.Fatalf("pooled controls differ: %s", body)
 	}
 }

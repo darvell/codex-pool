@@ -26,7 +26,7 @@ func TestResponsesPeer1009ThenFullHTTPReplay(t *testing.T) {
  _, _ = rand.New(rand.NewSource(42)).Read(block)
  image := strings.Repeat(base64.StdEncoding.EncodeToString(block), 320) // 20 MiB
  wantHash := sha256.Sum256([]byte(image))
- payload := []byte(`{"model":"gpt-6-astra","stream":true,"input":[{"role":"user","content":[{"type":"input_image","image_url":"` + image + `"}]}]}`)
+ payload := []byte(`{"model":"gpt-6-astra","service_tier":"priority","stream":true,"input":[{"role":"user","content":[{"type":"input_image","image_url":"` + image + `"}]}]}`)
  upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
   if isWebSocketUpgradeRequest(r) {
    conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify:true})
@@ -38,8 +38,9 @@ func TestResponsesPeer1009ThenFullHTTPReplay(t *testing.T) {
    return
   }
   if r.Header.Get("Content-Encoding") != "" { t.Error("encoded body reached upstream") }
-  var obj struct { Input []struct { Content []struct { ImageURL string `json:"image_url"` } `json:"content"` } `json:"input"` }
+  var obj struct { Tier string `json:"service_tier"`; Input []struct { Content []struct { ImageURL string `json:"image_url"` } `json:"content"` } `json:"input"` }
   if err := json.NewDecoder(r.Body).Decode(&obj); err != nil { t.Error(err); http.Error(w,"invalid body",400); return }
+  if obj.Tier!="default" { t.Errorf("replayed tier = %q",obj.Tier) }
   if len(obj.Input)!=1 || len(obj.Input[0].Content)!=1 || sha256.Sum256([]byte(obj.Input[0].Content[0].ImageURL))!=wantHash {
    t.Error("full image history changed or was truncated")
   }
@@ -48,7 +49,7 @@ func TestResponsesPeer1009ThenFullHTTPReplay(t *testing.T) {
  }))
  defer upstream.Close()
  base, _ := url.Parse(upstream.URL)
- fx := newCodexProxyFixture(t,base,[]*Account{{Type:AccountTypeCodex,ID:"fallback",AccessToken:"mock-upstream",AccountID:"mock",PlanType:"pro"}})
+ fx := newCodexProxyFixture(t,base,[]*Account{{Type:AccountTypeCodex,ID:"fallback",AccessToken:"mock-upstream",AccountID:"mock",PlanType:"pro",Models:map[string]DiscoveredModel{defaultCodexModel:{ID:defaultCodexModel}}}})
  fx.handler.cfg.debug.Store(false)
  fx.handler.cfg.maxInMemoryBodyBytes=16<<20
  fx.handler.cfg.maxSpoolBodyBytes=32<<20
@@ -57,7 +58,7 @@ func TestResponsesPeer1009ThenFullHTTPReplay(t *testing.T) {
  completed := make(chan struct{}, 1)
  fx.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
   fx.handler.ServeHTTP(w, r)
-  if r.Method == http.MethodPost { completed <- struct{}{} }
+  if r.Method == http.MethodPost { select { case completed <- struct{}{}: default: t.Error("unconsumed handler completion") } }
  })
  auth := "Bearer "+generateClaudePoolToken("fallback-secret","fallback-user")
  conn := dialClientWS(t,fx,http.Header{"Authorization":{auth}})

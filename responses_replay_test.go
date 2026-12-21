@@ -42,7 +42,7 @@ func TestPooledResponsesDiskReplayCompressedAndChunked(t *testing.T) {
 				if err := json.Unmarshal(body, &obj); err != nil {
 					t.Errorf("upstream JSON: %v", err)
 				}
-				if obj["model"] != "gpt-5.6" || obj["service_tier"] != "priority" || !bytes.Contains(body, []byte(strings.Repeat("image-data", 128))) {
+				if obj["model"] != "gpt-5.6" || obj["service_tier"] != "default" || !bytes.Contains(body, []byte(strings.Repeat("image-data", 128))) {
 					t.Errorf("transformed body incomplete: bytes=%d model=%v tier=%v", len(body), obj["model"], obj["service_tier"])
 				}
 				return preflightReply(), nil

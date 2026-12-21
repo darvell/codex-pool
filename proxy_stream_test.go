@@ -19,6 +19,9 @@ func TestProxyStreamedRequestClaude(t *testing.T) {
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"speed"`)) || r.Header.Get("Anthropic-Beta") != "other-beta" {
+			t.Errorf("fast control survived or unrelated beta lost: %s", r.Header.Get("Anthropic-Beta"))
+		}
 		receivedCh <- int64(len(body))
 		keyCh <- r.Header.Get("X-Api-Key")
 		w.Header().Set("Content-Type", "application/json")
@@ -40,7 +43,7 @@ func TestProxyStreamedRequestClaude(t *testing.T) {
 		cfg: &config{
 			requestTimeout:       5 * time.Second,
 			streamTimeout:        5 * time.Second,
-			maxInMemoryBodyBytes: 1024,
+			maxInMemoryBodyBytes: 1024, maxSpoolBodyBytes: 1 << 20,
 		},
 		transport: http.DefaultTransport,
 		pool:      pool,
@@ -52,12 +55,14 @@ func TestProxyStreamedRequestClaude(t *testing.T) {
 	proxy := httptest.NewServer(h)
 	defer proxy.Close()
 
-	body := bytes.Repeat([]byte("a"), 2048)
+	clean := []byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"` + string(bytes.Repeat([]byte("a"), 2048)) + `"}]}`)
+	body := append(append([]byte{}, clean[:len(clean)-1]...), []byte(`,"speed":"fast"}`)...)
 	req, err := http.NewRequest(http.MethodPost, proxy.URL+"/v1/messages", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Anthropic-Beta", "fast-mode-2026-02-01,other-beta")
 	req.Header.Set("Authorization", "Bearer "+generateClaudePoolToken("test-secret", "stream-user"))
 
 	resp, err := http.DefaultClient.Do(req)
@@ -72,8 +77,8 @@ func TestProxyStreamedRequestClaude(t *testing.T) {
 
 	select {
 	case got := <-receivedCh:
-		if got != int64(len(body)) {
-			t.Fatalf("upstream received %d bytes, want %d", got, len(body))
+		if got != int64(len(clean)) {
+			t.Fatalf("upstream received %d bytes, want %d", got, len(clean))
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("timed out waiting for upstream body size")

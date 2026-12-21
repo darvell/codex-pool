@@ -55,7 +55,7 @@ func (m *modelAliases) resolve(model string) (string, bool) {
 		return target, true
 	}
 	// Resolve legacy Sol before the request path consumes effort/tier suffixes.
-	if strings.HasPrefix(strings.ToLower(model), "gpt-6.1-sol") {
+	if strings.HasPrefix(strings.ToLower(model), "gpt-6.1-sol") || strings.HasPrefix(strings.ToLower(model), "gpt-6-sol") {
 		withoutBudget, _, _ := parseThinkingSuffix(model)
 		base, _, _ := stripCodexModelSuffixes(withoutBudget)
 		if target, ok := m.aliases[strings.ToLower(base)]; ok {

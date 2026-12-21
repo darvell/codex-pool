@@ -866,14 +866,13 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	} else {
 		data = applyModelAliasToJSONFrame(s.h, s.opts.ReqID, data)
 	}
+	var tierOverride string
 	if s.h != nil {
-		if tier := s.h.serviceTierOverride.modelFor(s.opts.ClientIP); tier != "" {
-			var err error
-			data, err = forceServiceTier(data, tier)
-			if err != nil {
-				return nil, err
-			}
-		}
+		tierOverride = s.h.serviceTierOverride.modelFor(s.opts.ClientIP)
+	}
+	data, err := standardFrame(data, tierOverride)
+	if err != nil {
+		return nil, err
 	}
 	data, override, err := s.prepareAstraEffort(data)
 	if err != nil {

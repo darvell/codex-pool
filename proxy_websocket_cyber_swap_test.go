@@ -268,7 +268,7 @@ func TestCodexWebSocketCompletionRecordsUsageOnce(t *testing.T) {
 		FROM request_costs`).Scan(&count, &accountID, &accountType, &userID, &model, &requested, &reported, &input, &cached, &output, &reasoning); err != nil {
 		t.Fatal(err)
 	}
-	if requested != "priority" || reported != "default" {
+	if requested != "default" || reported != "default" {
 		t.Fatalf("WS tiers: %q %q", requested, reported)
 	}
 	if count != 1 || accountID != "usage" || accountType != string(AccountTypeCodex) || userID != "ws-user" || model != "gpt-5.5" {
