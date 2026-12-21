@@ -84,7 +84,7 @@ func analyticsFactFromUsage(ru RequestUsage, cost float64) AnalyticsFact {
 		completeness = "complete"
 	}
 	return AnalyticsFact{
-		EventID: uuid.NewString(), ProxyRequestID: proxyID, UsageSequence: ru.UsageSequence,
+		EventID: analyticsEventID(), ProxyRequestID: proxyID, UsageSequence: ru.UsageSequence,
 		AttemptNumber: ru.AttemptNumber, ObservedAt: ru.Timestamp.UTC(), PrincipalID: ru.UserID,
 		ClientCredentialID: ru.ClientCredentialID, OriginID: ru.OriginID, UpstreamRequestID: ru.RequestID,
 		AccountID: ru.AccountID, AccountType: string(ru.AccountType), PlanType: ru.PlanType,
@@ -115,7 +115,15 @@ func putAnalyticsOutbox(tx *bbolt.Tx, fact AnalyticsFact) error {
 	return b.Put(key[:], data)
 }
 
+// Ordered keys keep new writes on the hot edge of DuckDB's primary-key index.
+// The ID is generated once before enqueue and survives all outbox replays.
+func analyticsEventID() string { return uuid.Must(uuid.NewV7()).String() }
+
 type DuckAnalytics struct {
+	readers           sync.RWMutex
+	path, limit       string
+	lowMemory, reopen bool
+
 	db             *sql.DB
 	bolt           *bbolt.DB
 	stop           chan struct{}
@@ -128,6 +136,47 @@ type DuckAnalytics struct {
 	ledgerMu       sync.Mutex
 }
 
+func openLedger(path, limit string, lowMemory bool) (*sql.DB, error) {
+	db, err := sql.Open("duckdb", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	if limit != "" {
+		if _, err := db.Exec("SET memory_limit='" + limit + "'"); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("set duckdb memory limit: %w", err)
+		}
+	}
+	if lowMemory {
+		db.SetMaxOpenConns(1)
+		if _, err := db.Exec("SET threads=1; SET preserve_insertion_order=false"); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	return db, nil
+}
+
+// DuckDB cannot evict all resident ART pages. Reopening the file releases
+// them without changing the ledger, its unique constraints or the Bolt ack.
+// The caller owns ledgerMu, so only external readers can still be active.
+func (a *DuckAnalytics) reopenLedger() error {
+	a.readers.Lock()
+	defer a.readers.Unlock()
+	a.reopen = true
+	if err := a.db.Close(); err != nil {
+		return err
+	}
+	db, err := openLedger(a.path, a.limit, a.lowMemory)
+	if err != nil {
+		return err
+	}
+	a.db = db
+	a.reopen = false
+	return nil
+}
+
 func newDuckAnalytics(path string, bolt *bbolt.DB) (*DuckAnalytics, error) {
 	if bolt == nil {
 		return nil, errors.New("bolt store required")
@@ -135,21 +184,10 @@ func newDuckAnalytics(path string, bolt *bbolt.DB) (*DuckAnalytics, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("duckdb", path)
+	limit, lowMemory := os.Getenv("DUCKDB_MEMORY_LIMIT"), os.Getenv("DUCKDB_LOW_MEMORY") != ""
+	db, err := openLedger(path, limit, lowMemory)
 	if err != nil {
 		return nil, err
-	}
-	db.SetMaxOpenConns(4)
-	if memLimit := os.Getenv("DUCKDB_MEMORY_LIMIT"); memLimit != "" {
-		if _, err := db.Exec("SET memory_limit='" + memLimit + "'"); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("set duckdb memory limit: %w", err)
-		}
-	}
-	if os.Getenv("DUCKDB_LOW_MEMORY") != "" {
-		db.SetMaxOpenConns(1)
-		db.Exec("SET threads=1")
-		db.Exec("SET preserve_insertion_order=false")
 	}
 	schema := `
 CREATE TABLE IF NOT EXISTS usage_events (
@@ -175,7 +213,7 @@ CREATE INDEX IF NOT EXISTS idx_pool_failure_attempts_observed ON pool_failure_at
 		db.Close()
 		return nil, fmt.Errorf("create duckdb schema: %w", err)
 	}
-	a := &DuckAnalytics{db: db, bolt: bolt, stop: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	a := &DuckAnalytics{db: db, path: path, lowMemory: lowMemory, limit: limit, bolt: bolt, stop: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	if err := a.importLegacyBolt(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("import legacy analytics: %w", err)
@@ -306,12 +344,16 @@ func (a *DuckAnalytics) Close() error {
 		return nil
 	}
 	a.closeOnce.Do(func() { close(a.stop); <-a.done })
+	a.readers.Lock()
+	defer a.readers.Unlock()
 	return a.db.Close()
 }
 
 func (a *DuckAnalytics) run() {
 	defer close(a.done)
-	t := time.NewTicker(250 * time.Millisecond)
+	const interval = 250 * time.Millisecond
+	delay := interval
+	t := time.NewTicker(interval)
 	reconcileTicker := time.NewTicker(5 * time.Minute)
 	defer t.Stop()
 	defer reconcileTicker.Stop()
@@ -319,14 +361,22 @@ func (a *DuckAnalytics) run() {
 	for {
 		select {
 		case <-a.stop:
-			_ = a.drain(4096)
+			_ = a.drain(512)
 			return
 		case <-t.C:
 			select {
 			case <-a.wake:
 			default:
 			}
-			_ = a.drain(512)
+			if err := a.drain(512); err != nil {
+				delay *= 2
+				if delay > 30*time.Second {
+					delay = 30 * time.Second
+				}
+			} else {
+				delay = interval
+			}
+			t.Reset(delay)
 		case <-reconcileTicker.C:
 			now := time.Now().UTC().Truncate(time.Hour)
 			if now.Equal(lastReconciledEnd) {
@@ -346,12 +396,32 @@ type outboxRow struct {
 	failure *PoolFailureAttempt
 }
 
-func (a *DuckAnalytics) drain(limit int) error {
+func (a *DuckAnalytics) drain(limit int) (err error) {
 	a.ledgerMu.Lock()
 	defer a.ledgerMu.Unlock()
 
+	defer func() {
+		if err != nil {
+			a.setFault(err)
+			if a.lowMemory && (strings.Contains(err.Error(), "Out of Memory") || strings.Contains(err.Error(), "failed to pin block")) {
+				a.reopen = true
+			}
+		} else {
+			a.fault.Store("")
+		}
+	}()
+	if a.reopen {
+		if err := a.reopenLedger(); err != nil {
+			return err
+		}
+	}
+	// Each INSERT OR IGNORE retains transaction-local state until commit.
+	// Reserve room for both that state and random legacy UUID index probes.
+	if a.lowMemory {
+		limit = min(limit, 64)
+	}
 	rows := make([]outboxRow, 0, limit)
-	err := a.bolt.View(func(tx *bbolt.Tx) error {
+	err = a.bolt.View(func(tx *bbolt.Tx) error {
 		b := tx.Bucket([]byte(bucketAnalyticsOutbox))
 		if b == nil {
 			return nil
@@ -380,22 +450,30 @@ func (a *DuckAnalytics) drain(limit int) error {
 	if err != nil || len(rows) == 0 {
 		return err
 	}
+	if a.lowMemory {
+		var resident int64
+		if err := a.db.QueryRow(`SELECT coalesce(sum(memory_usage_bytes),0) FROM duckdb_memory() WHERE tag='ART_INDEX'`).Scan(&resident); err != nil {
+			return err
+		}
+		if resident >= 96<<20 {
+			if err := a.reopenLedger(); err != nil {
+				return err
+			}
+		}
+	}
 	tx, err := a.db.Begin()
 	if err != nil {
-		a.setFault(err)
 		return err
 	}
 	usageStmt, err := tx.Prepare(insertUsageFactSQL)
 	if err != nil {
 		_ = tx.Rollback()
-		a.setFault(err)
 		return err
 	}
 	failureStmt, err := tx.Prepare(`INSERT OR IGNORE INTO pool_failure_attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		_ = usageStmt.Close()
 		_ = tx.Rollback()
-		a.setFault(err)
 		return err
 	}
 	for _, r := range rows {
@@ -417,7 +495,6 @@ func (a *DuckAnalytics) drain(limit int) error {
 		_ = tx.Rollback()
 	}
 	if err != nil {
-		a.setFault(err)
 		return err
 	}
 	last := rows[len(rows)-1].seq
@@ -425,7 +502,7 @@ func (a *DuckAnalytics) drain(limit int) error {
 		b := tx.Bucket([]byte(bucketAnalyticsOutbox))
 		state := tx.Bucket([]byte(bucketAnalyticsState))
 		c := b.Cursor()
-		for k, _ := c.First(); k != nil && binary.BigEndian.Uint64(k) <= last; k, _ = c.Next() {
+		for k, _ := c.First(); k != nil && binary.BigEndian.Uint64(k) <= last; k, _ = c.First() {
 			if err := c.Delete(); err != nil {
 				return err
 			}
@@ -435,10 +512,8 @@ func (a *DuckAnalytics) drain(limit int) error {
 		return state.Put([]byte(analyticsAckKey), v[:])
 	})
 	if err != nil {
-		a.setFault(err)
 		return err
 	}
-	a.fault.Store("")
 	return nil
 }
 
@@ -687,6 +762,8 @@ type PrincipalUsageSummary struct {
 }
 
 func (a *DuckAnalytics) PrincipalRanking(ctx context.Context, since time.Time) ([]PrincipalUsageSummary, error) {
+	a.readers.RLock()
+	defer a.readers.RUnlock()
 	rows, err := a.db.QueryContext(ctx, `SELECT principal_id, SUM(billable_tokens), COUNT(DISTINCT proxy_request_id),
  CAST(SUM(api_equivalent_cost_usd) AS DOUBLE), MAX(observed_at)
  FROM usage_events WHERE observed_at>=? GROUP BY principal_id ORDER BY SUM(billable_tokens) DESC`, since.UTC())
@@ -714,6 +791,8 @@ type ModelUsageSummary struct {
 
 // Aggregate each dimension independently: a retry can touch more than one model.
 func (a *DuckAnalytics) ProviderRanking(ctx context.Context, since, until time.Time, provider string) ([]PrincipalUsageSummary, []ModelUsageSummary, error) {
+	a.readers.RLock()
+	defer a.readers.RUnlock()
 	rows, err := a.db.QueryContext(ctx, `SELECT GROUPING(principal_id), COALESCE(principal_id, ''), COALESCE(model_normalized, ''),
  SUM(billable_tokens), COUNT(DISTINCT proxy_request_id), CAST(SUM(api_equivalent_cost_usd) AS DOUBLE), MAX(observed_at)
  FROM usage_events WHERE observed_at >= ? AND observed_at < ? AND (? = '' OR account_type = ?)
@@ -741,6 +820,8 @@ func (a *DuckAnalytics) ProviderRanking(ctx context.Context, since, until time.T
 }
 
 func (a *DuckAnalytics) UserHourly(ctx context.Context, principalID string, since time.Time) ([]AnalyticsPoint, error) {
+	a.readers.RLock()
+	defer a.readers.RUnlock()
 	rows, err := a.db.QueryContext(ctx, `SELECT strftime(observed_at, '%Y-%m-%dT%H'), account_type, client_credential_id,
  SUM(input_tokens),SUM(cache_read_tokens),SUM(output_tokens),SUM(reasoning_tokens),SUM(billable_tokens),
  COUNT(DISTINCT proxy_request_id),CAST(SUM(api_equivalent_cost_usd) AS DOUBLE)

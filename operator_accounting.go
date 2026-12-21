@@ -59,6 +59,8 @@ func (a *DuckAnalytics) AccountingRequests(ctx context.Context, from, to time.Ti
  cache_creation_tokens, output_tokens, reasoning_tokens, billable_tokens,
  CAST(api_equivalent_cost_usd AS DOUBLE), pricing_version, usage_completeness, source, source_grain
  FROM usage_events WHERE ` + strings.Join(where, " AND ") + ` ORDER BY observed_at DESC, event_id DESC LIMIT ?`
+	a.readers.RLock()
+	defer a.readers.RUnlock()
 	rows, err := a.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, "", err

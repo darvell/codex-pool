@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/google/uuid"
 	"go.etcd.io/bbolt"
 )
 
@@ -121,7 +120,7 @@ func (s *usageStore) recordPoolFailure(event PoolFailureAttempt) error {
 		return nil
 	}
 	if event.EventID == "" {
-		event.EventID = uuid.NewString()
+		event.EventID = analyticsEventID()
 	}
 	if event.ObservedAt.IsZero() {
 		event.ObservedAt = time.Now().UTC()
@@ -151,10 +150,14 @@ func failureEvent(requestID string, acc *Account, provider, model string, attemp
 			accountID = acc.ID
 		}
 	}
-	return PoolFailureAttempt{EventID: uuid.NewString(), RequestID: requestID, AccountID: publicFailureAccountID(accountID), Provider: provider, Model: model, Attempt: attempt, ObservedAt: time.Now().UTC(), ErrorClass: class, ErrorDomain: domain, ErrorCode: code, HTTPStatus: status, Outcome: outcome}
+	return PoolFailureAttempt{EventID: analyticsEventID(), RequestID: requestID, AccountID: publicFailureAccountID(accountID), Provider: provider, Model: model, Attempt: attempt, ObservedAt: time.Now().UTC(), ErrorClass: class, ErrorDomain: domain, ErrorCode: code, HTTPStatus: status, Outcome: outcome}
 }
 
 func (a *DuckAnalytics) FailureInsights(ctx context.Context, since, until time.Time, limit int) ([]FailureInsight, int64, error) {
+	if a != nil {
+		a.readers.RLock()
+		defer a.readers.RUnlock()
+	}
 	if a == nil || a.db == nil {
 		return nil, 0, errors.New("analytics unavailable")
 	}

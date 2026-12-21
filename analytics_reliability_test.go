@@ -234,3 +234,58 @@ func TestDuckAnalyticsReplayIsIdempotent(t *testing.T) {
 		t.Fatalf("rows=%+v", rows)
 	}
 }
+
+func TestDuckAnalyticsRecoveryAcrossBatches(t *testing.T) {
+	t.Setenv("DUCKDB_LOW_MEMORY", "1")
+	t.Setenv("DUCKDB_MEMORY_LIMIT", "256MB")
+	store := testUsageStore(t)
+	path := filepath.Join(t.TempDir(), "usage.duckdb")
+	duck, err := newDuckAnalytics(path, store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = duck.Close() })
+	now := time.Now().UTC()
+	fact := analyticsFactFromUsage(RequestUsage{Timestamp: now, UserID: "member", AccountType: AccountTypeCodex}, 1)
+	failure := failureEvent("req", nil, "codex", "model", 1, 503, nil, "attempt_failed")
+	duck.closeOnce.Do(func() { close(duck.stop); <-duck.done })
+	if _, err := duck.db.Exec(`SET memory_limit='1MB'`); err != nil {
+		t.Fatal(err)
+	}
+	err = store.db.Update(func(tx *bbolt.Tx) error {
+		for i := 0; i < 40; i++ {
+			if err := putAnalyticsOutbox(tx, fact); err != nil {
+				return err
+			}
+			if err := putFailureAttemptOutbox(tx, failure); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := duck.drain(17); err == nil {
+		t.Fatal("expected constrained insert to fail")
+	}
+	if h := duck.Health(); h.OutboxDepth != 80 || h.Fault == "" {
+		t.Fatalf("unacknowledged fault: %+v", h)
+	}
+	for i := 0; i < 5; i++ {
+		if err := duck.drain(17); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h := duck.Health(); h.OutboxDepth != 0 || h.Fault != "" {
+		t.Fatalf("health %+v", h)
+	}
+	rows, err := duck.UserHourly(context.Background(), "member", now.Add(-time.Minute))
+	if err != nil || len(rows) != 1 || rows[0].RequestCount != 1 {
+		t.Fatalf("usage %+v %v", rows, err)
+	}
+	_, n, err := duck.FailureInsights(context.Background(), now.Add(-time.Minute), now.Add(time.Minute), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("failures %d %v", n, err)
+	}
+}
