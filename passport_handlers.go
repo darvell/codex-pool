@@ -287,7 +287,7 @@ func (h *proxyHandler) handlePassportUsage(w http.ResponseWriter, r *http.Reques
 		respondJSONError(w, 401, "unauthorized")
 		return
 	}
-	if h.duckAnalytics == nil {
+	if h.ledger == nil {
 		respondJSONError(w, 503, "analytics unavailable")
 		return
 	}
@@ -297,7 +297,7 @@ func (h *proxyHandler) handlePassportUsage(w http.ResponseWriter, r *http.Reques
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	rows, err := h.duckAnalytics.UserHourly(ctx, pr.ID, time.Now().Add(-time.Duration(hours)*time.Hour))
+	rows, err := h.ledger.UserHourly(ctx, pr.ID, time.Now().Add(-time.Duration(hours)*time.Hour))
 	if err != nil {
 		respondJSONError(w, 500, "analytics query failed")
 		return

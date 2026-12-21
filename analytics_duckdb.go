@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +30,9 @@ const (
 var errHourlyReconciliationNotReady = errors.New("hourly reconciliation aggregate is not ready")
 
 type AnalyticsFact struct {
+	ProjectCost          bool      `json:"project_cost,omitempty"`
+	RequestedTier        string    `json:"requested_tier,omitempty"`
+	ReportedTier         string    `json:"reported_tier,omitempty"`
 	EventID              string    `json:"event_id"`
 	ProxyRequestID       string    `json:"proxy_request_id"`
 	UsageSequence        int       `json:"usage_sequence"`
@@ -59,15 +61,15 @@ type AnalyticsFact struct {
 	SourceGrain          string    `json:"source_grain"`
 }
 
-const insertUsageFactSQL = `INSERT OR IGNORE INTO usage_events (event_id, proxy_request_id, usage_sequence, upstream_request_id, attempt_number, observed_at, principal_id, client_credential_id, origin_id, account_id, account_type, plan_type, model_reported, model_normalized, normalization_version, input_tokens, cache_read_tokens, cache_creation_tokens, output_tokens, reasoning_tokens, billable_tokens, api_equivalent_cost_usd, pricing_version, usage_completeness, source, source_grain) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+const insertFailureSQL = `INSERT INTO pool_failure_attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING`
+const insertUsageFactSQL = `INSERT INTO usage_events (event_id, proxy_request_id, usage_sequence, upstream_request_id, attempt_number, observed_at, principal_id, client_credential_id, origin_id, account_id, account_type, plan_type, model_reported, model_normalized, normalization_version, input_tokens, cache_read_tokens, cache_creation_tokens, output_tokens, reasoning_tokens, billable_tokens, api_equivalent_cost_usd, pricing_version, usage_completeness, source, source_grain, requested_tier, reported_tier) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING`
 
-func insertUsageFact(stmt *sql.Stmt, f AnalyticsFact) error {
-	_, err := stmt.Exec(f.EventID, f.ProxyRequestID, f.UsageSequence, f.UpstreamRequestID, f.AttemptNumber, f.ObservedAt,
+func insertUsageFact(stmt *sql.Stmt, f AnalyticsFact) (sql.Result, error) {
+	return stmt.Exec(f.EventID, f.ProxyRequestID, f.UsageSequence, f.UpstreamRequestID, f.AttemptNumber, f.ObservedAt.UnixNano(),
 		f.PrincipalID, f.ClientCredentialID, f.OriginID, f.AccountID, f.AccountType, f.PlanType, f.ModelReported,
 		f.ModelNormalized, f.NormalizationVersion, f.InputTokens, f.CacheReadTokens, f.CacheCreationTokens,
 		f.OutputTokens, f.ReasoningTokens, f.BillableTokens, f.APIEquivalentCostUSD, f.PricingVersion,
-		f.UsageCompleteness, f.Source, f.SourceGrain)
-	return err
+		f.UsageCompleteness, f.Source, f.SourceGrain, f.RequestedTier, f.ReportedTier)
 }
 
 func analyticsFactFromUsage(ru RequestUsage, cost float64) AnalyticsFact {
@@ -84,7 +86,7 @@ func analyticsFactFromUsage(ru RequestUsage, cost float64) AnalyticsFact {
 		completeness = "complete"
 	}
 	return AnalyticsFact{
-		EventID: analyticsEventID(), ProxyRequestID: proxyID, UsageSequence: ru.UsageSequence,
+		ProjectCost: true, RequestedTier: ru.RequestedTier, ReportedTier: ru.ReportedTier, EventID: analyticsEventID(), ProxyRequestID: proxyID, UsageSequence: ru.UsageSequence,
 		AttemptNumber: ru.AttemptNumber, ObservedAt: ru.Timestamp.UTC(), PrincipalID: ru.UserID,
 		ClientCredentialID: ru.ClientCredentialID, OriginID: ru.OriginID, UpstreamRequestID: ru.RequestID,
 		AccountID: ru.AccountID, AccountType: string(ru.AccountType), PlanType: ru.PlanType,
@@ -115,124 +117,176 @@ func putAnalyticsOutbox(tx *bbolt.Tx, fact AnalyticsFact) error {
 	return b.Put(key[:], data)
 }
 
-// Ordered keys keep new writes on the hot edge of DuckDB's primary-key index.
+// Ordered keys keep new writes on the hot edge of the primary-key index.
 // The ID is generated once before enqueue and survives all outbox replays.
 func analyticsEventID() string { return uuid.Must(uuid.NewV7()).String() }
 
-type DuckAnalytics struct {
-	readers           sync.RWMutex
-	path, limit       string
-	lowMemory, reopen bool
+type AnalyticsLedger struct {
+	ownsDB       bool
+	migrating    atomic.Bool
+	archiveFault atomic.Bool
+	legacy       string
 
-	db             *sql.DB
-	bolt           *bbolt.DB
-	stop           chan struct{}
-	done           chan struct{}
-	wake           chan struct{}
-	lag            atomic.Int64
+	db   *sql.DB
+	bolt *bbolt.DB
+	stop chan struct{}
+	done chan struct{}
+	wake chan struct{}
+
 	fault          atomic.Value
 	reconciliation atomic.Value
 	closeOnce      sync.Once
 	ledgerMu       sync.Mutex
 }
 
-func openLedger(path, limit string, lowMemory bool) (*sql.DB, error) {
-	db, err := sql.Open("duckdb", path)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(4)
-	if limit != "" {
-		if _, err := db.Exec("SET memory_limit='" + limit + "'"); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("set duckdb memory limit: %w", err)
-		}
-	}
-	if lowMemory {
-		db.SetMaxOpenConns(1)
-		if _, err := db.Exec("SET threads=1; SET preserve_insertion_order=false"); err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
-	return db, nil
-}
-
-// DuckDB cannot evict all resident ART pages. Reopening the file releases
-// them without changing the ledger, its unique constraints or the Bolt ack.
-// The caller owns ledgerMu, so only external readers can still be active.
-func (a *DuckAnalytics) reopenLedger() error {
-	a.readers.Lock()
-	defer a.readers.Unlock()
-	a.reopen = true
-	if err := a.db.Close(); err != nil {
-		return err
-	}
-	db, err := openLedger(a.path, a.limit, a.lowMemory)
-	if err != nil {
-		return err
-	}
-	a.db = db
-	a.reopen = false
-	return nil
-}
-
-func newDuckAnalytics(path string, bolt *bbolt.DB) (*DuckAnalytics, error) {
-	if bolt == nil {
-		return nil, errors.New("bolt store required")
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	limit, lowMemory := os.Getenv("DUCKDB_MEMORY_LIMIT"), os.Getenv("DUCKDB_LOW_MEMORY") != ""
-	db, err := openLedger(path, limit, lowMemory)
-	if err != nil {
-		return nil, err
-	}
-	schema := `
-CREATE TABLE IF NOT EXISTS usage_events (
- event_id VARCHAR PRIMARY KEY, proxy_request_id VARCHAR NOT NULL, usage_sequence INTEGER NOT NULL,
- upstream_request_id VARCHAR, attempt_number INTEGER NOT NULL, observed_at TIMESTAMPTZ NOT NULL,
+const ledgerSchema = `CREATE TABLE IF NOT EXISTS usage_events (
+ event_id TEXT NOT NULL PRIMARY KEY, proxy_request_id VARCHAR NOT NULL, usage_sequence INTEGER NOT NULL,
+ upstream_request_id VARCHAR, attempt_number INTEGER NOT NULL, observed_at INTEGER NOT NULL,
  principal_id VARCHAR NOT NULL, client_credential_id VARCHAR NOT NULL, origin_id VARCHAR,
  account_id VARCHAR NOT NULL, account_type VARCHAR NOT NULL, plan_type VARCHAR,
  model_reported VARCHAR, model_normalized VARCHAR, normalization_version VARCHAR NOT NULL,
  input_tokens BIGINT NOT NULL, cache_read_tokens BIGINT NOT NULL, cache_creation_tokens BIGINT NOT NULL,
  output_tokens BIGINT NOT NULL, reasoning_tokens BIGINT NOT NULL, billable_tokens BIGINT NOT NULL,
- api_equivalent_cost_usd DECIMAL(18,9) NOT NULL, pricing_version VARCHAR NOT NULL,
- usage_completeness VARCHAR NOT NULL, source VARCHAR NOT NULL, source_grain VARCHAR NOT NULL
+ api_equivalent_cost_usd REAL NOT NULL, pricing_version VARCHAR NOT NULL,
+ usage_completeness VARCHAR NOT NULL, source VARCHAR NOT NULL, source_grain VARCHAR NOT NULL,
+ requested_tier TEXT NOT NULL DEFAULT '', reported_tier TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS pool_failure_attempts (
- event_id VARCHAR PRIMARY KEY, request_id VARCHAR NOT NULL, account_id VARCHAR NOT NULL,
- provider VARCHAR NOT NULL, model VARCHAR, attempt INTEGER NOT NULL, observed_at TIMESTAMPTZ NOT NULL,
+ event_id TEXT NOT NULL PRIMARY KEY, request_id VARCHAR NOT NULL, account_id VARCHAR NOT NULL,
+ provider VARCHAR NOT NULL, model VARCHAR, attempt INTEGER NOT NULL, observed_at INTEGER NOT NULL,
  error_class VARCHAR NOT NULL, error_domain VARCHAR NOT NULL, error_code VARCHAR NOT NULL,
  http_status INTEGER, outcome VARCHAR NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pool_failure_attempts_observed ON pool_failure_attempts(observed_at);
+CREATE INDEX IF NOT EXISTS usage_by_time ON usage_events(observed_at,event_id);
+CREATE INDEX IF NOT EXISTS usage_by_person ON usage_events(principal_id,observed_at);
+CREATE INDEX IF NOT EXISTS usage_by_request ON usage_events(proxy_request_id);
+CREATE TABLE IF NOT EXISTS usage_rank_days(
+ day_ns INTEGER NOT NULL, principal_id TEXT NOT NULL, account_type TEXT NOT NULL, model TEXT NOT NULL,
+ tokens INTEGER NOT NULL, events INTEGER NOT NULL, cost REAL NOT NULL, last_ns INTEGER NOT NULL,
+ PRIMARY KEY(day_ns,principal_id,account_type,model)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS repeated_requests(request_id TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS usage_hourly (
+ hour_ns INTEGER NOT NULL, principal_id TEXT NOT NULL, account_type TEXT NOT NULL, client_credential_id TEXT NOT NULL,
+ input_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+ reasoning_tokens INTEGER NOT NULL, billable_tokens INTEGER NOT NULL, requests INTEGER NOT NULL, cost REAL NOT NULL,
+ PRIMARY KEY(principal_id,hour_ns,account_type,client_credential_id)
+) WITHOUT ROWID;
+-- A retry may produce more than one usage event for a single request.
+CREATE TRIGGER IF NOT EXISTS usage_rollup AFTER INSERT ON usage_events WHEN NEW.principal_id <> '' BEGIN
+ INSERT INTO repeated_requests SELECT NEW.proxy_request_id WHERE EXISTS(
+ SELECT 1 FROM usage_events WHERE proxy_request_id=NEW.proxy_request_id AND rowid<>NEW.rowid)
+ ON CONFLICT DO NOTHING;
+ INSERT INTO usage_rank_days VALUES(NEW.observed_at-NEW.observed_at%86400000000000,NEW.principal_id,NEW.account_type,COALESCE(NEW.model_normalized,''),NEW.billable_tokens,1,NEW.api_equivalent_cost_usd,NEW.observed_at)
+ ON CONFLICT DO UPDATE SET tokens=tokens+excluded.tokens,events=events+1,cost=cost+excluded.cost,last_ns=MAX(last_ns,excluded.last_ns);
+ INSERT INTO usage_hourly VALUES(NEW.observed_at - NEW.observed_at % 3600000000000, NEW.principal_id, NEW.account_type, NEW.client_credential_id,
+ NEW.input_tokens,NEW.cache_read_tokens,NEW.output_tokens,NEW.reasoning_tokens,NEW.billable_tokens,
+ NOT EXISTS(SELECT 1 FROM usage_events WHERE proxy_request_id=NEW.proxy_request_id AND rowid<>NEW.rowid
+ AND principal_id=NEW.principal_id AND account_type=NEW.account_type AND client_credential_id=NEW.client_credential_id
+ AND observed_at / 3600000000000 = NEW.observed_at / 3600000000000), NEW.api_equivalent_cost_usd)
+ ON CONFLICT DO UPDATE SET input_tokens=input_tokens+excluded.input_tokens,cache_read_tokens=cache_read_tokens+excluded.cache_read_tokens,
+ output_tokens=output_tokens+excluded.output_tokens,reasoning_tokens=reasoning_tokens+excluded.reasoning_tokens,
+ billable_tokens=billable_tokens+excluded.billable_tokens,requests=requests+excluded.requests,cost=cost+excluded.cost;
+END;
 `
-	if _, err := db.Exec(schema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("create duckdb schema: %w", err)
+
+var errMigrating = errors.New("historical ledger import in progress")
+
+func startLedger(db *sql.DB, bolt *bbolt.DB, legacy string) (*AnalyticsLedger, error) {
+	if bolt == nil {
+		return nil, errors.New("bolt store required")
 	}
-	a := &DuckAnalytics{db: db, path: path, lowMemory: lowMemory, limit: limit, bolt: bolt, stop: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1)}
-	if err := a.importLegacyBolt(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("import legacy analytics: %w", err)
+	if _, err := db.Exec(ledgerSchema); err != nil {
+		return nil, fmt.Errorf("create ledger: %w", err)
+	}
+	if err := installArchiveTriggers(db); err != nil {
+		return nil, err
+	}
+	a := &AnalyticsLedger{db: db, bolt: bolt, legacy: legacy, stop: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	var migrated bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM analytics_metadata WHERE key='ledger_initialized')`).Scan(&migrated); err != nil {
+		return nil, err
+	}
+	if err := a.verifyPair(migrated); err != nil {
+		return nil, err
+	}
+	if !migrated {
+		if _, err := os.Stat(legacy); legacy != "" && err == nil {
+			a.migrating.Store(true)
+		} else {
+			if legacy != "" && !os.IsNotExist(err) {
+				return nil, err
+			}
+			var partial bool
+			if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM analytics_metadata WHERE key='legacy_source')`).Scan(&partial); err != nil {
+				return nil, err
+			}
+			if partial {
+				return nil, errors.New("missing DuckDB source for unfinished migration")
+			}
+			if legacy != "" {
+				if err := bolt.View(func(tx *bbolt.Tx) error {
+					if tx.Bucket([]byte(bucketAnalyticsState)).Get([]byte(analyticsAckKey)) != nil {
+						return errors.New("missing acknowledged ledger: restore paired backup or provide DUCKDB_PATH")
+					}
+					return nil
+				}); err != nil {
+					return nil, err
+				}
+			}
+			if err := a.importLegacyBolt(); err != nil {
+				return nil, err
+			}
+			if _, err := db.Exec(`INSERT INTO analytics_metadata VALUES ('ledger_initialized','bolt')`); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !a.migrating.Load() {
+		if err := a.bindPair(); err != nil {
+			return nil, err
+		}
 	}
 	go a.run()
 	return a, nil
 }
 
-func (a *DuckAnalytics) importLegacyBolt() error {
-	const markerKey = "legacy_bolt_import_v1"
-	if os.Getenv("DUCKDB_LOW_MEMORY") != "" {
-		// On memory-constrained hosts DuckDB's default allocation plus the
-		// legacy import exceeds the cgroup limit. The SQLite analytics.db
-		// already holds the historical data; skip the import and let the
-		// outbox accumulate new facts going forward.
-		return a.bolt.Update(func(tx *bbolt.Tx) error {
-			return tx.Bucket([]byte(bucketAnalyticsState)).Put([]byte(markerKey), []byte("skipped_low_memory"))
-		})
+// Older queue envelopes already had a separate cost writer. Only events born
+// after cutover own their projection, and only the first insertion may charge it.
+func projectUsage(tx *sql.Tx, stmt *sql.Stmt, f AnalyticsFact) error {
+	result, err := insertUsageFact(stmt, f)
+	if err != nil || !f.ProjectCost {
+		return err
 	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	// After retention has removed a day's detail, a new partial rollup
+	// would overwrite the original total. Add only the newly inserted fact.
+	day := f.ObservedAt.UTC().Format("2006-01-02")
+	if day < time.Now().UTC().AddDate(0, 0, -30).Format("2006-01-02") {
+		var retained bool
+		err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM request_costs WHERE timestamp>=? AND timestamp<?)`, day, f.ObservedAt.UTC().AddDate(0, 0, 1).Format("2006-01-02")).Scan(&retained)
+		if err != nil {
+			return err
+		}
+		if !retained {
+			_, err = tx.Exec(`INSERT INTO daily_costs(date,account_id,account_type,model,input_tokens,cached_tokens,cache_creation_tokens,output_tokens,reasoning_tokens,request_count,cost_usd)
+ VALUES(?,?,?,?,?,?,?,?,?,1,?) ON CONFLICT(date,account_id,model) DO UPDATE SET
+ input_tokens=input_tokens+excluded.input_tokens, cached_tokens=cached_tokens+excluded.cached_tokens,
+ cache_creation_tokens=cache_creation_tokens+excluded.cache_creation_tokens, output_tokens=output_tokens+excluded.output_tokens,
+ reasoning_tokens=reasoning_tokens+excluded.reasoning_tokens, request_count=request_count+1,cost_usd=cost_usd+excluded.cost_usd`, day, f.AccountID, f.AccountType, f.ModelReported, f.InputTokens, f.CacheReadTokens, f.CacheCreationTokens, f.OutputTokens, f.ReasoningTokens, f.APIEquivalentCostUSD)
+			return err
+		}
+	}
+	_, err = tx.Exec(insertCostSQL, f.ObservedAt.UTC().Format(time.RFC3339), f.AccountID, f.AccountType, f.PrincipalID, f.ModelReported, f.InputTokens, f.CacheReadTokens, f.CacheCreationTokens, f.OutputTokens, f.ReasoningTokens, f.APIEquivalentCostUSD, f.OriginID, f.RequestedTier, f.ReportedTier)
+	return err
+}
+
+func (a *AnalyticsLedger) importLegacyBolt() error {
+	const markerKey = "legacy_bolt_import_v1"
 	alreadyImported := false
 	if err := a.bolt.View(func(tx *bbolt.Tx) error {
 		alreadyImported = tx.Bucket([]byte(bucketAnalyticsState)).Get([]byte(markerKey)) != nil
@@ -241,13 +295,13 @@ func (a *DuckAnalytics) importLegacyBolt() error {
 		return err
 	}
 
-	duckTx, err := a.db.Begin()
+	ledgerTx, err := a.db.Begin()
 	if err != nil {
 		return err
 	}
-	stmt, err := duckTx.Prepare(insertUsageFactSQL)
+	stmt, err := ledgerTx.Prepare(insertUsageFactSQL)
 	if err != nil {
-		_ = duckTx.Rollback()
+		_ = ledgerTx.Rollback()
 		return err
 	}
 	defer stmt.Close()
@@ -255,6 +309,27 @@ func (a *DuckAnalytics) importLegacyBolt() error {
 	earliestRaw := map[string]time.Time{}
 	rawCount, hourlyCount := 0, 0
 	err = a.bolt.View(func(tx *bbolt.Tx) error {
+		// A new pool may already have queued work if SQLite was unavailable
+		// on first boot. Those raw rows will arrive with their original event IDs.
+		type queuedKey struct {
+			at                       int64
+			account, person, request string
+		}
+		queued := make(map[queuedKey]struct{})
+		if q := tx.Bucket([]byte(bucketAnalyticsOutbox)); q != nil {
+			if err := q.ForEach(func(_, v []byte) error {
+				var f AnalyticsFact
+				if err := json.Unmarshal(v, &f); err != nil {
+					return err
+				}
+				if f.PrincipalID != "" {
+					queued[queuedKey{f.ObservedAt.UnixNano(), f.AccountID, f.PrincipalID, f.UpstreamRequestID}] = struct{}{}
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
 		raw := tx.Bucket([]byte(bucketUsageRequests))
 		if raw != nil {
 			if err := raw.ForEach(func(key, value []byte) error {
@@ -266,6 +341,9 @@ func (a *DuckAnalytics) importLegacyBolt() error {
 				principalID, clientID := usage.UserID, usage.ClientCredentialID
 				if first, ok := earliestRaw[principalID]; !ok || usage.Timestamp.Before(first) {
 					earliestRaw[principalID] = usage.Timestamp
+				}
+				if _, ok := queued[queuedKey{usage.Timestamp.UnixNano(), usage.AccountID, usage.UserID, usage.RequestID}]; ok {
+					return nil
 				}
 				proxyID := usage.ProxyRequestID
 				if proxyID == "" {
@@ -279,7 +357,7 @@ func (a *DuckAnalytics) importLegacyBolt() error {
 					completeness = "complete"
 				}
 				fact := AnalyticsFact{EventID: uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("bolt|"), key...)).String(), ProxyRequestID: proxyID, UsageSequence: usage.UsageSequence, AttemptNumber: usage.AttemptNumber, ObservedAt: usage.Timestamp.UTC(), PrincipalID: principalID, ClientCredentialID: clientID, OriginID: usage.OriginID, UpstreamRequestID: usage.RequestID, AccountID: usage.AccountID, AccountType: string(usage.AccountType), PlanType: usage.PlanType, ModelReported: usage.Model, ModelNormalized: usage.Model, NormalizationVersion: "legacy-v1", InputTokens: usage.InputTokens, CacheReadTokens: usage.CachedInputTokens, CacheCreationTokens: usage.CacheCreationTokens, OutputTokens: usage.OutputTokens, ReasoningTokens: usage.ReasoningTokens, BillableTokens: usage.BillableTokens, PricingVersion: "legacy-unavailable", UsageCompleteness: completeness, Source: "bolt_import", SourceGrain: "request"}
-				if err := insertUsageFact(stmt, fact); err != nil {
+				if _, err := insertUsageFact(stmt, fact); err != nil {
 					return err
 				}
 				rawCount++
@@ -309,7 +387,7 @@ func (a *DuckAnalytics) importLegacyBolt() error {
 				return nil
 			}
 			fact := AnalyticsFact{EventID: uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("bolt-hour|"), key...)).String(), ProxyRequestID: "legacy-hour:" + string(key), ObservedAt: hour.UTC(), PrincipalID: parts[0], ClientCredentialID: "legacy-" + parts[0], AccountID: "legacy-aggregate", AccountType: parts[2], NormalizationVersion: "legacy-v1", InputTokens: aggregate.InputTokens, CacheReadTokens: aggregate.CachedTokens, OutputTokens: aggregate.OutputTokens, ReasoningTokens: aggregate.ReasoningTokens, BillableTokens: aggregate.BillableTokens, PricingVersion: "legacy-unavailable", UsageCompleteness: "estimated", Source: "bolt_import", SourceGrain: "hour"}
-			if err := insertUsageFact(stmt, fact); err != nil {
+			if _, err := insertUsageFact(stmt, fact); err != nil {
 				return err
 			}
 			hourlyCount++
@@ -317,10 +395,10 @@ func (a *DuckAnalytics) importLegacyBolt() error {
 		})
 	})
 	if err != nil {
-		_ = duckTx.Rollback()
+		_ = ledgerTx.Rollback()
 		return err
 	}
-	if err := duckTx.Commit(); err != nil {
+	if err := ledgerTx.Commit(); err != nil {
 		return err
 	}
 	report, _ := json.Marshal(map[string]any{"completed_at": time.Now().UTC(), "request_facts": rawCount, "hour_facts": hourlyCount, "sqlite_policy": "SQLite overlaps retained Bolt request facts and is not imported independently; historical cost remains unavailable where Bolt did not store it."})
@@ -329,7 +407,7 @@ func (a *DuckAnalytics) importLegacyBolt() error {
 	})
 }
 
-func (a *DuckAnalytics) Notify() {
+func (a *AnalyticsLedger) Notify() {
 	if a == nil {
 		return
 	}
@@ -339,18 +417,30 @@ func (a *DuckAnalytics) Notify() {
 	}
 }
 
-func (a *DuckAnalytics) Close() error {
+func (a *AnalyticsLedger) Close() error {
 	if a == nil {
 		return nil
 	}
 	a.closeOnce.Do(func() { close(a.stop); <-a.done })
-	a.readers.Lock()
-	defer a.readers.Unlock()
-	return a.db.Close()
+	if a.ownsDB {
+		return a.db.Close()
+	}
+	return nil
 }
 
-func (a *DuckAnalytics) run() {
+func (a *AnalyticsLedger) run() {
 	defer close(a.done)
+	if a.migrating.Load() {
+		if err := a.importDuckDB(); err != nil {
+			a.setFault(err)
+			return
+		}
+		if err := a.bindPair(); err != nil {
+			a.setFault(err)
+			return
+		}
+		a.migrating.Store(false)
+	}
 	const interval = 250 * time.Millisecond
 	delay := interval
 	t := time.NewTicker(interval)
@@ -396,29 +486,19 @@ type outboxRow struct {
 	failure *PoolFailureAttempt
 }
 
-func (a *DuckAnalytics) drain(limit int) (err error) {
+func (a *AnalyticsLedger) drain(limit int) (err error) {
 	a.ledgerMu.Lock()
 	defer a.ledgerMu.Unlock()
 
 	defer func() {
 		if err != nil {
 			a.setFault(err)
-			if a.lowMemory && (strings.Contains(err.Error(), "Out of Memory") || strings.Contains(err.Error(), "failed to pin block")) {
-				a.reopen = true
-			}
 		} else {
 			a.fault.Store("")
 		}
 	}()
-	if a.reopen {
-		if err := a.reopenLedger(); err != nil {
-			return err
-		}
-	}
-	// Each INSERT OR IGNORE retains transaction-local state until commit.
-	// Reserve room for both that state and random legacy UUID index probes.
-	if a.lowMemory {
-		limit = min(limit, 64)
+	if a.migrating.Load() {
+		return errMigrating
 	}
 	rows := make([]outboxRow, 0, limit)
 	err = a.bolt.View(func(tx *bbolt.Tx) error {
@@ -450,17 +530,6 @@ func (a *DuckAnalytics) drain(limit int) (err error) {
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	if a.lowMemory {
-		var resident int64
-		if err := a.db.QueryRow(`SELECT coalesce(sum(memory_usage_bytes),0) FROM duckdb_memory() WHERE tag='ART_INDEX'`).Scan(&resident); err != nil {
-			return err
-		}
-		if resident >= 96<<20 {
-			if err := a.reopenLedger(); err != nil {
-				return err
-			}
-		}
-	}
 	tx, err := a.db.Begin()
 	if err != nil {
 		return err
@@ -470,7 +539,7 @@ func (a *DuckAnalytics) drain(limit int) (err error) {
 		_ = tx.Rollback()
 		return err
 	}
-	failureStmt, err := tx.Prepare(`INSERT OR IGNORE INTO pool_failure_attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+	failureStmt, err := tx.Prepare(insertFailureSQL)
 	if err != nil {
 		_ = usageStmt.Close()
 		_ = tx.Rollback()
@@ -479,9 +548,9 @@ func (a *DuckAnalytics) drain(limit int) (err error) {
 	for _, r := range rows {
 		if r.failure != nil {
 			f := r.failure
-			_, err = failureStmt.Exec(f.EventID, f.RequestID, f.AccountID, f.Provider, f.Model, f.Attempt, f.ObservedAt, f.ErrorClass, f.ErrorDomain, f.ErrorCode, f.HTTPStatus, f.Outcome)
+			_, err = failureStmt.Exec(f.EventID, f.RequestID, f.AccountID, f.Provider, f.Model, f.Attempt, f.ObservedAt.UnixNano(), f.ErrorClass, f.ErrorDomain, f.ErrorCode, f.HTTPStatus, f.Outcome)
 		} else {
-			err = insertUsageFact(usageStmt, r.fact)
+			err = projectUsage(tx, usageStmt, r.fact)
 		}
 		if err != nil {
 			break
@@ -489,6 +558,10 @@ func (a *DuckAnalytics) drain(limit int) (err error) {
 	}
 	_ = usageStmt.Close()
 	_ = failureStmt.Close()
+	last := rows[len(rows)-1].seq
+	if err == nil {
+		_, err = tx.Exec(`INSERT INTO analytics_metadata VALUES('committed_sequence',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, last)
+	}
 	if err == nil {
 		err = tx.Commit()
 	} else {
@@ -497,7 +570,6 @@ func (a *DuckAnalytics) drain(limit int) (err error) {
 	if err != nil {
 		return err
 	}
-	last := rows[len(rows)-1].seq
 	err = a.bolt.Update(func(tx *bbolt.Tx) error {
 		b := tx.Bucket([]byte(bucketAnalyticsOutbox))
 		state := tx.Bucket([]byte(bucketAnalyticsState))
@@ -517,10 +589,10 @@ func (a *DuckAnalytics) drain(limit int) (err error) {
 	return nil
 }
 
-func (a *DuckAnalytics) setFault(err error) {
+func (a *AnalyticsLedger) setFault(err error) {
 	if err != nil {
 		a.fault.Store(err.Error())
-		log.Printf("analytics duckdb: %v", err)
+		log.Printf("analytics ledger: %v", err)
 	}
 }
 
@@ -610,7 +682,7 @@ func hourlyBoltTotals(tx *bbolt.Tx, start time.Time) (analyticsTotals, error) {
 	return totals, nil
 }
 
-func (a *DuckAnalytics) Reconcile(start, end time.Time) (*AnalyticsReconciliation, error) {
+func (a *AnalyticsLedger) Reconcile(start, end time.Time) (*AnalyticsReconciliation, error) {
 	// Keep ledger reads and the outbox snapshot on the same side of a drain.
 	a.ledgerMu.Lock()
 	defer a.ledgerMu.Unlock()
@@ -619,14 +691,14 @@ func (a *DuckAnalytics) Reconcile(start, end time.Time) (*AnalyticsReconciliatio
 	err := a.db.QueryRow(`SELECT COUNT(*),
  COALESCE(SUM(input_tokens),0),COALESCE(SUM(cache_read_tokens),0),COALESCE(SUM(cache_creation_tokens),0),
  COALESCE(SUM(output_tokens),0),COALESCE(SUM(reasoning_tokens),0),COALESCE(SUM(billable_tokens),0)
- FROM usage_events WHERE observed_at>=? AND observed_at<?`, start.UTC(), end.UTC()).Scan(
+ FROM usage_events WHERE principal_id<>'' AND observed_at>=? AND observed_at<?`, start.UnixNano(), end.UnixNano()).Scan(
 		&result.Ledger.Events, &result.Ledger.Input, &result.Ledger.CacheRead, &result.Ledger.CacheCreation,
 		&result.Ledger.Output, &result.Ledger.Reasoning, &result.Ledger.Billable,
 	)
 	if err != nil {
 		return nil, err
 	}
-	pending := make([]AnalyticsFact, 0)
+	pending := make(map[string]AnalyticsFact)
 	err = a.bolt.View(func(tx *bbolt.Tx) error {
 		if hourlyReconciliationRange(start, end) {
 			totals, err := hourlyBoltTotals(tx, start.UTC())
@@ -663,8 +735,8 @@ func (a *DuckAnalytics) Reconcile(start, end time.Time) (*AnalyticsReconciliatio
 					return nil
 				}
 				var fact AnalyticsFact
-				if json.Unmarshal(value, &fact) == nil && !fact.ObservedAt.Before(start) && fact.ObservedAt.Before(end) {
-					pending = append(pending, fact)
+				if json.Unmarshal(value, &fact) == nil && fact.PrincipalID != "" && !fact.ObservedAt.Before(start) && fact.ObservedAt.Before(end) {
+					pending[fact.EventID] = fact
 				}
 				return nil
 			})
@@ -685,7 +757,7 @@ func (a *DuckAnalytics) Reconcile(start, end time.Time) (*AnalyticsReconciliatio
 	}
 	result.Clean = totalsEqual(result.Bolt, result.Ledger)
 	if !result.Clean {
-		result.Detail = "closed-hour Bolt totals do not match DuckDB plus the durable outbox"
+		result.Detail = "closed-hour Bolt totals do not match SQLite plus the durable outbox"
 	}
 	encoded, _ := json.Marshal(result)
 	_ = a.bolt.Update(func(tx *bbolt.Tx) error {
@@ -695,7 +767,7 @@ func (a *DuckAnalytics) Reconcile(start, end time.Time) (*AnalyticsReconciliatio
 	return result, nil
 }
 
-func (a *DuckAnalytics) Health() AnalyticsHealth {
+func (a *AnalyticsLedger) Health() AnalyticsHealth {
 	health := AnalyticsHealth{State: "CURRENT"}
 	_ = a.bolt.View(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket([]byte(bucketAnalyticsOutbox))
@@ -708,6 +780,14 @@ func (a *DuckAnalytics) Health() AnalyticsHealth {
 			var fact AnalyticsFact
 			if json.Unmarshal(value, &fact) == nil {
 				observed := fact.ObservedAt.UTC()
+				if observed.IsZero() {
+					var envelope struct {
+						Data PoolFailureAttempt `json:"data"`
+					}
+					if json.Unmarshal(value, &envelope) == nil {
+						observed = envelope.Data.ObservedAt.UTC()
+					}
+				}
 				health.OldestOutboxAt = &observed
 			}
 		}
@@ -734,6 +814,8 @@ func (a *DuckAnalytics) Health() AnalyticsHealth {
 	switch {
 	case health.Fault != "" || (health.LastReconciliation != nil && !health.LastReconciliation.Clean):
 		health.State = "FAULTED"
+	case a.migrating.Load():
+		health.State = "MIGRATING"
 	case health.OutboxDepth > 0 && health.OldestOutboxAt != nil && time.Since(*health.OldestOutboxAt) > 30*time.Second:
 		health.State = "LAGGING"
 	}
@@ -761,25 +843,12 @@ type PrincipalUsageSummary struct {
 	LastUsedAt           time.Time `json:"last_used_at,omitempty"`
 }
 
-func (a *DuckAnalytics) PrincipalRanking(ctx context.Context, since time.Time) ([]PrincipalUsageSummary, error) {
-	a.readers.RLock()
-	defer a.readers.RUnlock()
-	rows, err := a.db.QueryContext(ctx, `SELECT principal_id, SUM(billable_tokens), COUNT(DISTINCT proxy_request_id),
- CAST(SUM(api_equivalent_cost_usd) AS DOUBLE), MAX(observed_at)
- FROM usage_events WHERE observed_at>=? GROUP BY principal_id ORDER BY SUM(billable_tokens) DESC`, since.UTC())
-	if err != nil {
-		return nil, err
+func (a *AnalyticsLedger) PrincipalRanking(ctx context.Context, since time.Time) ([]PrincipalUsageSummary, error) {
+	if a.migrating.Load() {
+		return nil, errMigrating
 	}
-	defer rows.Close()
-	var out []PrincipalUsageSummary
-	for rows.Next() {
-		var item PrincipalUsageSummary
-		if err := rows.Scan(&item.PrincipalID, &item.BillableTokens, &item.RequestCount, &item.APIEquivalentCostUSD, &item.LastUsedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, item)
-	}
-	return out, rows.Err()
+	people, _, err := a.ProviderRanking(ctx, since, time.Unix(0, 1<<63-1), "")
+	return people, err
 }
 
 type ModelUsageSummary struct {
@@ -790,13 +859,32 @@ type ModelUsageSummary struct {
 }
 
 // Aggregate each dimension independently: a retry can touch more than one model.
-func (a *DuckAnalytics) ProviderRanking(ctx context.Context, since, until time.Time, provider string) ([]PrincipalUsageSummary, []ModelUsageSummary, error) {
-	a.readers.RLock()
-	defer a.readers.RUnlock()
-	rows, err := a.db.QueryContext(ctx, `SELECT GROUPING(principal_id), COALESCE(principal_id, ''), COALESCE(model_normalized, ''),
- SUM(billable_tokens), COUNT(DISTINCT proxy_request_id), CAST(SUM(api_equivalent_cost_usd) AS DOUBLE), MAX(observed_at)
- FROM usage_events WHERE observed_at >= ? AND observed_at < ? AND (? = '' OR account_type = ?)
- GROUP BY GROUPING SETS ((principal_id), (model_normalized)) ORDER BY SUM(billable_tokens) DESC`, since.UTC(), until.UTC(), provider, provider)
+func (a *AnalyticsLedger) ProviderRanking(ctx context.Context, since, until time.Time, provider string) ([]PrincipalUsageSummary, []ModelUsageSummary, error) {
+	if a.migrating.Load() {
+		return nil, nil, errMigrating
+	}
+	// Sum whole days plus only the partial edges. Correct event counts for
+	// non-unique request IDs in this exact interval, independently by dimension.
+	lo, hi := since.UnixNano(), until.UnixNano()
+	first := since.UTC().Truncate(24 * time.Hour)
+	if first.Before(since) {
+		first = first.Add(24 * time.Hour)
+	}
+	left, right := first.UnixNano(), until.UTC().Truncate(24*time.Hour).UnixNano()
+	if left > right {
+		left = hi
+		right = hi
+	}
+	rows, err := a.db.QueryContext(ctx, `WITH totals(person,model,tokens,events,cost,last_ns) AS (
+ SELECT principal_id,model,tokens,events,cost,last_ns FROM usage_rank_days WHERE day_ns>=?3 AND day_ns<?4 AND (?5='' OR account_type=?5)
+ UNION ALL SELECT principal_id,COALESCE(model_normalized,''),billable_tokens,1,api_equivalent_cost_usd,observed_at FROM usage_events WHERE observed_at>=?1 AND observed_at<?3 AND principal_id<>'' AND (?5='' OR account_type=?5)
+ UNION ALL SELECT principal_id,COALESCE(model_normalized,''),billable_tokens,1,api_equivalent_cost_usd,observed_at FROM usage_events WHERE observed_at>=?4 AND observed_at<?2 AND principal_id<>'' AND (?5='' OR account_type=?5)),
+ repeated AS (SELECT principal_id,COALESCE(model_normalized,'') model,proxy_request_id FROM repeated_requests CROSS JOIN usage_events ON proxy_request_id=request_id WHERE observed_at>=?1 AND observed_at<?2 AND principal_id<>'' AND (?5='' OR account_type=?5)),
+ dimensions(kind,name,tokens,events,cost,last_ns) AS (
+ SELECT 0,person,tokens,events,cost,last_ns FROM totals UNION ALL SELECT 1,model,tokens,events,cost,last_ns FROM totals
+ UNION ALL SELECT 0,principal_id,0,1-COUNT(*),0,NULL FROM repeated GROUP BY principal_id,proxy_request_id HAVING COUNT(*)>1
+ UNION ALL SELECT 1,model,0,1-COUNT(*),0,NULL FROM repeated GROUP BY model,proxy_request_id HAVING COUNT(*)>1)
+ SELECT kind,name,name,SUM(tokens),SUM(events),SUM(cost),MAX(last_ns) FROM dimensions GROUP BY kind,name ORDER BY SUM(tokens) DESC`, lo, hi, left, right, provider)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -805,27 +893,32 @@ func (a *DuckAnalytics) ProviderRanking(ctx context.Context, since, until time.T
 	models := make([]ModelUsageSummary, 0)
 	for rows.Next() {
 		var item PrincipalUsageSummary
+		var timestamp int64
 		var model string
 		var byModel int
-		if err := rows.Scan(&byModel, &item.PrincipalID, &model, &item.BillableTokens, &item.RequestCount, &item.APIEquivalentCostUSD, &item.LastUsedAt); err != nil {
+		if err := rows.Scan(&byModel, &item.PrincipalID, &model, &item.BillableTokens, &item.RequestCount, &item.APIEquivalentCostUSD, &timestamp); err != nil {
 			return nil, nil, err
 		}
 		if byModel == 1 {
 			models = append(models, ModelUsageSummary{Model: model, BillableTokens: item.BillableTokens, RequestCount: item.RequestCount, APIEquivalentCostUSD: item.APIEquivalentCostUSD})
 		} else {
+			item.LastUsedAt = ledgerTime(timestamp)
 			people = append(people, item)
 		}
 	}
 	return people, models, rows.Err()
 }
 
-func (a *DuckAnalytics) UserHourly(ctx context.Context, principalID string, since time.Time) ([]AnalyticsPoint, error) {
-	a.readers.RLock()
-	defer a.readers.RUnlock()
-	rows, err := a.db.QueryContext(ctx, `SELECT strftime(observed_at, '%Y-%m-%dT%H'), account_type, client_credential_id,
- SUM(input_tokens),SUM(cache_read_tokens),SUM(output_tokens),SUM(reasoning_tokens),SUM(billable_tokens),
- COUNT(DISTINCT proxy_request_id),CAST(SUM(api_equivalent_cost_usd) AS DOUBLE)
- FROM usage_events WHERE principal_id=? AND observed_at>=? GROUP BY 1,2,3 ORDER BY 1,2,3`, principalID, since.UTC())
+func (a *AnalyticsLedger) UserHourly(ctx context.Context, principalID string, since time.Time) ([]AnalyticsPoint, error) {
+	if a.migrating.Load() {
+		return nil, errMigrating
+	}
+	// Only the first, possibly partial hour needs to scan individual events.
+	first := since.UTC().Truncate(time.Hour)
+	next := first.Add(time.Hour).UnixNano()
+	rows, err := a.db.QueryContext(ctx, `SELECT ?,account_type,client_credential_id,SUM(input_tokens),SUM(cache_read_tokens),SUM(output_tokens),SUM(reasoning_tokens),SUM(billable_tokens),COUNT(DISTINCT proxy_request_id),SUM(api_equivalent_cost_usd)
+ FROM usage_events WHERE principal_id=? AND observed_at>=? AND observed_at<? GROUP BY account_type,client_credential_id
+ UNION ALL SELECT hour_ns,account_type,client_credential_id,input_tokens,cache_read_tokens,output_tokens,reasoning_tokens,billable_tokens,requests,cost FROM usage_hourly WHERE principal_id=? AND hour_ns>=? ORDER BY 1,2,3`, first.UnixNano(), principalID, since.UnixNano(), next, principalID, next)
 	if err != nil {
 		return nil, err
 	}
@@ -833,9 +926,11 @@ func (a *DuckAnalytics) UserHourly(ctx context.Context, principalID string, sinc
 	out := make([]AnalyticsPoint, 0)
 	for rows.Next() {
 		var p AnalyticsPoint
-		if err := rows.Scan(&p.Hour, &p.AccountType, &p.ClientCredentialID, &p.InputTokens, &p.CachedTokens, &p.OutputTokens, &p.ReasoningTokens, &p.BillableTokens, &p.RequestCount, &p.APIEquivalentCostUSD); err != nil {
+		var hour int64
+		if err := rows.Scan(&hour, &p.AccountType, &p.ClientCredentialID, &p.InputTokens, &p.CachedTokens, &p.OutputTokens, &p.ReasoningTokens, &p.BillableTokens, &p.RequestCount, &p.APIEquivalentCostUSD); err != nil {
 			return nil, err
 		}
+		p.Hour = ledgerTime(hour).Format("2006-01-02T15")
 		out = append(out, p)
 	}
 	return out, rows.Err()

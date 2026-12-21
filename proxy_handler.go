@@ -21,7 +21,7 @@ type proxyHandler struct {
 	nativeContext        *nativeContext
 	chatGPT              *chatGPTGateway
 	analyticsStore       *AnalyticsStore
-	duckAnalytics        *DuckAnalytics
+	ledger               *AnalyticsLedger
 	pricing              *PricingData
 	aliases              *modelAliases
 	modelRedirects       *modelRedirects

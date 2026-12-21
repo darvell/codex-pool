@@ -2,12 +2,12 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"go.etcd.io/bbolt"
@@ -16,17 +16,9 @@ import (
 
 // AnalyticsStore persists request cost data in SQLite for analytics queries.
 type AnalyticsStore struct {
-	db          *sql.DB
-	mu          sync.Mutex // serialize maintenance transactions
-	writeCh     chan analyticsWrite
-	writeDone   chan struct{}
-	dropped     atomic.Uint64
-	asyncWrites atomic.Bool
-}
-
-type analyticsWrite struct {
-	ru      RequestUsage
-	costUSD float64
+	db         *sql.DB
+	stop, done chan struct{}
+	mu         sync.Mutex // serialize maintenance transactions
 }
 
 // DailyCostEntry represents one day of cost data for a provider.
@@ -92,12 +84,24 @@ func newAnalyticsStore(dbPath string) (*AnalyticsStore, error) {
 		return nil, fmt.Errorf("create analytics dir: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	// New files now hold the full ledger, not just aggregate costs. SQLite
+	// derives WAL permissions from the database file. Preserve existing modes.
+	if dbPath != ":memory:" {
+		f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err == nil {
+			if err = f.Close(); err != nil {
+				return nil, err
+			}
+		} else if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+	}
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(FULL)&_pragma=cache_size(-8192)&_pragma=temp_store(FILE)")
 	if err != nil {
 		return nil, fmt.Errorf("open analytics db: %w", err)
 	}
 
-	// Set connection pool to 1 for writes (SQLite limitation)
+	// Bound the number of independent page caches.
 	db.SetMaxOpenConns(4)
 
 	if err := createAnalyticsTables(db); err != nil {
@@ -105,13 +109,14 @@ func newAnalyticsStore(dbPath string) (*AnalyticsStore, error) {
 		return nil, err
 	}
 
-	store := &AnalyticsStore{db: db, writeCh: make(chan analyticsWrite, 8192), writeDone: make(chan struct{})}
+	store := &AnalyticsStore{db: db}
 	return store, nil
 }
 
 func createAnalyticsTables(db *sql.DB) error {
 	schema := `
-	CREATE TABLE IF NOT EXISTS request_costs (
+	CREATE TABLE IF NOT EXISTS pending_cost_days(date TEXT PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS request_costs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		timestamp TEXT NOT NULL,
 		account_id TEXT NOT NULL,
@@ -126,7 +131,10 @@ func createAnalyticsTables(db *sql.DB) error {
 		cost_usd REAL DEFAULT 0
 	);
 
-	DROP INDEX IF EXISTS idx_request_costs_account_ts;
+	CREATE TRIGGER IF NOT EXISTS mark_cost_day AFTER INSERT ON request_costs BEGIN
+ INSERT INTO pending_cost_days(date) VALUES(substr(NEW.timestamp,1,10)) ON CONFLICT DO NOTHING;
+ END;
+ DROP INDEX IF EXISTS idx_request_costs_account_ts;
 	DROP INDEX IF EXISTS idx_request_costs_type_ts;
 	CREATE INDEX IF NOT EXISTS idx_request_costs_ts ON request_costs(timestamp);
 
@@ -234,86 +242,9 @@ func costArgs(ru RequestUsage, costUSD float64) []any {
 	return []any{ru.Timestamp.UTC().Format(time.RFC3339), ru.AccountID, string(ru.AccountType), ru.UserID, ru.Model, ru.InputTokens, ru.CachedInputTokens, ru.CacheCreationTokens, ru.OutputTokens, ru.ReasoningTokens, costUSD, ru.OriginID, ru.RequestedTier, ru.ReportedTier}
 }
 
-// enableAsyncWrites removes SQLite from the response critical path. Tests and
-// one-off callers retain synchronous recordRequest semantics unless enabled.
-func (s *AnalyticsStore) enableAsyncWrites() {
-	if s != nil && s.asyncWrites.CompareAndSwap(false, true) {
-		go s.runWriter()
-	}
-}
-
 func (s *AnalyticsStore) recordRequest(ru RequestUsage, costUSD float64) error {
-	if s == nil || s.db == nil {
-		return nil
-	}
-	if s.asyncWrites.Load() {
-		select {
-		case s.writeCh <- analyticsWrite{ru: ru, costUSD: costUSD}:
-			return nil
-		default:
-			dropped := s.dropped.Add(1)
-			if dropped == 1 || dropped%1000 == 0 {
-				log.Printf("analytics: write queue full, dropped=%d", dropped)
-			}
-			return nil
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	_, err := s.db.Exec(insertCostSQL, costArgs(ru, costUSD)...)
 	return err
-}
-
-func (s *AnalyticsStore) runWriter() {
-	defer close(s.writeDone)
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	batch := make([]analyticsWrite, 0, 256)
-	flush := func() {
-		if len(batch) == 0 {
-			return
-		}
-		s.mu.Lock()
-		tx, err := s.db.Begin()
-		if err == nil {
-			var stmt *sql.Stmt
-			stmt, err = tx.Prepare(insertCostSQL)
-			if err == nil {
-				for _, item := range batch {
-					_, err = stmt.Exec(costArgs(item.ru, item.costUSD)...)
-					if err != nil {
-						break
-					}
-				}
-				_ = stmt.Close()
-			}
-			if err == nil {
-				err = tx.Commit()
-			} else {
-				_ = tx.Rollback()
-			}
-		}
-		s.mu.Unlock()
-		if err != nil {
-			log.Printf("analytics: batch write failed (rows=%d): %v", len(batch), err)
-		}
-		batch = batch[:0]
-	}
-	for {
-		select {
-		case item, ok := <-s.writeCh:
-			if !ok {
-				flush()
-				return
-			}
-			batch = append(batch, item)
-			if len(batch) >= 256 {
-				flush()
-			}
-		case <-ticker.C:
-			flush()
-		}
-	}
 }
 
 // getCostByAccount returns total cost per account for the last N days.
@@ -600,10 +531,77 @@ func (s *AnalyticsStore) runDailyRollup() {
 	defer s.mu.Unlock()
 
 	now := time.Now().UTC()
-	yesterday := now.AddDate(0, 0, -1).Format("2006-01-02")
+	today := now.Format("2006-01-02")
+	if err := s.rollupDue(today); err != nil {
+		log.Printf("analytics: daily rollup failed: %v", err)
+		return
+	}
+	// Prune old request_costs (keep last 30 days)
+	cutoff := now.AddDate(0, 0, -30).Format("2006-01-02") + "T00:00:00Z"
+	result, err := s.db.Exec(`DELETE FROM request_costs WHERE timestamp < ? AND substr(timestamp,1,10) NOT IN (SELECT date FROM pending_cost_days)`, cutoff)
+	if err != nil {
+		log.Printf("analytics: prune failed: %v", err)
+		return
+	}
+	if n, _ := result.RowsAffected(); n > 0 {
+		log.Printf("analytics: pruned %d old request_costs rows", n)
+	}
+}
 
-	// Roll up request_costs for yesterday into daily_costs
-	_, err := s.db.Exec(`
+// startDailyRollup runs the rollup once at startup and then daily at midnight UTC.
+func (s *AnalyticsStore) startDailyRollup() {
+	s.stop = make(chan struct{})
+	s.done = make(chan struct{})
+	// Keep yesterday's pre-cutover costs, and retry any closed day that received
+	// a late event during replay. Pending markers commit with their cost rows.
+	go func() {
+		defer close(s.done)
+		yesterday := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+		if _, err := s.db.Exec(`INSERT OR IGNORE INTO pending_cost_days VALUES(?)`, yesterday); err != nil {
+			log.Printf("analytics: schedule rollup: %v", err)
+		}
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		lastDay := ""
+		for {
+			day := time.Now().UTC().Format("2006-01-02")
+			if day != lastDay {
+				s.runDailyRollup()
+				lastDay = day
+			} else if err := s.rollupDue(day); err != nil {
+				log.Printf("analytics: retry daily costs: %v", err)
+			}
+			select {
+			case <-s.stop:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+func (s *AnalyticsStore) rollupDue(today string) error {
+	for {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		var day string
+		err = tx.QueryRow(`DELETE FROM pending_cost_days WHERE date=(SELECT MIN(date) FROM pending_cost_days WHERE date<?) RETURNING date`, today).Scan(&day)
+		if err == sql.ErrNoRows {
+			tx.Rollback()
+			return nil
+		}
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		start, err := time.Parse("2006-01-02", day)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		_, err = tx.Exec(`
 		INSERT INTO daily_costs (date, account_id, account_type, model,
 			input_tokens, cached_tokens, cache_creation_tokens, output_tokens, reasoning_tokens, request_count, cost_usd)
 		SELECT
@@ -629,42 +627,15 @@ func (s *AnalyticsStore) runDailyRollup() {
 			output_tokens = excluded.output_tokens,
 			reasoning_tokens = excluded.reasoning_tokens,
 			request_count = excluded.request_count,
-			cost_usd = excluded.cost_usd`,
-		yesterday, yesterday+"T00:00:00Z", now.Format("2006-01-02")+"T00:00:00Z")
-	if err != nil {
-		log.Printf("analytics: daily rollup failed: %v", err)
-		return
-	}
-
-	// Prune old request_costs (keep last 30 days)
-	cutoff := now.AddDate(0, 0, -30).Format("2006-01-02") + "T00:00:00Z"
-	result, err := s.db.Exec(`DELETE FROM request_costs WHERE timestamp < ?`, cutoff)
-	if err != nil {
-		log.Printf("analytics: prune failed: %v", err)
-		return
-	}
-	if n, _ := result.RowsAffected(); n > 0 {
-		log.Printf("analytics: pruned %d old request_costs rows", n)
-	}
-}
-
-// startDailyRollup runs the rollup once at startup and then daily at midnight UTC.
-func (s *AnalyticsStore) startDailyRollup() {
-	// Run once at startup to catch up
-	go func() {
-		time.Sleep(10 * time.Second) // brief delay to let startup finish
-		s.runDailyRollup()
-	}()
-
-	go func() {
-		for {
-			// Sleep until next midnight UTC
-			now := time.Now().UTC()
-			next := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 5, 0, 0, time.UTC)
-			time.Sleep(time.Until(next))
-			s.runDailyRollup()
+			cost_usd = excluded.cost_usd`, day, day+"T00:00:00Z", start.AddDate(0, 0, 1).Format(time.RFC3339))
+		if err != nil {
+			tx.Rollback()
+			return err
 		}
-	}()
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
 }
 
 // seedFromBoltDB backfills daily_costs from historical BoltDB request data.
@@ -799,10 +770,10 @@ func (s *AnalyticsStore) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	if s.writeCh != nil && s.asyncWrites.Load() {
-		close(s.writeCh)
-		<-s.writeDone
-		s.writeCh = nil
+	if s.stop != nil {
+		close(s.stop)
+		<-s.done
+		s.stop = nil
 	}
 	return s.db.Close()
 }

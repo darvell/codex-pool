@@ -68,12 +68,12 @@ func TestDashboardHourlyThroughput(t *testing.T) {
 func TestDashboardProviderRanking(t *testing.T) {
 	h, passport, operator, session := testOperatorAPI(t)
 	guest := addAuthorityPrincipal(t, passport, "visitor", PrincipalGuest)
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "provider.duckdb"), h.store.db)
+	duck, err := newTestLedger(filepath.Join(t.TempDir(), "provider.sqlite"), h.store.db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer duck.Close()
-	h.duckAnalytics = duck
+	h.ledger = duck
 	now := time.Now().UTC()
 	for _, u := range []RequestUsage{
 		{Timestamp: now, UserID: operator.ID, AccountType: AccountTypeClaude, Model: "opus", ProxyRequestID: "client", BillableTokens: 30},

@@ -299,12 +299,12 @@ func putJSONBytes(bucket *bbolt.Bucket, key []byte, value any) error {
 
 func TestOperatorAccountingPaginationAndDashboardCoverage(t *testing.T) {
 	h, passport, operator, _ := testOperatorAPI(t)
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "analytics.duckdb"), passport.db)
+	duck, err := newTestLedger(filepath.Join(t.TempDir(), "analytics.sqlite"), passport.db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = duck.Close() })
-	h.duckAnalytics = duck
+	h.ledger = duck
 	analytics, err := newAnalyticsStore(filepath.Join(t.TempDir(), "analytics.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -314,7 +314,7 @@ func TestOperatorAccountingPaginationAndDashboardCoverage(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	for i := 0; i < 3; i++ {
 		fact := AnalyticsFact{EventID: "event-" + string(rune('a'+i)), ProxyRequestID: "request-" + string(rune('a'+i)), ObservedAt: now.Add(-time.Duration(i) * time.Minute), PrincipalID: "person", ClientCredentialID: "client", OriginID: "ip_hash", AccountID: "raw-account-secret", AccountType: "codex", PlanType: "pro", ModelReported: "gpt-reported", ModelNormalized: "gpt-normalized", NormalizationVersion: "model-id-v1", InputTokens: 100, CacheReadTokens: 20, CacheCreationTokens: 5, OutputTokens: 10, ReasoningTokens: 3, BillableTokens: 113, APIEquivalentCostUSD: .01, PricingVersion: analyticsPricingVersion, UsageCompleteness: "complete", Source: "live", SourceGrain: "request"}
-		_, err = duck.db.Exec(`INSERT INTO usage_events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, fact.EventID, fact.ProxyRequestID, 0, "upstream-secret", 0, fact.ObservedAt, fact.PrincipalID, fact.ClientCredentialID, fact.OriginID, fact.AccountID, fact.AccountType, fact.PlanType, fact.ModelReported, fact.ModelNormalized, fact.NormalizationVersion, fact.InputTokens, fact.CacheReadTokens, fact.CacheCreationTokens, fact.OutputTokens, fact.ReasoningTokens, fact.BillableTokens, fact.APIEquivalentCostUSD, fact.PricingVersion, fact.UsageCompleteness, fact.Source, fact.SourceGrain)
+		_, err = duck.db.Exec(insertUsageFactSQL, fact.EventID, fact.ProxyRequestID, 0, "upstream-secret", 0, fact.ObservedAt.UnixNano(), fact.PrincipalID, fact.ClientCredentialID, fact.OriginID, fact.AccountID, fact.AccountType, fact.PlanType, fact.ModelReported, fact.ModelNormalized, fact.NormalizationVersion, fact.InputTokens, fact.CacheReadTokens, fact.CacheCreationTokens, fact.OutputTokens, fact.ReasoningTokens, fact.BillableTokens, fact.APIEquivalentCostUSD, fact.PricingVersion, fact.UsageCompleteness, fact.Source, fact.SourceGrain, fact.RequestedTier, fact.ReportedTier)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -900,12 +900,12 @@ func validateOperatorResponseSchema(t *testing.T, method, path string, body []by
 func TestOperatorOpenAPIConformsToRealResponses(t *testing.T) {
 	t.Setenv("PUBLIC_URL", "https://pool.example.test")
 	h, passport, operator, _ := testOperatorAPI(t)
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "schema.duckdb"), passport.db)
+	duck, err := newTestLedger(filepath.Join(t.TempDir(), "schema.sqlite"), passport.db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = duck.Close() })
-	h.duckAnalytics = duck
+	h.ledger = duck
 	rawID := "schema-raw-account"
 	h.pool = newPoolState([]*Account{{
 		ID: rawID, Type: AccountTypeCodex, PlanType: "pro", NeedsVerification: true, CyberAccess: true,

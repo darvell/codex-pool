@@ -110,7 +110,7 @@ func putFailureAttemptOutbox(tx *bbolt.Tx, event PoolFailureAttempt) error {
 	}
 	var key [8]byte
 	// The outbox sequence is assigned by Bolt; payload IDs remain stable for
-	// DuckDB INSERT OR IGNORE retries.
+	// SQLite conflict checks.
 	binary.BigEndian.PutUint64(key[:], seq)
 	return b.Put(key[:], payload)
 }
@@ -136,8 +136,8 @@ func (h *proxyHandler) recordFailureEvent(event PoolFailureAttempt) {
 		log.Printf("analytics: durable failure write failed: %v", err)
 		return
 	}
-	if h.duckAnalytics != nil {
-		h.duckAnalytics.Notify()
+	if h.ledger != nil {
+		h.ledger.Notify()
 	}
 }
 
@@ -153,10 +153,9 @@ func failureEvent(requestID string, acc *Account, provider, model string, attemp
 	return PoolFailureAttempt{EventID: analyticsEventID(), RequestID: requestID, AccountID: publicFailureAccountID(accountID), Provider: provider, Model: model, Attempt: attempt, ObservedAt: time.Now().UTC(), ErrorClass: class, ErrorDomain: domain, ErrorCode: code, HTTPStatus: status, Outcome: outcome}
 }
 
-func (a *DuckAnalytics) FailureInsights(ctx context.Context, since, until time.Time, limit int) ([]FailureInsight, int64, error) {
-	if a != nil {
-		a.readers.RLock()
-		defer a.readers.RUnlock()
+func (a *AnalyticsLedger) FailureInsights(ctx context.Context, since, until time.Time, limit int) ([]FailureInsight, int64, error) {
+	if a != nil && a.migrating.Load() {
+		return nil, 0, errMigrating
 	}
 	if a == nil || a.db == nil {
 		return nil, 0, errors.New("analytics unavailable")
@@ -167,7 +166,7 @@ func (a *DuckAnalytics) FailureInsights(ctx context.Context, since, until time.T
 	rows, err := a.db.QueryContext(ctx, `SELECT account_id, provider, COALESCE(model, ''), error_class, error_domain, error_code, outcome, COUNT(*), MAX(observed_at)
 		FROM pool_failure_attempts WHERE observed_at >= ? AND observed_at < ? AND outcome <> 'success'
 		GROUP BY account_id, provider, model, error_class, error_domain, error_code, outcome
-		ORDER BY COUNT(*) DESC, MAX(observed_at) DESC LIMIT ?`, since.UTC(), until.UTC(), limit)
+		ORDER BY COUNT(*) DESC, MAX(observed_at) DESC LIMIT ?`, since.UnixNano(), until.UnixNano(), limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -176,9 +175,11 @@ func (a *DuckAnalytics) FailureInsights(ctx context.Context, since, until time.T
 	var total int64
 	for rows.Next() {
 		var row FailureInsight
-		if err := rows.Scan(&row.AccountID, &row.Provider, &row.Model, &row.ErrorClass, &row.ErrorDomain, &row.ErrorCode, &row.Outcome, &row.Attempts, &row.LastSeenAt); err != nil {
+		var ts int64
+		if err := rows.Scan(&row.AccountID, &row.Provider, &row.Model, &row.ErrorClass, &row.ErrorDomain, &row.ErrorCode, &row.Outcome, &row.Attempts, &ts); err != nil {
 			return nil, 0, err
 		}
+		row.LastSeenAt = time.Unix(0, ts).UTC()
 		out = append(out, row)
 		total += row.Attempts
 	}
@@ -187,7 +188,7 @@ func (a *DuckAnalytics) FailureInsights(ctx context.Context, since, until time.T
 
 func (h *proxyHandler) handlePoolFailureInsights(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
-	if h.duckAnalytics == nil {
+	if h.ledger == nil {
 		respondJSONError(w, http.StatusServiceUnavailable, "analytics unavailable")
 		return
 	}
@@ -203,7 +204,7 @@ func (h *proxyHandler) handlePoolFailureInsights(w http.ResponseWriter, r *http.
 	since := until.Add(-time.Duration(hours) * time.Hour)
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	groups, total, err := h.duckAnalytics.FailureInsights(ctx, since, until, limit)
+	groups, total, err := h.ledger.FailureInsights(ctx, since, until, limit)
 	if err != nil {
 		respondJSONError(w, http.StatusInternalServerError, "failure insights query failed")
 		return

@@ -56,22 +56,36 @@ func TestActiveAccountingGapSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestDuckAnalyticsLowMemorySerializesConnections(t *testing.T) {
-	t.Setenv("DUCKDB_LOW_MEMORY", "1")
-	store := testUsageStore(t)
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "usage.duckdb"), store.db)
+func newTestLedger(path string, bolt *bbolt.DB) (*AnalyticsLedger, error) {
+	s, err := newAnalyticsStore(path)
+	if err != nil {
+		return nil, err
+	}
+	a, err := startLedger(s.db, bolt, "")
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	a.ownsDB = true
+	return a, nil
+}
+
+func TestLedgerBoundedPageCache(t *testing.T) {
+	s := testUsageStore(t)
+	a, err := newTestLedger(filepath.Join(t.TempDir(), "usage.db"), s.db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = duck.Close() })
-	if got := duck.db.Stats().MaxOpenConnections; got != 1 {
-		t.Fatalf("max open connections = %d, want 1", got)
+	defer a.Close()
+	var cache int
+	if err = a.db.QueryRow(`PRAGMA cache_size`).Scan(&cache); err != nil || cache != -8192 {
+		t.Fatalf("cache %d: %v", cache, err)
 	}
 }
 
 func TestAnalyticsReconciliationIncludesDurableOutbox(t *testing.T) {
 	store := testUsageStore(t)
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "usage.duckdb"), store.db)
+	duck, err := newTestLedger(filepath.Join(t.TempDir(), "usage.sqlite"), store.db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +120,7 @@ func TestAnalyticsReconciliationIncludesDurableOutbox(t *testing.T) {
 
 func TestReconcileConcurrentDrain(t *testing.T) {
 	store := testUsageStore(t)
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "usage.duckdb"), store.db)
+	duck, err := newTestLedger(filepath.Join(t.TempDir(), "usage.sqlite"), store.db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +157,7 @@ func TestReconcileConcurrentDrain(t *testing.T) {
 
 func TestHourlyReconciliationUsesBoundedAggregate(t *testing.T) {
 	store := testUsageStore(t)
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "usage.duckdb"), store.db)
+	duck, err := newTestLedger(filepath.Join(t.TempDir(), "usage.sqlite"), store.db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +206,7 @@ func TestHourlyReconciliationUsesBoundedAggregate(t *testing.T) {
 
 func TestHourlyReconciliationSkipsIncompleteAggregate(t *testing.T) {
 	store := testUsageStore(t)
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "usage.duckdb"), store.db)
+	duck, err := newTestLedger(filepath.Join(t.TempDir(), "usage.sqlite"), store.db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,9 +219,9 @@ func TestHourlyReconciliationSkipsIncompleteAggregate(t *testing.T) {
 	}
 }
 
-func TestDuckAnalyticsReplayIsIdempotent(t *testing.T) {
+func TestAnalyticsLedgerReplayIsIdempotent(t *testing.T) {
 	store := testUsageStore(t)
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "usage.duckdb"), store.db)
+	duck, err := newTestLedger(filepath.Join(t.TempDir(), "usage.sqlite"), store.db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,12 +249,10 @@ func TestDuckAnalyticsReplayIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestDuckAnalyticsRecoveryAcrossBatches(t *testing.T) {
-	t.Setenv("DUCKDB_LOW_MEMORY", "1")
-	t.Setenv("DUCKDB_MEMORY_LIMIT", "256MB")
+func TestAnalyticsLedgerRecoveryAcrossBatches(t *testing.T) {
 	store := testUsageStore(t)
-	path := filepath.Join(t.TempDir(), "usage.duckdb")
-	duck, err := newDuckAnalytics(path, store.db)
+	path := filepath.Join(t.TempDir(), "usage.sqlite")
+	duck, err := newTestLedger(path, store.db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +261,7 @@ func TestDuckAnalyticsRecoveryAcrossBatches(t *testing.T) {
 	fact := analyticsFactFromUsage(RequestUsage{Timestamp: now, UserID: "member", AccountType: AccountTypeCodex}, 1)
 	failure := failureEvent("req", nil, "codex", "model", 1, 503, nil, "attempt_failed")
 	duck.closeOnce.Do(func() { close(duck.stop); <-duck.done })
-	if _, err := duck.db.Exec(`SET memory_limit='1MB'`); err != nil {
+	if _, err := duck.db.Exec(`CREATE TRIGGER fail_insert BEFORE INSERT ON pool_failure_attempts BEGIN SELECT RAISE(ABORT,'injected failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	err = store.db.Update(func(tx *bbolt.Tx) error {
@@ -271,6 +283,9 @@ func TestDuckAnalyticsRecoveryAcrossBatches(t *testing.T) {
 	}
 	if h := duck.Health(); h.OutboxDepth != 80 || h.Fault == "" {
 		t.Fatalf("unacknowledged fault: %+v", h)
+	}
+	if _, err := duck.db.Exec(`DROP TRIGGER fail_insert`); err != nil {
+		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
 		if err := duck.drain(17); err != nil {

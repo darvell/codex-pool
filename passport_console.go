@@ -87,7 +87,7 @@ func (h *proxyHandler) handleConsolePrincipals(w http.ResponseWriter, r *http.Re
 	if _, _, ok := h.requireMember(w, r); !ok {
 		return
 	}
-	if h.duckAnalytics == nil {
+	if h.ledger == nil {
 		respondJSONError(w, http.StatusServiceUnavailable, "analytics unavailable")
 		return
 	}
@@ -104,7 +104,7 @@ func (h *proxyHandler) handleConsolePrincipals(w http.ResponseWriter, r *http.Re
 	}
 	since := until.Add(-time.Duration(hours) * time.Hour)
 	if provider := r.URL.Query().Get("provider"); provider != "" || complete {
-		people, models, err := h.duckAnalytics.ProviderRanking(ctx, since, until, provider)
+		people, models, err := h.ledger.ProviderRanking(ctx, since, until, provider)
 		if err != nil {
 			respondJSONError(w, 500, "analytics query failed")
 			return
@@ -112,7 +112,7 @@ func (h *proxyHandler) handleConsolePrincipals(w http.ResponseWriter, r *http.Re
 		respondJSON(w, map[string]any{"principals": h.passport.consolePrincipals(people), "models": models, "hours": hours, "provider": provider, "excludes_passthrough": true})
 		return
 	}
-	usage, err := h.duckAnalytics.PrincipalRanking(ctx, since)
+	usage, err := h.ledger.PrincipalRanking(ctx, since)
 	if err != nil {
 		respondJSONError(w, 500, "analytics query failed")
 		return
@@ -145,7 +145,7 @@ func (h *proxyHandler) handleConsolePrincipalUsage(w http.ResponseWriter, r *htt
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	rows, err := h.duckAnalytics.UserHourly(ctx, principalID, time.Now().Add(-time.Duration(consoleUsageHours(r))*time.Hour))
+	rows, err := h.ledger.UserHourly(ctx, principalID, time.Now().Add(-time.Duration(consoleUsageHours(r))*time.Hour))
 	if err != nil {
 		respondJSONError(w, 500, "analytics query failed")
 		return
@@ -158,11 +158,11 @@ func (h *proxyHandler) handleConsoleAnalyticsHealth(w http.ResponseWriter, r *ht
 	if _, _, ok := h.requireMember(w, r); !ok {
 		return
 	}
-	if h.duckAnalytics == nil || h.store == nil {
+	if h.ledger == nil || h.store == nil {
 		respondJSONError(w, http.StatusServiceUnavailable, "analytics unavailable")
 		return
 	}
-	health := h.duckAnalytics.Health()
+	health := h.ledger.Health()
 	gaps, active, err := h.store.accountingGaps()
 	if err != nil {
 		respondJSONError(w, 500, "analytics state unavailable")

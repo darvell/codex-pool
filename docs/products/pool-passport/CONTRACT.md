@@ -21,7 +21,7 @@ Pool Passport replaces that with named principals.
 
 > Everyone who consumes pooled capacity is a named principal with a revocable credential and an honest usage record. A member signs in and operates the pool. A guest taps one link and is in, with a note recording who they are. Anyone can see exactly what pooled capacity they burned, by hour, provider, model, tokens, and dollars — and the operator can see it for everyone and cut off any single person without disturbing the rest. Bring-your-own-key passthrough stays outside pool accounting and is labelled as such.
 
-The complete release: three principal kinds with distinct authority; member sign-in by password with optional passkeys; guest passes carrying a required private note and optional expiry, redeemed by a multi-use magic link; user-editable nicknames and uploaded avatar images that are normalized server-side and appear in analytics; self-service labelled client credentials for per-machine/per-context analytics and independent revocation; opaque server-side sessions; per-request authorization against live status and a per-principal credential issue-time cutoff; per-principal token and cost analytics derived from an immutable DuckDB event ledger, self-scoped for guests; a durable Bolt outbox that cannot silently drop facts; an operator console with ranking, inspection, suspension, analytics freshness, and an audit log; a measured 24-month storage envelope; migration of all fifty existing users with IDs and history intact; transitional account claiming with the former friend code; and retirement of that code from request authentication after origin analytics are preserved.
+The complete release: three principal kinds with distinct authority; member sign-in by password with optional passkeys; guest passes carrying a required private note and optional expiry, redeemed by a multi-use magic link; user-editable nicknames and uploaded avatar images that are normalized server-side and appear in analytics; self-service labelled client credentials for per-machine/per-context analytics and independent revocation; opaque server-side sessions; per-request authorization against live status and a per-principal credential issue-time cutoff; per-principal token and cost analytics derived from an immutable SQLite event ledger, self-scoped for guests; a durable Bolt outbox that cannot silently drop facts; an operator console with ranking, inspection, suspension, analytics freshness, and an audit log; a measured 24-month storage envelope; migration of all fifty existing users with IDs and history intact; transitional account claiming with the former friend code; and retirement of that code from request authentication after origin analytics are preserved.
 
 **Deferred essential capabilities:** None
 
@@ -39,7 +39,7 @@ A new friend goes from a tapped link to a working CLI without creating an accoun
 
 **Legacy users.** The fifty. Their existing CLI credentials keep working; on the web they use the former pool code once to choose a username and password. When the browser still has their old setup token, the account claim keeps the same principal ID and history.
 
-Loops: **join** (member writes the note, creates, copies, sends; guest taps, lands authenticated, copies one shell line); **operate** (sign in, inspect, act, return); **consumption** (CLI request → authorize → durable outbox → DuckDB fact → visible on the dashboard); **accounting** (rank, notice an outlier, read their note, inspect, suspend); **analytics durability** (drain, idempotent commit, acknowledge, reconcile). Detail in `PRODUCT.md`.
+Loops: **join** (member writes the note, creates, copies, sends; guest taps, lands authenticated, copies one shell line); **operate** (sign in, inspect, act, return); **consumption** (CLI request → authorize → durable outbox → SQLite fact → visible on the dashboard); **accounting** (rank, notice an outlier, read their note, inspect, suspend); **analytics durability** (drain, idempotent commit, acknowledge, reconcile). Detail in `PRODUCT.md`.
 
 ### Scope frontier and category decisions
 
@@ -85,7 +85,7 @@ Detail in `EXPERIENCE.md`.
 
 **Authorization is an in-memory map read.** It runs on every proxied request; a Bolt transaction there would slow all traffic.
 
-**DuckDB is the canonical analytics ledger; Bolt is the durable handoff.** The current SQLite queue silently drops when full (`analytics_store.go:165-171`), while a new Bolt bucket for every chart would calcify future questions. Each completed usage observation and its pricing provenance first commits to an ordered Bolt outbox. One writer appends an explicit transaction to DuckDB and acknowledges only after commit; a stable event ID makes crash replay idempotent. Charts derive from immutable request facts rather than precomputed bucket families.
+**SQLite is the operational analytics ledger; Bolt is the durable handoff.** Each usage observation and its pricing provenance commit first to Bolt. SQLite commits the event, summaries, applicable cost and sequence together before acknowledgement. Event IDs make replay idempotent. Daily Parquet snapshots are derived from immutable facts. DuckDB is limited to migration and export. See [migration and recovery](ANALYTICS.md).
 
 **Sessions are opaque, server-side, and stored as SHA-256 digests**, in an `HttpOnly; Secure; SameSite=Strict` cookie with a double-submit CSRF token. Join and recovery secrets live in URL fragments, are removed from history, and are POSTed same-origin, so they do not require a cross-site cookie or appear in Caddy logs. This replaces `localStorage` holding plaintext long-lived provider credentials.
 
@@ -97,7 +97,7 @@ Detail in `SYSTEM.md`.
 
 ### Quality and operating envelope
 
-Authorization adds under 1ms p99 per proxied request. DuckDB returns a 30-day per-principal view under 300ms p95 and a one-year operator view under 750ms against a 6M-row fixture. The durable outbox normally drains within 5 seconds, loses zero acknowledged facts across forced crashes, and makes backlog visible. Analytics storage is measured to keep at least 24 months below 70% filesystem use. Argon2id verification lands between 50ms and 250ms. All fifty credentials keep working. The initial dashboard payload stays under 400KB gzipped.
+Authorization adds under 1ms p99 per proxied request. SQLite returns a 30-day per-principal view under 300ms p95 and a one-year operator view under 750ms against a 6M-row fixture. The durable outbox normally drains within 5 seconds, loses zero acknowledged facts across forced crashes, and makes backlog visible. Analytics storage is measured to keep at least 24 months below 70% filesystem use. Argon2id verification lands between 50ms and 250ms. All fifty credentials keep working. The initial dashboard payload stays under 400KB gzipped.
 
 Envelope: one pool, one droplet, one operator, a handful of members, up to roughly 200 principals, the nine existing providers. No new hosted dependency and no new cost. Module changes: `go-webauthn/webauthn` v0.17.4; `golang.org/x/crypto` promoted for argon2id; and the official `github.com/duckdb/duckdb-go/v2` pinned to the selected DuckDB release. DuckDB changes packaging from a macOS cross-build to a pinned Linux Docker build with native bindings.
 
@@ -105,7 +105,7 @@ Targets, measurements, and mechanisms are in `SYSTEM.md`.
 
 ### Acceptance portfolio
 
-Eleven scenarios, all release-blocking: clean deployment and migration; a guest going from tapped link to running CLI on real devices; member sign-in and passkey enrolment; the guest authority boundary enforced at the API rather than hidden in the interface; revocation landing mid-session with a live CLI and an open dashboard; the operator identifying and stopping a runaway; all fifty production credentials replaying green; the explicit rollback boundary; forced analytics crashes and a 6M-row storage/query envelope; paired Bolt/DuckDB backup restore; and accessibility at both viewports.
+Eleven scenarios, all release-blocking: clean deployment and migration; a guest going from tapped link to running CLI on real devices; member sign-in and passkey enrolment; the guest authority boundary enforced at the API rather than hidden in the interface; revocation landing mid-session with a live CLI and an open dashboard; the operator identifying and stopping a runaway; all fifty production credentials replaying green; the explicit rollback boundary; forced analytics crashes and a 6M-row storage/query envelope; paired Bolt/SQLite backup restore; and accessibility at both viewports.
 
 Full portfolio, proofs, and gates in `DELIVERY.md`.
 
