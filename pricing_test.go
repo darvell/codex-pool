@@ -329,3 +329,22 @@ func TestCalculateCostZAIRequestIsNotFree(t *testing.T) {
 		t.Fatalf("GLM-5.3 request cost = %v, want %v", cost, want)
 	}
 }
+
+func TestClaude56PricingFallbackAndRefresh(t *testing.T) {
+	pd := newPricingData()
+	for _, id := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		base, ok := pd.lookupPricing(id)
+		if !ok || base.InputCostPerToken <= 0 {
+			t.Fatal(id)
+		}
+		for _, suffix := range []string{"[1m]", " [1m]", "-xhigh"} {
+			if got, ok := pd.lookupPricing(id + suffix); !ok || got != base {
+				t.Fatal(id, suffix)
+			}
+		}
+	}
+	pd.loadFromJSON([]byte(`{"claude-sonnet-5-6":{"input_cost_per_token":0.000009,"output_cost_per_token":0.000019}}`))
+	if got, ok := pd.lookupPricing("claude-sonnet-5-6"); !ok || got.InputCostPerToken != 9e-6 {
+		t.Fatal(got)
+	}
+}

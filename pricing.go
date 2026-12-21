@@ -231,6 +231,10 @@ func (pd *PricingData) startPricingRefresh() {
 var pricingModelAliases = profilePricingAliases(map[string]string{
 	"gpt-6-astra [1m]":           "gpt-6-astra",
 	"gpt-6-astra-none":           "gpt-6-astra",
+	"claude-opus-5-6 [1m]":       "claude-opus-5-6",
+	"claude-opus-5-6[1m]":        "claude-opus-5-6",
+	"claude-sonnet-5-6 [1m]":     "claude-sonnet-5-6",
+	"claude-sonnet-5-6[1m]":      "claude-sonnet-5-6",
 	"claude-opus-5-5 [1m]":       "claude-opus-5-5",
 	"claude-opus-5-5[1m]":        "claude-opus-5-5",
 	"claude-opus-5 [1m]":         "claude-opus-5",
@@ -320,7 +324,7 @@ func isAllDigits(s string) bool {
 // defaultModelForProvider returns a fallback model name when the request didn't include one.
 var defaultModelForProvider = map[AccountType]string{
 	AccountTypeCodex:       defaultCodexModel,
-	AccountTypeClaude:      "claude-sonnet-5",
+	AccountTypeClaude:      "claude-sonnet-5-6",
 	AccountTypeAntigravity: "gemini-3.6-flash",
 	AccountTypeKimi:        "k3",
 	AccountTypeMinimax:     "MiniMax-M3",

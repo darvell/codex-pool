@@ -1299,22 +1299,11 @@ func claudeCanonicalModel(model string) string {
 		}
 	}
 
-	var canonical string
-	if baseLower == "claude-opus-5" || baseLower == "opus" {
-		canonical = "claude-opus-5-5"
-	} else if strings.HasPrefix(baseLower, "claude") {
-		canonical = baseRaw
-	} else {
-		switch baseLower {
-		case "fable":
-			canonical = "claude-fable-5-1"
-		case "sonnet":
-			canonical = "claude-sonnet-5"
-		case "haiku":
-			canonical = "claude-haiku-4-5-20251001"
-		default:
-			return model
-		}
+	canonical := baseRaw
+	if owned, ok := modelForProvider(AccountTypeClaude, baseLower); ok && !strings.EqualFold(owned.ID, baseLower) {
+		canonical = owned.ID
+	} else if !strings.HasPrefix(baseLower, "claude") {
+		return model
 	}
 
 	if has1M {

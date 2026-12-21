@@ -159,7 +159,7 @@ func TestCodexWebSocketBridgesClaudeTurns(t *testing.T) {
 		mu.Unlock()
 		if !strings.Contains(string(body), `"tool_result"`) {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(`event: message_start
-data: {"type":"message_start","message":{"id":"msg_tool","model":"claude-opus-5-5","role":"assistant","content":[],"usage":{"input_tokens":1}}}
+data: {"type":"message_start","message":{"id":"msg_tool","model":"claude-opus-5-6","role":"assistant","content":[],"usage":{"input_tokens":1}}}
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_lookup","name":"mcp_lookup","input":{}}}
@@ -179,7 +179,7 @@ data: {"type":"message_stop"}
 `))}, nil
 		}
 		sse := `event: message_start
-data: {"type":"message_start","message":{"id":"msg_ws","model":"claude-opus-5-5","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}
+data: {"type":"message_start","message":{"id":"msg_ws","model":"claude-opus-5-6","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
@@ -270,7 +270,7 @@ data: {"type":"message_stop"}
 	if len(codexFrames) != 1 || !strings.Contains(codexFrames[0], `"model":"gpt-6.2-sol"`) || !strings.Contains(codexFrames[0], `"sentinel":"unchanged"`) {
 		t.Fatalf("unexpected native frames: %v", codexFrames)
 	}
-	if len(claudeBodies) != 2 || !strings.Contains(claudeBodies[0], `"model":"claude-opus-5-5"`) || !strings.Contains(claudeBodies[0], "hello") {
+	if len(claudeBodies) != 2 || !strings.Contains(claudeBodies[0], `"model":"claude-opus-5-6"`) || !strings.Contains(claudeBodies[0], "hello") {
 		t.Fatalf("Claude requests=%v", claudeBodies)
 	}
 	for _, want := range []string{"hello", "mcp_lookup", "toolu_lookup", "lookup result", `"type":"tool_use"`, `"type":"tool_result"`} {

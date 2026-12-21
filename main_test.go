@@ -1127,10 +1127,14 @@ func TestModelRouteOverrideRewritesClaudeFableAlias(t *testing.T) {
 	}
 }
 
-func TestOpus5RoutesToOpus55(t *testing.T) {
+func TestClaude56AliasesAndPinnedModels(t *testing.T) {
 	base, _ := url.Parse("https://api.anthropic.com")
 	handler := &proxyHandler{registry: NewProviderRegistry(NewCodexProvider(base, base, nil), NewClaudeProvider(base), NewGeminiProvider(base, base))}
-	for _, model := range []string{"opus", "claude-opus-5", "claude-opus-5-5"} {
+	for model, want := range map[string]string{
+		"opus": "claude-opus-5-6", "claude-opus-5": "claude-opus-5-6",
+		"claude-opus-5-5": "claude-opus-5-5", "claude-sonnet-5": "claude-sonnet-5",
+		"claude-sonnet-5-6": "claude-sonnet-5-6", "claude-opus-5-6": "claude-opus-5-6",
+	} {
 		body, _ := json.Marshal(map[string]any{"model": model, "output_config": map[string]any{"effort": "low"}})
 		provider, _, rewritten := handler.modelRouteOverride("/v1/messages", model, body)
 		if provider == nil || provider.Type() != AccountTypeClaude {
@@ -1140,7 +1144,7 @@ func TestOpus5RoutesToOpus55(t *testing.T) {
 		if err := json.Unmarshal(rewritten, &got); err != nil {
 			t.Fatal(err)
 		}
-		if got["model"] != "claude-opus-5-5" {
+		if got["model"] != want {
 			t.Fatalf("%s routed to %v", model, got["model"])
 		}
 	}
@@ -1160,8 +1164,8 @@ func TestModelRouteOverrideRewritesClaudeSonnetAlias(t *testing.T) {
 	if provider == nil || provider.Type() != AccountTypeClaude || overrideBase == nil {
 		t.Fatalf("modelRouteOverride(/v1/messages, sonnet) = provider=%v base=%v, want Claude override", provider, overrideBase)
 	}
-	if !bytes.Contains(rewritten, []byte(`"model":"claude-sonnet-5"`)) {
-		t.Fatalf("rewritten body = %s, want claude-sonnet-5", rewritten)
+	if !bytes.Contains(rewritten, []byte(`"model":"claude-sonnet-5-6"`)) {
+		t.Fatalf("rewritten body = %s, want claude-sonnet-5-6", rewritten)
 	}
 }
 
@@ -1271,7 +1275,7 @@ func TestClaudePoolTranslatesResponsesClientFormat(t *testing.T) {
 	if upstreamPath != "/v1/messages" {
 		t.Fatalf("upstream path = %q", upstreamPath)
 	}
-	if upstreamModel != "claude-opus-5-5" {
+	if upstreamModel != "claude-opus-5-6" {
 		t.Fatalf("upstream model = %q", upstreamModel)
 	}
 }
