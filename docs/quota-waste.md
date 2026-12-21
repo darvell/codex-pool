@@ -64,3 +64,9 @@ schema is created idempotently at startup, so existing analytics backups migrate
 opening the database. A restart creates an explicit coverage gap; it does not backfill
 fabricated resets or restamp old samples. If the analytics store is unavailable, the
 endpoint returns HTTP 503 rather than an empty success response.
+
+## Quota impact
+
+Providers → Codex or Claude → Quota compares a single scheduled window over 1, 6 or 24 hours. `GET /api/pool/quota-impact?provider=codex&window=secondary&hours=24` requires operator read access. One point is one percentage point of one seat, not a dollar amount or a common amount of capacity across plans. Filter by seat when comparing different plans.
+
+Use source timestamps, not poll times. Keep activity since the last increase through flat readings because meters are rounded. A decrease, plan change, reset boundary, shifted reset time or gap over 15 minutes starts a new baseline. Each positive step counts once per seat. For each breakdown independently, a sole row means only that login, model or login/origin pair had recorded activity in the interval. Shared exposure is not additive. Unknown identity and unmatched steps remain unassigned. Workload counts include the full period, including periods without readings. Quota can be delayed, consumed outside the pool or shared across logins. This is not a billing allocation or an enforcement signal.

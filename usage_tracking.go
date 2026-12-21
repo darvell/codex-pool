@@ -867,6 +867,9 @@ func (h *proxyHandler) fetchClaudeUsage(now time.Time, a *Account) error {
 		}
 		if t, ok := parseClaudeResetAt(payload.FiveHour.ResetsAt); ok {
 			snap.PrimaryResetAt = t
+			if payload.FiveHour.Utilization != nil {
+				snap.claudeFiveHour = &claudeMeter{snap.PrimaryUsed, t}
+			}
 		} else {
 			// Some accounts return resets_at=null when utilization=0. Keep the prior cadence
 			// when we have one, otherwise synthesize a reasonable next reset so the 5h
@@ -882,6 +885,9 @@ func (h *proxyHandler) fetchClaudeUsage(now time.Time, a *Account) error {
 		}
 		if t, ok := parseClaudeResetAt(payload.SevenDay.ResetsAt); ok {
 			snap.SecondaryResetAt = t
+			if payload.SevenDay.Utilization != nil {
+				snap.claudeSevenDay = &claudeMeter{snap.SecondaryUsed, t}
+			}
 		} else {
 			snap.SecondaryResetAt = inferClaudeWindowReset(now, prevSecondaryResetAt, 7*24*time.Hour)
 		}

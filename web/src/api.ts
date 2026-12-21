@@ -327,3 +327,20 @@ export async function exchangeAntigravityOAuth(sessionID: string, value: string,
 export async function reloadAccounts() {
   await accountPost("/admin/reload");
 }
+
+export type ImpactKind = "login" | "model" | "origin" | "workload";
+export interface ImpactRow {
+  kind: ImpactKind; person?: string; label: string; only: number; shared: number;
+  events: number; billable: number; cached: number; output: number; reasoning: number; value: number; last: number;
+}
+export interface ImpactSeat {
+  accounts: string[]; plan: string; points: number; steps: number; seconds: number; latest: number;
+  breaks: number; mixed: Partial<Record<ImpactKind, number>>; rows: ImpactRow[];
+}
+export interface ImpactReport {
+  as_of: string; incomplete: boolean; names: Record<string, string>; seats: ImpactSeat[];
+}
+export async function loadQuotaImpact(provider: string, window: string, hours: number, signal: AbortSignal): Promise<ImpactReport> {
+  const query = new URLSearchParams({ provider, window, hours: String(hours) });
+  return decode(await fetch(`/api/pool/quota-impact?${query}`, { signal, credentials: "same-origin", cache: "no-store" }));
+}

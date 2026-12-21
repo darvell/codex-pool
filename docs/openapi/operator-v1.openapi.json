@@ -2100,6 +2100,22 @@
         "parameters": []
       }
     },
+    "/api/pool/quota-impact": {
+      "get": {
+        "summary": "Observed seat quota movement and concurrent workloads",
+        "description": "One provider and one window. Sole and shared activity are correlations, not per-request charges. Shared exposure overlaps across rows.",
+        "x-operator-capability": "operator.read",
+        "parameters": [
+          {"name":"provider","in":"query","required":true,"schema":{"type":"string","enum":["codex","claude"]}},
+          {"name":"window","in":"query","schema":{"type":"string","enum":["primary","secondary"],"default":"secondary"}},
+          {"name":"hours","in":"query","schema":{"type":"integer","enum":[1,6,24],"default":24}}
+        ],
+        "responses": {
+          "200":{"description":"Per-seat totals, activity by login, model and origin, and reading coverage"},
+          "400":{"description":"Invalid query"},"401":{"description":"Authentication required"},"403":{"description":"Operator required"},"503":{"description":"Analytics unavailable"}
+        }
+      }
+    },
     "/api/pool/quota-waste": {
       "get": {
         "summary": "Quota waste observations and independent seat scenarios",

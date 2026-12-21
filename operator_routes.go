@@ -23,7 +23,7 @@ var operatorRoutes = []operatorRoute{
 		if !ok {
 			return
 		}
-		respondJSON(w, map[string]any{"api_version": operatorAPIVersion, "openapi": "/api/operator/v1/openapi.json", "guide": "/api/operator/v1/guide", "whoami": "/api/operator/v1/whoami", "models": "/api/operator/v1/models", "pi_config": "/api/operator/v1/config/pi", "accounting_requests": "/api/operator/v1/accounting/requests", "quota_waste": "/api/pool/quota-waste"})
+		respondJSON(w, map[string]any{"api_version": operatorAPIVersion, "openapi": "/api/operator/v1/openapi.json", "guide": "/api/operator/v1/guide", "whoami": "/api/operator/v1/whoami", "models": "/api/operator/v1/models", "pi_config": "/api/operator/v1/config/pi", "accounting_requests": "/api/operator/v1/accounting/requests", "quota_waste": "/api/pool/quota-waste", "quota_impact": "/api/pool/quota-impact"})
 	}},
 	{http.MethodGet, "/api/operator/v1/whoami", "operator.read", func(h *proxyHandler, w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -165,6 +165,7 @@ var operatorRoutes = []operatorRoute{
 		h.handlePoolStats(w, r)
 		return
 	}},
+	{http.MethodGet, "/api/pool/quota-impact", "operator.read", (*proxyHandler).handleQuotaImpact},
 	{http.MethodGet, "/api/pool/quota-waste", "operator.read", func(h *proxyHandler, w http.ResponseWriter, r *http.Request) {
 		// This endpoint intentionally does not accept member authentication;
 		// operator bearer/session authorization is required for quota economics.

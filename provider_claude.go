@@ -184,6 +184,11 @@ func (p *ClaudeProvider) DetectsSSE(path string, contentType string) bool {
 	return strings.Contains(strings.ToLower(contentType), "text/event-stream")
 }
 
+type claudeMeter struct {
+	used  float64
+	reset time.Time
+}
+
 func parseClaudeResponseRateLimits(headers http.Header) (UsageSnapshot, bool) {
 	if headers == nil {
 		return UsageSnapshot{}, false
@@ -206,6 +211,11 @@ func parseClaudeResponseRateLimits(headers http.Header) (UsageSnapshot, bool) {
 		if pct, ok := parseRateLimitPercent(headers.Get(key)); ok {
 			snap.PrimaryUsedPercent = pct
 			snap.PrimaryUsed = pct
+			if key == primaryKeyChecks[0] || key == primaryKeyChecks[1] {
+				if reset, ok := parseRateLimitReset(headers.Get(strings.TrimSuffix(key, "utilization") + "reset")); ok {
+					snap.claudeFiveHour = &claudeMeter{pct, reset}
+				}
+			}
 			usedPrimary = true
 			break
 		}
@@ -235,6 +245,11 @@ func parseClaudeResponseRateLimits(headers http.Header) (UsageSnapshot, bool) {
 		if pct, ok := parseRateLimitPercent(headers.Get(key)); ok {
 			snap.SecondaryUsedPercent = pct
 			snap.SecondaryUsed = pct
+			if key == secondaryKeyChecks[0] || key == secondaryKeyChecks[1] {
+				if reset, ok := parseRateLimitReset(headers.Get(strings.TrimSuffix(key, "utilization") + "reset")); ok {
+					snap.claudeSevenDay = &claudeMeter{pct, reset}
+				}
+			}
 			usedSecondary = true
 			break
 		}

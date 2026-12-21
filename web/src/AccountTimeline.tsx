@@ -1,3 +1,4 @@
+import { QuotaImpact } from "./QuotaImpact";
 import { ChevronRight, RotateCcw, CircleAlert } from "lucide-react";
 import { accountNote, duration, runway, stateName, type groupTraffic } from "./runway";
 import type { AccountStats } from "./types";
@@ -56,5 +57,6 @@ export function AccountTimeline({ group, nameOf, onOpen }: {
     {hasPace && <><div className="track-key"><span>To 99% or reset</span><span>Gap before reset</span><span>Reset</span></div>
       <p>Estimates use average consumption since the last {weekly ? "weekly" : "long-window"} reset. Shorter limits and routing changes can shift them.</p></>}
     {!weekly && rows.some(r => r.used !== null) && <p>Usage and reset refer to the secondary window. Open an account for all limits.</p>}
+    {(provider === "codex" || provider === "claude") && <QuotaImpact key={provider} provider={provider} accounts={group.seats} nameOf={nameOf} />}
   </section>;
 }

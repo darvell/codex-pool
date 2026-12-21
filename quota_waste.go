@@ -236,13 +236,23 @@ func quotaWasteObservationRowsWithSeats(accounts []*Account, now time.Time, link
 			}
 			out = append(out, quotaWasteObservation{ObservedAt: at, SourceObservedAt: sourceAt, AccountID: id, SeatID: seat, Provider: string(typ), Plan: plan, WindowKey: key, WindowKind: kind, Used: p, ResetAt: rp, Source: u.Source, Health: health, Fresh: fresh})
 		}
-		if u.primarySet {
+		primary, secondary := u.primarySet, u.secondarySet
+		if typ == AccountTypeClaude {
+			primary, secondary = u.claudeFiveHour != nil, u.claudeSevenDay != nil
+			if primary {
+				u.PrimaryUsed, u.PrimaryResetAt = u.claudeFiveHour.used, u.claudeFiveHour.reset
+			}
+			if secondary {
+				u.SecondaryUsed, u.SecondaryResetAt = u.claudeSevenDay.used, u.claudeSevenDay.reset
+			}
+		}
+		if primary {
 			add("primary", "scheduled", true, u.PrimaryUsed, u.PrimaryResetAt)
 		}
-		if u.secondarySet {
+		if secondary {
 			add("secondary", "scheduled", true, u.SecondaryUsed, u.SecondaryResetAt)
 		}
-		if !u.primarySet && !u.secondarySet {
+		if !primary && !secondary {
 			add("opaque", "opaque", false, 0, time.Time{})
 		}
 	}

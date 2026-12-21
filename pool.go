@@ -182,9 +182,11 @@ type UsageSnapshot struct {
 	CreditsUnlimited       bool
 	RetrievedAt            time.Time
 	Source                 string
-	primarySet             bool
-	secondarySet           bool
-	creditsSet             bool
+	// Scheduled Claude readings from this observation, never inherited by mergeUsage.
+	claudeFiveHour, claudeSevenDay *claudeMeter
+	primarySet                     bool
+	secondarySet                   bool
+	creditsSet                     bool
 }
 
 // RequestUsage captures per-request token consumption parsed from SSE events.

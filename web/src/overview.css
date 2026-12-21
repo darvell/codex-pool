@@ -164,3 +164,36 @@ button .provider-state.warning { color: var(--peach); }
   .seat-name small { font-size: 11.5px; }
   .cutoff, .reset-in, .seat-pct { font-size: 12px; }
 }
+
+.impact { margin-top: 24px; padding-top: 22px; border-top: 1px solid var(--rule); }
+.impact header, .impact-summary, .impact dl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.impact h2, .impact .rank-toggle { margin-right: auto; }
+.impact .rank-toggle { flex-wrap: wrap; }
+.impact select { background: #232429; color: var(--ink); border-radius: 8px; padding: 8px 9px; font: 500 12px var(--ui); max-width: min(100%, 240px); }
+.impact-summary { gap: 5px 18px; margin: 18px 0 8px; font-size: 13px; }
+.impact-summary strong { font-size: 26px; font-weight: 530; letter-spacing: -.04em; }
+.impact-summary span:first-of-type, .impact summary b { color: var(--sky); }
+.impact-summary span:nth-of-type(2), .impact p[role=alert] { color: var(--peach); }
+.impact-band { display: flex; height: 7px; border-radius: 6px; overflow: hidden; background: #545662; }
+.impact-band i, .impact summary i { background: var(--sky); }
+.impact-band i + i { background: var(--peach); }
+.impact p, .impact dt, .impact summary { color: var(--muted); }
+.impact p + header { margin-top: 20px; }
+.impact-list { max-height: 430px; overflow: auto; margin-top: 10px; }
+.impact details { border-top: 1px solid var(--rule); }
+.impact summary { display: grid; grid-template-columns: minmax(0, 1fr) 75px 96px 100px 158px 12px; gap: 10px; align-items: center; text-align: right; font-size: 13px; padding: 13px 0; cursor: pointer; }
+.impact summary::-webkit-details-marker { display: none; }
+.impact summary::after { content: '+'; }
+.impact details[open] summary::after { content: '−'; }
+.impact summary:hover { background: #ffffff08; }
+.impact summary span:first-child { text-align: left; color: var(--ink); overflow-wrap: anywhere; font-weight: 520; }
+.impact summary i { display: block; margin-top: 6px; height: 2px; border-radius: 2px; }
+.impact dl { font-size: 12px; gap: 10px 22px; margin: 0 0 16px; }
+.impact dd { margin: 2px 0 0; }
+@container (max-width: 760px) {
+  .impact summary { grid-template-columns: auto 1fr 14px; text-align: left; gap: 5px 12px; font-size: 12px; }
+  .impact summary span:first-child { grid-column: 1 / 3; }
+  .impact summary::after { grid-column: 3; grid-row: 1; }
+  .impact summary span:nth-child(4) { grid-column: 1; }
+  .impact h2 { width: 100%; }
+}
