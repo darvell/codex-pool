@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -80,6 +81,53 @@ func TestCodexCreditsEligibility(t *testing.T) {
 	}
 }
 
+func TestCodexCreditsPlanPolicy(t *testing.T) {
+	const full = `{"rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100,"limit_window_seconds":604800}},"credits":{"has_credits":true,"balance":"61739.68","overage_limit_reached":false},"spend_control":{"reached":false}}`
+	for _, tc := range []struct {
+		name, from, to string
+		want           bool
+	}{
+		{"plan only", "", "", true},
+		{"overage capped", `"overage_limit_reached":false`, `"overage_limit_reached":true`, false},
+		{"overage unknown", `,"overage_limit_reached":false`, "", false},
+		{"spend capped", `"reached":false`, `"reached":true`, false},
+		{"spend unknown", `,"spend_control":{"reached":false}`, "", false},
+		{"not full", `"used_percent":100`, `"used_percent":99`, false},
+		{"other denial", `"limit_reached":true`, `"limit_reached":false`, false},
+		{"empty", `"61739.68"`, `"0"`, false},
+		{"no balance permission", `"has_credits":true`, `"has_credits":false`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Replace(full, tc.from, tc.to, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, body)
+			}))
+			defer server.Close()
+			a := contextTestAccount("one", "user")
+			h, _ := contextProxyFixture(t, server.URL, a)
+			h.cfg.whamBase, _ = url.Parse(server.URL)
+			if err := h.fetchCodexUsage(time.Now(), a); err != nil {
+				t.Fatal(err)
+			}
+			if !accountUsageExhaustedLocked(a) || a.Usage.SecondaryUsedPercent < .99 {
+				t.Fatal("lost weekly exhaustion")
+			}
+			if routed := h.pool.candidate("new", nil, AccountTypeCodex, "pro", "") == a; routed != tc.want {
+				t.Fatalf("routed=%v, want %v", routed, tc.want)
+			}
+			if tc.want {
+				a.holdCodexQuota(nil, []byte(seatQuota))
+				if err := h.fetchCodexUsage(time.Now(), a); err != nil {
+					t.Fatal(err)
+				}
+				if h.pool.candidate("new", nil, AccountTypeCodex, "pro", "") != nil {
+					t.Fatal("credit refresh cleared an inference quota hold")
+				}
+			}
+		})
+	}
+}
+
 func TestCodexCreditsProxy(t *testing.T) {
 	t.Setenv("POOL_JWT_SECRET", "context-proxy-secret")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +145,8 @@ func TestCodexCreditsProxy(t *testing.T) {
 	h.cfg.usageRefresh = 5 * time.Minute
 	a.ResetCreditsRetrievedAt = time.Now()
 	a.Usage = UsageSnapshot{SecondaryUsedPercent: 1, RetrievedAt: time.Now()}
+	// A busy connection has a current balance but still needs its policy poll.
+	a.Usage.setCodexCredits(map[string]any{"has_credits": true, "balance": 10}, time.Now())
 	h.pollUpstreamUsage()
 	if allowed, reached := h.pool.codexQuotaStatus(time.Now()); !allowed || reached {
 		t.Fatal("no credit capacity")
@@ -157,6 +207,12 @@ func TestCodexCreditsSources(t *testing.T) {
 		t.Fatal("lost default credits")
 	}
 	older := a.Usage
+	a.observeCodexRateLimits(map[string]any{"credits": map[string]any{"has_credits": true, "balance": 42, "overage_limit_reached": true}})
+	a.Usage.setCodexCredits(map[string]any{"has_credits": true, "balance": 42}, time.Now())
+	if accountAvailableForRoutingLocked(a, time.Now()) {
+		t.Fatal("balance-only update lifted an overage cap")
+	}
+	a.Usage = older
 	(&CodexProvider{}).ParseUsageHeaders(a, mapToHeader(map[string]string{"X-Codex-Credits-Has-Credits": "false", "X-Codex-Credits-Balance": "0"}))
 	a.Usage = mergeUsage(a.Usage, older)
 	if accountAvailableForRoutingLocked(a, time.Now()) || a.Usage.CreditsBalance != 0 || a.Usage.SecondaryUsedPercent != 1 {
@@ -166,6 +222,7 @@ func TestCodexCreditsSources(t *testing.T) {
 		`{"rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":604800}}}`,
 		`{"rate_limit":{"allowed":false,"primary_window":{"used_percent":100,"limit_window_seconds":604800}},"credits":{"has_credits":true,"balance":"123"}}`,
 		`{"rate_limit":{"allowed":true,"primary_window":{"used_percent":100,"limit_window_seconds":604800}},"spend_control":{"reached":true},"credits":{"has_credits":true,"balance":"123"}}`,
+		`{"rate_limit":{"allowed":true,"primary_window":{"used_percent":100,"limit_window_seconds":604800}},"credits":{"has_credits":true,"balance":"123","overage_limit_reached":true}}`,
 	} {
 		var data map[string]any
 		if err := json.Unmarshal([]byte(payload), &data); err != nil {

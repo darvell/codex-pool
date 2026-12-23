@@ -40,6 +40,11 @@ func (u *UsageSnapshot) mergeNewerCodexCredits(other *UsageSnapshot) {
 }
 
 func (u *UsageSnapshot) setCodexCredits(credits map[string]any, at time.Time) {
+	// A stream can report a cap before the next poll. Balance-only updates
+	// cannot lift it; wait for a newer policy snapshot.
+	if capped, _ := readBoolFromMap(credits, "overage_limit_reached"); capped && !at.Before(u.creditPolicyAt) {
+		u.creditsDenied, u.creditPolicyAt = true, at
+	}
 	if at.Before(u.creditsAt) {
 		return
 	}

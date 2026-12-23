@@ -76,11 +76,17 @@ func parseWhamUsage(payload map[string]any, now time.Time) (UsageSnapshot, bool)
 
 	rateLimit := firstMap(payload, "rate_limit")
 	snap, ok := parseCodexRateLimitMap(rateLimit, now, "wham")
-	snap.setCodexCredits(firstMap(payload, "credits"), now)
+	credits := firstMap(payload, "credits")
+	snap.setCodexCredits(credits, now)
 	allowed, reported := readBoolFromMap(rateLimit, "allowed")
-	spendLimit, _ := readBoolFromMap(firstMap(payload, "spend_control"), "reached")
+	planLimit, _ := readBoolFromMap(rateLimit, "limit_reached")
+	overageLimit, overageKnown := readBoolFromMap(credits, "overage_limit_reached")
+	spendLimit, spendKnown := readBoolFromMap(firstMap(payload, "spend_control"), "reached")
+	// WHAM can deny the included allowance while paid requests still succeed.
+	// Only classify a denial as plan-only with explicit evidence for both caps.
+	planOnly := planLimit && (snap.PrimaryUsedPercent >= 1 || snap.SecondaryUsedPercent >= 1) && overageKnown && spendKnown
 	snap.creditPolicyAt = now
-	snap.creditsDenied = (reported && !allowed) || spendLimit
+	snap.creditsDenied = overageLimit || spendLimit || (reported && !allowed && !planOnly)
 	return snap, ok
 }
 

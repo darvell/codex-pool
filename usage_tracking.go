@@ -65,8 +65,13 @@ func (h *proxyHandler) pollUpstreamUsage() {
 		accType := a.Type
 		rateLimitUntil := a.RateLimitUntil
 		resetCreditsRetrievedAt := a.ResetCreditsRetrievedAt
-		creditsDue := accType == AccountTypeCodex && now.Sub(a.Usage.creditsAt) >= resetCreditPollInterval &&
-			(a.Usage.creditsSet || accountUsageExhaustedLocked(a))
+		// Busy seats can get a fresh balance every turn without a spend policy.
+		creditsDue := false
+		if accType == AccountTypeCodex {
+			exhausted := accountUsageExhaustedLocked(a)
+			creditsDue = (exhausted || a.Usage.creditsSet) && now.Sub(a.Usage.creditsAt) >= resetCreditPollInterval ||
+				exhausted && now.Sub(a.Usage.creditPolicyAt) >= resetCreditPollInterval
+		}
 		a.mu.Unlock()
 
 		// Dead OAuth accounts stay retired until their credential file is replaced.
