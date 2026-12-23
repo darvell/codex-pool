@@ -355,25 +355,22 @@ func (p *CodexProvider) ParseUsageHeaders(acc *Account, headers http.Header) {
 	}
 	primary := codexUsageWindowFromHeaders(headers, "Primary")
 	secondary := codexUsageWindowFromHeaders(headers, "Secondary")
-	snap, ok := normalizeCodexUsageWindows(primary, secondary, time.Now(), "headers")
-	if !ok {
+	now := time.Now()
+	snap, windows := normalizeCodexUsageWindows(primary, secondary, now, "headers")
+	has := headers.Get("X-Codex-Credits-Has-Credits")
+	unlimited := headers.Get("X-Codex-Credits-Unlimited")
+	balance := headers.Get("X-Codex-Credits-Balance")
+	if !windows && has == "" && unlimited == "" && balance == "" {
 		return
 	}
-
-	if headers.Get("X-Codex-Credits-Has-Credits") != "" ||
-		headers.Get("X-Codex-Credits-Unlimited") != "" ||
-		headers.Get("X-Codex-Credits-Balance") != "" {
-		snap.creditsSet = true
-		snap.HasCredits = strings.EqualFold(headers.Get("X-Codex-Credits-Has-Credits"), "true")
-		snap.CreditsUnlimited = strings.EqualFold(headers.Get("X-Codex-Credits-Unlimited"), "true")
-		if balance := headers.Get("X-Codex-Credits-Balance"); balance != "" {
-			snap.CreditsBalance, _ = strconv.ParseFloat(balance, 64)
-		}
-	}
-
 	acc.mu.Lock()
-	acc.Usage = mergeUsage(acc.Usage, snap)
-	acc.mu.Unlock()
+	defer acc.mu.Unlock()
+	if windows {
+		acc.Usage = mergeUsage(acc.Usage, snap)
+	}
+	if has != "" || unlimited != "" || balance != "" {
+		acc.Usage.setCodexCredits(map[string]any{"has_credits": has, "unlimited": unlimited, "balance": balance}, now)
+	}
 }
 
 func codexUsageWindowFromHeaders(headers http.Header, slot string) *codexUsageWindow {

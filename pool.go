@@ -120,22 +120,24 @@ type RateLimitResetCredit struct {
 }
 
 type accountUsageSnapshot struct {
-	Type           AccountType
-	Dead           bool
-	Disabled       bool
-	RateLimitUntil time.Time
-	Usage          UsageSnapshot
+	Type     AccountType
+	Dead     bool
+	Disabled bool
+	Usage    UsageSnapshot
 }
 
 func snapshotAccountUsage(a *Account) accountUsageSnapshot {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return snapshotAccountUsageLocked(a)
+}
+
+func snapshotAccountUsageLocked(a *Account) accountUsageSnapshot {
 	return accountUsageSnapshot{
-		Type:           a.Type,
-		Dead:           a.Dead,
-		Disabled:       a.Disabled,
-		RateLimitUntil: a.RateLimitUntil,
-		Usage:          a.Usage,
+		Type:     a.Type,
+		Dead:     a.Dead,
+		Disabled: a.Disabled,
+		Usage:    a.Usage,
 	}
 }
 
@@ -186,7 +188,8 @@ type UsageSnapshot struct {
 	claudeFiveHour, claudeSevenDay *claudeMeter
 	primarySet                     bool
 	secondarySet                   bool
-	creditsSet                     bool
+	creditsSet, creditsDenied      bool
+	creditsAt, creditPolicyAt      time.Time
 }
 
 // RequestUsage captures per-request token consumption parsed from SSE events.
@@ -692,6 +695,14 @@ const codexPlanProMax = "promax"
 // or 5 Lites. Respect the tighter window, and spend remaining weekly capacity
 // faster as reset approaches, without a last-minute spike or daily handoff.
 func codexCapacityLocked(a *Account, now time.Time) float64 {
+	// One baseline share per credit-backed seat. Plan size and proximity
+	// to the weekly reset say nothing about the value of a credit.
+	if accountUsageExhaustedLocked(a) {
+		if !codexCreditsAvailableLocked(a, now) {
+			return 0
+		}
+		return 1 / (1 + math.Max(0, a.Penalty))
+	}
 	units := 1.0
 	switch normalizeCodexPlanType(a.PlanType) {
 	case codexPlanProMax:
@@ -809,10 +820,10 @@ func (p *poolState) candidateByID(id string, accountType AccountType, requiredPl
 	if p.chatGPTReservedLocked(a) || a.Dead || a.Disabled || (accountType != "" && a.Type != accountType) || !planMatchesRequired(a.PlanType, requiredPlan) || !accountAllowsClientIPLocked(a, clientIP) {
 		return nil
 	}
-	if a.recoveryLocked().retryAt.After(now) || (!a.ExpiresAt.IsZero() && a.ExpiresAt.Before(now)) {
+	if accountCoolingDownLocked(a, now) || (!a.ExpiresAt.IsZero() && a.ExpiresAt.Before(now)) {
 		return nil
 	}
-	if primaryUsageBlocksRoutingLocked(a, accountPrimaryUsageLocked(a)) || accountSecondaryUsageLocked(a) >= secondaryHardExcludeThreshold {
+	if accountUsageBlocksRoutingLocked(a, now) {
 		return nil
 	}
 	return a
@@ -846,9 +857,7 @@ func (p *poolState) candidateWithCyberAccess(exclude map[string]bool, accountTyp
 		// using it. Skipping expired accounts here would leak
 		// cyber_policy errors to the client when the only cyber
 		// account happens to have just expired.
-		primaryUsed := accountPrimaryUsageLocked(a)
-		secondaryUsed := accountSecondaryUsageLocked(a)
-		if primaryUsageBlocksRoutingLocked(a, primaryUsed) || secondaryUsed >= secondaryHardExcludeThreshold {
+		if accountUsageBlocksRoutingLocked(a, now) {
 			a.mu.Unlock()
 			continue
 		}
@@ -1026,24 +1035,10 @@ func (p *poolState) candidateAttempt(conversationID string, exclude map[string]b
 						log.Printf("unpinning conversation %s from overloaded account %s", conversationID, id)
 					}
 				}
-				// Unpin at 95% secondary (raised from 90% for better stickiness)
-				secondaryUsed := accountSecondaryUsageLocked(a)
-				if ok && secondaryUsed >= secondaryHardExcludeThreshold {
+				if ok && accountUsageBlocksRoutingLocked(a, now) {
 					ok = false
 					if p.debug {
-						log.Printf("unpinning conversation %s from exhausted account %s (%.0f%% secondary >= %.0f%%)",
-							conversationID, id, secondaryUsed*100, secondaryHardExcludeThreshold*100)
-					}
-				}
-				// Also unpin if primary usage is at/above 95% (hard limit).
-				// Grok monthly spend is display-only (see
-				// primaryUsageBlocksRoutingLocked) and never unpins.
-				primaryUsed := accountPrimaryUsageLocked(a)
-				if ok && primaryUsageBlocksRoutingLocked(a, primaryUsed) {
-					ok = false
-					if p.debug {
-						log.Printf("unpinning conversation %s from account %s (%.0f%% primary >= %.0f%%)",
-							conversationID, id, primaryUsed*100, primaryHardExcludeThreshold*100)
+						log.Printf("unpinning conversation %s from exhausted account %s", conversationID, id)
 					}
 				}
 				// Also unpin if token is expired - don't wait for a failed request
@@ -1119,25 +1114,14 @@ func (p *poolState) candidateAttempt(conversationID string, exclude map[string]b
 			}
 			continue
 		}
-		// Hard exclusion: >=95% primary usage (Grok monthly spend is
-		// display-only and exempt via primaryUsageBlocksRoutingLocked).
-		primaryUsed := accountPrimaryUsageLocked(a)
-		if primaryUsageBlocksRoutingLocked(a, primaryUsed) {
+		if accountUsageBlocksRoutingLocked(a, now) {
 			a.mu.Unlock()
 			if p.debug {
-				log.Printf("excluding account %s: primary usage %.1f%% >= %.0f%%", a.ID, primaryUsed*100, primaryHardExcludeThreshold*100)
+				log.Printf("excluding account %s: usage exhausted", a.ID)
 			}
 			continue
 		}
-		// Hard exclusion: >=99% secondary usage
 		secondaryUsed := accountSecondaryUsageLocked(a)
-		if secondaryUsed >= secondaryHardExcludeThreshold {
-			a.mu.Unlock()
-			if p.debug {
-				log.Printf("excluding account %s: secondary usage %.1f%% >= %.0f%%", a.ID, secondaryUsed*100, secondaryHardExcludeThreshold*100)
-			}
-			continue
-		}
 		tier := accountTier(a.Type, a.PlanType)
 		health := healthFactorLocked(a, now)
 		var route *codexRouting
@@ -1446,8 +1430,6 @@ type scoreBreakdown struct {
 	PenaltyApplied     float64
 	ClampedToFloor     bool
 	RecentUseBonus     float64
-	CreditBonus        float64
-	HeadroomPreCredit  float64
 }
 
 func scoreAccountBreakdownLocked(a *Account, now time.Time) scoreBreakdown {
@@ -1580,13 +1562,7 @@ func scoreAccountBreakdownLocked(a *Account, now time.Time) scoreBreakdown {
 		headroom += out.RecentUseBonus
 	}
 
-	out.CreditBonus = 1.0
-	if a.Usage.CreditsUnlimited || a.Usage.HasCredits {
-		out.CreditBonus = 1.1
-	}
-
-	out.HeadroomPreCredit = headroom
-	out.Score = headroom * out.CreditBonus
+	out.Score = headroom
 	return out
 }
 
@@ -1614,6 +1590,9 @@ func scoreTooltipFromBreakdownLocked(a *Account, now time.Time, breakdown scoreB
 			lines = append(lines, "New chats: fallback only during recovery")
 		default:
 			lines = append(lines, fmt.Sprintf("New chat weight: %.3f (relative to eligible peers)", codexWeightLocked(a, now, r, healthFactorLocked(a, now))))
+		}
+		if accountUsageExhaustedLocked(a) && codexCreditsAvailableLocked(a, now) {
+			lines = append(lines, "Extra usage credits: one baseline share before load and health adjustments; no weekly reset boost.")
 		}
 		lines = append(lines, fmt.Sprintf("Tie-break score: %.2f", breakdown.Score))
 	} else {
@@ -1652,15 +1631,11 @@ func scoreTooltipFromBreakdownLocked(a *Account, now time.Time, breakdown scoreB
 	if breakdown.RecentUseBonus > 0 {
 		lines = append(lines, fmt.Sprintf("Recent-use bonus: +%.2f", breakdown.RecentUseBonus))
 	}
-	if breakdown.CreditBonus > 1.0 {
-		lines = append(lines, fmt.Sprintf("Credits multiplier: x%.2f", breakdown.CreditBonus))
-	}
 
 	if accountCoolingDownLocked(a, now) {
 		lines = append(lines, "Cooldown is separate from score; this account is currently cooling down.")
 	}
 
-	lines = append(lines, fmt.Sprintf("Pre-credit headroom: %.2f", breakdown.HeadroomPreCredit))
 	return strings.Join(lines, "\n")
 }
 
@@ -1995,17 +1970,10 @@ func mergeUsage(prev, next UsageSnapshot) UsageSnapshot {
 			res.SecondaryResetAt = prev.SecondaryResetAt
 		}
 	}
-	if !res.creditsSet {
-		if res.CreditsBalance == 0 && prev.CreditsBalance > 0 {
-			res.CreditsBalance = prev.CreditsBalance
-		}
-		res.HasCredits = res.HasCredits || prev.HasCredits
-		res.CreditsUnlimited = res.CreditsUnlimited || prev.CreditsUnlimited
-	}
+	res.mergeNewerCodexCredits(&prev)
 
 	res.primarySet = res.primarySet || prev.primarySet
 	res.secondarySet = res.secondarySet || prev.secondarySet
-	res.creditsSet = res.creditsSet || prev.creditsSet
 	if res.RetrievedAt.IsZero() || (!prev.RetrievedAt.IsZero() && prev.RetrievedAt.After(res.RetrievedAt)) {
 		res.RetrievedAt = prev.RetrievedAt
 	}
@@ -2253,7 +2221,10 @@ func (p *poolState) getPoolUtilization() []PoolUtilization {
 	}
 
 	for _, a := range p.accounts {
-		account := snapshotAccountUsage(a)
+		a.mu.Lock()
+		account := snapshotAccountUsageLocked(a)
+		available := accountAvailableForRoutingLocked(a, now) && !p.chatGPTReservedLocked(a)
+		a.mu.Unlock()
 		if account.Dead || account.Disabled {
 			continue
 		}
@@ -2273,8 +2244,7 @@ func (p *poolState) getPoolUtilization() []PoolUtilization {
 			usedS = account.Usage.SecondaryUsed
 		}
 
-		if (account.RateLimitUntil.IsZero() || !account.RateLimitUntil.After(now)) &&
-			usedP < primaryHardExcludeThreshold && usedS < secondaryHardExcludeThreshold {
+		if available {
 			pa.available++
 		}
 

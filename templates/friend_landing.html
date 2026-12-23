@@ -2945,6 +2945,8 @@ irm "${publicUrl}/setup/pi/${downloadToken}?shell=powershell" | iex`;
                     const scoreTooltip = escapeAttr(acc.score_tooltip || 'No score details available');
                     const rowStyle = acc.is_primary ? 'background: rgba(212, 175, 55, 0.05);' : '';
                     const primaryBadge = acc.is_primary ? ' <span style="color: var(--gold-bright); font-size: 0.6rem;">★</span>' : '';
+                    const creditLabel = acc.credits_unlimited ? 'Unlimited' : acc.credits_balance < 0.01 ? '&lt;0.01' : Number(acc.credits_balance).toLocaleString('en-US', {maximumFractionDigits: 2});
+                    const extraUsage = acc.credits_available ? `<br><small style="color:var(--text-muted)">${creditLabel} credits${acc.credit_backed ? ' · credit-backed' : ''}</small>` : '';
                     const resetCount = acc.reset_credits_available || 0;
                     const resetExpirations = acc.reset_credit_expirations || [];
                     const resetRows = resetExpirations.length > 0
@@ -2977,7 +2979,7 @@ irm "${publicUrl}/setup/pi/${downloadToken}?shell=powershell" | iex`;
                         <td title="${scoreTooltip}" style="${scoreCellStyle(scoreColor, acc.is_primary)}">${scoreDisplay}</td>
                         <td style="text-align: center;">${resetBadge}</td>
                         <td style="text-align: right; font-family: monospace; color: ${priColor};">${primaryUsage}${pri5hrReset ? ` <span style="color: var(--text-muted); font-size: 0.7rem;">${pri5hrReset}</span>` : ''}</td>
-                        <td style="text-align: right; font-family: monospace; color: ${weekColor};">${weeklyUsage}${weekReset ? ` <span style="color: var(--text-muted); font-size: 0.7rem;">${weekReset}</span>` : ''}</td>
+                        <td style="text-align: right; font-family: monospace; color: ${weekColor};">${weeklyUsage}${weekReset ? ` <span style="color: var(--text-muted); font-size: 0.7rem;">${weekReset}</span>` : ''}${extraUsage}</td>
                         <td style="text-align: right; font-family: monospace; color: var(--gold-dim);">${tokens}</td>
                         <td title="${escapeAttr(subscriptionSpendTitle(acc))}" style="text-align: right; font-family: monospace; color: #888; font-size: 0.8rem;">${formatCost(acc.subscription_spend || 0)}</td>
                         <td style="text-align: right; font-family: monospace; color: var(--success-green); font-size: 0.8rem;">${formatCost(acc.api_cost_estimate)}</td>

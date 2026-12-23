@@ -1248,7 +1248,14 @@ func (s *codexRelayState) recordCompletedUsage(data []byte, turn *codexRelayTurn
 	}
 
 	var event map[string]any
-	if err := json.Unmarshal(data, &event); err != nil || (event["type"] != "response.completed" && event["type"] != "response.done") {
+	if err := json.Unmarshal(data, &event); err != nil {
+		return
+	}
+	if event["type"] == "codex.rate_limits" {
+		s.activeAccount.observeCodexRateLimits(event)
+		return
+	}
+	if event["type"] != "response.completed" && event["type"] != "response.done" {
 		return
 	}
 

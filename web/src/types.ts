@@ -204,6 +204,11 @@ export interface AccountStats {
   api_cost_estimate: number;
   api_cost_last_30d: number;
   roi: number;
+  credits_balance?: number;
+  credits_unlimited?: boolean;
+  credits_as_of?: string;
+  credits_available?: boolean;
+  credit_backed?: boolean;
   reset_credits_available?: number;
   reset_credit_expirations?: string[];
   reset_credits_known?: boolean;

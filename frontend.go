@@ -551,6 +551,10 @@ type AccountStats struct {
 	CacheHitRate              float64              `json:"cache_hit_rate_pct"`
 	CreditsBalance            float64              `json:"credits_balance,omitempty"`
 	HasCredits                bool                 `json:"has_credits"`
+	CreditsUnlimited          bool                 `json:"credits_unlimited,omitempty"`
+	CreditsAsOf               string               `json:"credits_as_of,omitempty"`
+	CreditsAvailable          bool                 `json:"credits_available,omitempty"`
+	CreditBacked              bool                 `json:"credit_backed,omitempty"`
 	Score                     float64              `json:"score"`
 	ScoreTooltip              string               `json:"score_tooltip,omitempty"`
 	IsPrimary                 bool                 `json:"is_primary"` // highest score for this provider type
@@ -730,11 +734,17 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 			CacheHitRate:             cacheHitRate,
 			HasCredits:               acc.Usage.HasCredits,
 			CreditsBalance:           acc.Usage.CreditsBalance,
+			CreditsUnlimited:         acc.Usage.CreditsUnlimited,
+			CreditsAvailable:         codexCreditsAvailableLocked(acc, stats.GeneratedAt),
 			Score:                    score,
 			ScoreTooltip:             scoreTooltip,
 			ResetCreditsAvailable:    acc.ResetCreditsAvailable,
 			ResetCreditsKnown:        !acc.ResetCreditsRetrievedAt.IsZero(),
 		}
+		if acc.Usage.creditsSet {
+			as.CreditsAsOf = acc.Usage.creditsAt.UTC().Format(time.RFC3339)
+		}
+		as.CreditBacked = as.CreditsAvailable && (status == "healthy" || status == "degraded") && accountUsageExhaustedLocked(acc)
 		if showNames {
 			as.Alias = acc.ID
 		}

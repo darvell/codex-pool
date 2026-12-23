@@ -8,7 +8,7 @@ import { AccountTimeline } from "./AccountTimeline";
 import { ProviderUsage } from "./ProviderUsage";
 import { QuotaReview } from "./QuotaReview";
 import { Insights } from "./InsightReport";
-import { PROVIDERS, accountNote, canRoute, duration, formatReset, groupTraffic, needsAttention, needsRoutingAttention, providerDisplay, runway, stateName } from "./runway";
+import { PROVIDERS, accountNote, canRoute, duration, formatReset, groupTraffic, needsAttention, needsRoutingAttention, providerDisplay, runway, stateName, usageCredits } from "./runway";
 export { providerDisplay } from "./runway";
 import { AccountContribution } from "./AccountContribution";
 import { apiStyle, recipe, languages, type Language } from "./recipes";
@@ -1811,7 +1811,12 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
                   <b>{email ? <>{email.slice(0, domainStart)}<wbr />{email.slice(domainStart)}</> : nameOf(account)}</b>
                   <small>{provider.label} · {account.plan_type || "No plan"}{email && ` · ${nameOf(account)}`}</small>
                 </span>
-                <span className="route-note"><b className={`health ${account.status}`}>{stateName[account.status]}</b>{account.astra_flag && <strong className="astra-flag">Flagged · Astra &amp; Sol</strong>}{needsRoutingAttention(account) && <small>{accountNote(account)}</small>}</span>
+                <span className="route-note">
+                  <b className={`health ${account.status}`}>{account.credit_backed && account.status === "healthy" ? "Credit-backed" : stateName[account.status]}</b>
+                  {account.astra_flag && <strong className="astra-flag">Flagged · Astra &amp; Sol</strong>}
+                  {needsRoutingAttention(account) && <small>{accountNote(account)}</small>}
+                  {account.credits_available && <small>{usageCredits(account)} credits</small>}
+                </span>
                 <span className="account-windows" data-label="Quota used · resets in"><AccountWindows account={account} compact /></span>
                 <span data-label="In flight">{account.inflight ?? "—"}</span>
                 <span data-label="Cache hit">{account.total_input_tokens || account.total_cached_tokens ? `${account.cache_hit_rate_pct.toFixed(0)}%` : "—"}</span>
@@ -1873,6 +1878,15 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
                   <AccountWindows account={selectedAccount} />
                 </div>
                 {selectedAccount.secondary_window_available && <AccountPace account={selectedAccount} />}
+                {selectedAccount.type === "codex" && (
+                  <section className="inspector-reset-credits" aria-label="Extra usage credits">
+                    <header><span>Extra usage credits</span><strong>{usageCredits(selectedAccount)}</strong></header>
+                    <div>{selectedAccount.credit_backed ? "Routing continues past the plan cutoff. Codex uses included usage first."
+                      : selectedAccount.credits_available ? "Available after included usage runs out."
+                      : "No confirmed credits for routing."}</div>
+                    {selectedAccount.credits_as_of && <small>Balance as of {new Date(selectedAccount.credits_as_of).toLocaleString()}</small>}
+                  </section>
+                )}
                 {selectedAccount.type === "codex" && (
                   <section className="inspector-reset-credits" aria-label="Banked usage resets">
                     <header><span>Banked usage resets</span><strong>{selectedAccount.reset_credits_known ? selectedAccount.reset_credits_available ?? 0 : "—"}</strong></header>

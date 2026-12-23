@@ -35,7 +35,7 @@ export function formatReset(minutes: number) {
 export const canRoute = (a: AccountStats) => a.status === "healthy" || a.status === "degraded";
 export const needsRoutingAttention = (a: AccountStats) =>
   !["disabled", "reserved"].includes(a.status) &&
-  (a.status !== "healthy" || (a.secondary_window_available && a.secondary_window_used_pct >= 80));
+  (a.status !== "healthy" || (!a.credits_available && a.secondary_window_available && a.secondary_window_used_pct >= 80));
 export const needsAttention = (a: AccountStats) => needsRoutingAttention(a) || (!!a.astra_flag && canRoute(a));
 export const stateName = {
   healthy: "Ready",
@@ -47,7 +47,17 @@ export const stateName = {
   cooldown: "Waiting",
   frozen: "Frozen",
 };
+export function usageCredits(a: AccountStats) {
+  if (a.credits_unlimited) return "Unlimited";
+  if (!a.credits_as_of) return "Not reported";
+  const balance = a.credits_balance ?? 0;
+  return balance > 0 && balance < 0.01 ? "<0.01" : balance.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
 export function accountNote(a: AccountStats) {
+  if (a.status === "healthy" && a.credits_available) {
+    return `${a.credit_backed ? "Credit-backed · " : ""}${usageCredits(a)} credits`;
+  }
   switch (a.status) {
     case "frozen":
       return a.frozen_until
@@ -64,6 +74,7 @@ export function accountNote(a: AccountStats) {
     case "degraded":
       return "Recent errors or overloads";
     case "cooldown": {
+      if (a.credits_available) return "Waiting for provider recovery";
       const reset =
         a.secondary_window_used_pct >= 99
           ? a.secondary_reset_minutes
@@ -103,15 +114,18 @@ export function groupTraffic(stats: PoolStats) {
   return {groups, hourly};
 }
 
-// New work stops at the router's secondaryHardExcludeThreshold, before literal depletion.
+// A plan percentage cannot predict when the extra balance runs out.
 export function runway(account: AccountStats) {
   const used = account.secondary_window_available ? account.secondary_window_used_pct : null;
   const reset = used !== null && account.secondary_reset_minutes > 0 ? account.secondary_reset_minutes : null;
+  if (account.credits_available && canRoute(account)) {
+    return {account, used, reset, limit: null, stage: "credits", estimate: null};
+  }
   const estimate = reset !== null && account.secondary_window_minutes > 0 && used !== null && used > 0 && canRoute(account)
     ? weeklyQuotaEstimate(account) : null;
   const projected = estimate && used !== null ? Math.max(0, (99 - used) * estimate.elapsedMinutes / used) : null;
   const limit = projected !== null && reset !== null && Math.ceil(projected) < reset ? Math.ceil(projected) : null;
-  const exhausted = account.status === "cooldown" && used !== null && used >= 99;
+  const exhausted = account.status === "cooldown" && !account.credits_available && used !== null && used >= 99;
   const stage = exhausted ? "blocked" : !canRoute(account) ? "paused" : limit !== null ? "risk" : estimate ? "clear" : "unknown";
   return {account, used, reset, limit, stage, estimate};
 }

@@ -259,6 +259,8 @@ func (a *Account) completedCodexTurn(started time.Time) {
 // headers alone are not evidence: an SSE error can arrive after a 200.
 func (a *Account) observeCodexStreamOutcome(started time.Time, obj map[string]any, data []byte, headers http.Header) {
 	switch obj["type"] {
+	case "codex.rate_limits":
+		a.observeCodexRateLimits(obj)
 	case "response.completed", "response.done":
 		a.completedCodexTurn(started)
 	case "error", "response.failed":

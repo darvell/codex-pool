@@ -75,10 +75,13 @@ func parseWhamUsage(payload map[string]any, now time.Time) (UsageSnapshot, bool)
 	}
 
 	rateLimit := firstMap(payload, "rate_limit")
-	primary := codexUsageWindowFromMap(firstMap(rateLimit, "primary_window", "primary"))
-	secondary := codexUsageWindowFromMap(firstMap(rateLimit, "secondary_window", "secondary"))
-
-	return normalizeCodexUsageWindows(primary, secondary, now, "wham")
+	snap, ok := parseCodexRateLimitMap(rateLimit, now, "wham")
+	snap.setCodexCredits(firstMap(payload, "credits"), now)
+	allowed, reported := readBoolFromMap(rateLimit, "allowed")
+	spendLimit, _ := readBoolFromMap(firstMap(payload, "spend_control"), "reached")
+	snap.creditPolicyAt = now
+	snap.creditsDenied = (reported && !allowed) || spendLimit
+	return snap, ok
 }
 
 func firstMap(m map[string]any, keys ...string) map[string]any {

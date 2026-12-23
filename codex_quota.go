@@ -126,7 +126,7 @@ func (p *poolState) codexQuotaStatus(now time.Time) (allowed, limitReached bool)
 		}
 		seen = true
 		available := accountAvailableForRoutingLocked(a, now)
-		exhausted := accountUsageExhaustedLocked(a)
+		exhausted := accountUsageBlocksRoutingLocked(a, now)
 		if !available && !exhausted && a.routing != nil {
 			a.routing.mu.Lock()
 			exhausted = a.routing.quotaUntil.After(now)
