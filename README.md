@@ -42,6 +42,10 @@ Or maybe you want to pool accounts with friends - everyone throws their accounts
 
 New conversations share eligible seats in proportion to remaining capacity. The baseline ratios are 5:2:1 for Pro Max, Pro and Pro Lite. A half-used Pro therefore has the same weight as a fresh Lite when reset schedules and health match. The tighter of the weekly and five-hour windows governs remaining capacity. The pool favors earlier weekly resets, treating the last day as one day to avoid a last-minute spike. In-flight work, recent failures, slow responses and overload recovery reduce weight. The account inspector shows relative weight, not a guaranteed fraction of tokens.
 
+At 95% five-hour or 99% weekly usage, a Codex seat normally stops taking work. If Codex reports a positive usable credit balance or unlimited credits, the seat stays eligible with one Pro Lite baseline share, adjusted for health and load but not for weekly reset timing. This is a routing weight, not a conversion from credits to plan percentage. Provider denials, spending controls and cooldowns still apply. A zero balance or 15 minutes without a credit reading removes the extra share. Banked resets keep their existing redemption rules.
+
+Providers shows the original window percentages and the separate extra usage balance. **Credit-backed** means the seat can route past the local cutoff, not that a particular request was charged to credits. The pool does not purchase credits or change reload settings.
+
 Existing chats keep their eligible seat through quota pacing changes, large requests, reconnects and account-file reloads. A seat at a hard limit, disabled or unavailable for the requested model or service tier cannot keep the turn. New independent work can move; a linked turn that cannot be safely replayed requires a client resend. A request without a stable conversation or session key cannot be matched across connections.
 
 ### Flagged Astra accounts

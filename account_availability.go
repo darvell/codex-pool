@@ -85,7 +85,7 @@ func accountAvailableForRoutingLocked(a *Account, now time.Time) bool {
 	if accountCoolingDownLocked(a, now) {
 		return false
 	}
-	return !accountUsageExhaustedLocked(a)
+	return !accountUsageBlocksRoutingLocked(a, now)
 }
 
 func syncUsageCooldown(a *Account) {

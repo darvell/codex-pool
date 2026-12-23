@@ -27,6 +27,10 @@ func (h *proxyHandler) updateUsageFromBody(a *Account, sample []byte, userID, or
 		}
 
 		if a.Type == AccountTypeCodex {
+			if obj["type"] == "codex.rate_limits" {
+				a.observeCodexRateLimits(obj)
+				continue
+			}
 			if rl, ok := obj["rate_limits"].(map[string]any); ok {
 				a.applyRateLimitsFromTokenCount(rl)
 			}

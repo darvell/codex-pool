@@ -65,6 +65,8 @@ func (h *proxyHandler) pollUpstreamUsage() {
 		accType := a.Type
 		rateLimitUntil := a.RateLimitUntil
 		resetCreditsRetrievedAt := a.ResetCreditsRetrievedAt
+		creditsDue := accType == AccountTypeCodex && now.Sub(a.Usage.creditsAt) >= resetCreditPollInterval &&
+			(a.Usage.creditsSet || accountUsageExhaustedLocked(a))
 		a.mu.Unlock()
 
 		// Dead OAuth accounts stay retired until their credential file is replaced.
@@ -243,10 +245,10 @@ func (h *proxyHandler) pollUpstreamUsage() {
 			continue
 		}
 
-		if !retrievedAt.IsZero() && now.Sub(retrievedAt) < h.cfg.usageRefresh {
+		if !creditsDue && !retrievedAt.IsZero() && now.Sub(retrievedAt) < h.cfg.usageRefresh {
 			continue
 		}
-		if err := h.fetchCodexUsage(now, a); err != nil && h.cfg.debug.Load() {
+		if err := h.fetchCodexUsage(time.Now(), a); err != nil && h.cfg.debug.Load() {
 			log.Printf("usage fetch %s failed: %v", a.ID, err)
 		}
 	}
@@ -452,13 +454,11 @@ func (h *proxyHandler) fetchCodexUsage(now time.Time, a *Account) error {
 	}
 	whamSnap, ok := parseWhamUsage(payload, now)
 	if !ok {
+		// A credit-only response must not reset a previously full window.
+		a.mu.Lock()
+		a.Usage.mergeNewerCodexCredits(&whamSnap)
+		a.mu.Unlock()
 		return fmt.Errorf("usage response missing rate limit windows")
-	}
-	if credits, ok := payload["credits"].(map[string]any); ok {
-		whamSnap.creditsSet = true
-		whamSnap.HasCredits, _ = readBoolFromMap(credits, "has_credits")
-		whamSnap.CreditsUnlimited, _ = readBoolFromMap(credits, "unlimited")
-		whamSnap.CreditsBalance, _ = readFloatFromMap(credits, "balance")
 	}
 	if planType, ok := payload["plan_type"].(string); ok && planType != "" {
 		a.mu.Lock()

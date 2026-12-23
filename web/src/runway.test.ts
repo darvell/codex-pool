@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canRoute, groupTraffic, needsAttention, runway } from "./runway";
+import { accountNote, canRoute, groupTraffic, needsAttention, runway, usageCredits } from "./runway";
 import { loadConsolePrincipals } from "./api";
 import type { AccountStats, PoolStats } from "./types";
 
@@ -53,6 +53,20 @@ describe("provider demand", () => {
 });
 
 describe("secondary routing cutoff", () => {
+  it("does not predict a stop based on plan usage for credit-backed seats", () => {
+    const funded = { ...seat, credits_available: true, credits_balance: 12345.6789, credits_as_of: "2026-12-23T14:08:59Z" };
+    expect(runway(funded)).toMatchObject({stage: "credits", limit: null});
+    const full = { ...funded, credit_backed: true, secondary_window_used_pct: 100 };
+    expect(runway(full)).toMatchObject({stage: "credits", used: 100, limit: null});
+    expect(accountNote(full)).toBe("Credit-backed · 12,345.68 credits");
+    expect(needsAttention(full)).toBe(false);
+    expect(runway({...full, status: "cooldown"}).stage).toBe("paused");
+    expect(runway({...full, status: "cooldown", credits_available: false}).stage).toBe("blocked");
+    expect(usageCredits(seat)).toBe("Not reported");
+    expect(usageCredits({...funded, credits_balance: undefined})).toBe("0");
+    expect(usageCredits({...funded, credits_balance: 0.0001})).toBe("<0.01");
+    expect(usageCredits({...funded, credits_unlimited: true})).toBe("Unlimited");
+  });
   it("estimates the 99% exclusion, not literal depletion", () => {
     expect(runway(seat)).toMatchObject({stage: "risk", limit: 504, reset: 5040});
     expect(runway({...seat, secondary_window_used_pct: 20})).toMatchObject({stage: "clear", limit: null});
