@@ -75,12 +75,12 @@ func TestAuthorityMatrix(t *testing.T) {
 				}
 				handler := &proxyHandler{cfg: &config{}, passport: passport, metrics: newMetrics(), pool: newPoolState(nil, false)}
 				if test.name == "console" {
-					duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "authority.duckdb"), store.db)
+					duck, err := newTestLedger(filepath.Join(t.TempDir(), "authority.sqlite"), store.db)
 					if err != nil {
 						t.Fatal(err)
 					}
 					t.Cleanup(func() { _ = duck.Close() })
-					handler.duckAnalytics = duck
+					handler.ledger = duck
 				}
 
 				response := httptest.NewRecorder()

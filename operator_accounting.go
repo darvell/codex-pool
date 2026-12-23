@@ -33,12 +33,12 @@ type OperatorAccountingRequest struct {
 	SourceGrain          string    `json:"source_grain"`
 }
 
-func (a *DuckAnalytics) AccountingRequests(ctx context.Context, from, to time.Time, limit int, cursor *accountingCursor, principal, provider, model string) ([]OperatorAccountingRequest, string, error) {
+func (a *AnalyticsLedger) AccountingRequests(ctx context.Context, from, to time.Time, limit int, cursor *accountingCursor, principal, provider, model string) ([]OperatorAccountingRequest, string, error) {
 	where := []string{"observed_at >= ?", "observed_at < ?", "source_grain = 'request'"}
-	args := []any{from.UTC(), to.UTC()}
+	args := []any{from.UnixNano(), to.UnixNano()}
 	if cursor != nil {
 		where = append(where, "(observed_at < ? OR (observed_at = ? AND event_id < ?))")
-		args = append(args, cursor.At.UTC(), cursor.At.UTC(), cursor.ID)
+		args = append(args, cursor.At.UnixNano(), cursor.At.UnixNano(), cursor.ID)
 	}
 	if principal = strings.TrimSpace(principal); principal != "" {
 		where = append(where, "principal_id = ?")
@@ -59,6 +59,9 @@ func (a *DuckAnalytics) AccountingRequests(ctx context.Context, from, to time.Ti
  cache_creation_tokens, output_tokens, reasoning_tokens, billable_tokens,
  CAST(api_equivalent_cost_usd AS DOUBLE), pricing_version, usage_completeness, source, source_grain
  FROM usage_events WHERE ` + strings.Join(where, " AND ") + ` ORDER BY observed_at DESC, event_id DESC LIMIT ?`
+	if a.migrating.Load() {
+		return nil, "", errMigrating
+	}
 	rows, err := a.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, "", err
@@ -67,14 +70,16 @@ func (a *DuckAnalytics) AccountingRequests(ctx context.Context, from, to time.Ti
 	out := make([]OperatorAccountingRequest, 0, limit+1)
 	for rows.Next() {
 		var item OperatorAccountingRequest
+		var ts int64
 		var accountID string
-		if err := rows.Scan(&item.EventID, &item.ProxyRequestID, &item.ObservedAt, &item.PrincipalID, &item.ClientCredentialID,
+		if err := rows.Scan(&item.EventID, &item.ProxyRequestID, &ts, &item.PrincipalID, &item.ClientCredentialID,
 			&item.OriginID, &accountID, &item.AccountType, &item.PlanType, &item.ModelReported, &item.ModelNormalized,
 			&item.NormalizationVersion, &item.InputTokens, &item.CacheReadTokens, &item.CacheCreationTokens,
 			&item.OutputTokens, &item.ReasoningTokens, &item.BillableTokens, &item.APIEquivalentCostUSD,
 			&item.PricingVersion, &item.UsageCompleteness, &item.Source, &item.SourceGrain); err != nil {
 			return nil, "", err
 		}
+		item.ObservedAt = time.Unix(0, ts).UTC()
 		item.AccountPublicID = hashAccountID(accountID)
 		item.PricingProvenance = "version_only"
 		if item.PricingVersion == "" || item.PricingVersion == "legacy-unavailable" {

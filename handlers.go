@@ -30,7 +30,6 @@ func (h *proxyHandler) serveAccounts(w http.ResponseWriter, sanitized ...bool) {
 		PlanType                string      `json:"plan_type,omitempty"`
 		AccountID               string      `json:"account_id,omitempty"`
 		IDTokenChatGPTAccountID string      `json:"id_token_chatgpt_account_id,omitempty"`
-		FrozenUntil             string      `json:"frozen_until,omitempty"`
 		Disabled                bool        `json:"disabled"`
 		Dead                    bool        `json:"dead"`
 		NeedsVerification       bool        `json:"needs_verification,omitempty"`
@@ -55,10 +54,6 @@ func (h *proxyHandler) serveAccounts(w http.ResponseWriter, sanitized ...bool) {
 		planType := a.PlanType
 		accountID := a.AccountID
 		idTokID := a.IDTokenChatGPTAccountID
-		frozenUntil := ""
-		if until := a.frozenUntil(); until.After(now) {
-			frozenUntil = until.Format(time.RFC3339)
-		}
 		disabled := a.Disabled
 		dead := a.Dead
 		needsVerification := a.NeedsVerification
@@ -88,7 +83,6 @@ func (h *proxyHandler) serveAccounts(w http.ResponseWriter, sanitized ...bool) {
 			PlanType:                planType,
 			AccountID:               accountID,
 			IDTokenChatGPTAccountID: idTokID,
-			FrozenUntil:             frozenUntil,
 			Disabled:                disabled,
 			Dead:                    dead,
 			NeedsVerification:       needsVerification,
@@ -111,7 +105,7 @@ func (h *proxyHandler) serveAccounts(w http.ResponseWriter, sanitized ...bool) {
 	highestScore := make(map[AccountType]float64)
 	highestIdx := make(map[AccountType]int)
 	for i, r := range out {
-		if !r.Dead && !r.Disabled && r.FrozenUntil == "" && r.Score > highestScore[r.Type] {
+		if !r.Dead && !r.Disabled && r.Score > highestScore[r.Type] {
 			highestScore[r.Type] = r.Score
 			highestIdx[r.Type] = i
 		}

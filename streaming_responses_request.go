@@ -133,6 +133,8 @@ type responsesStreamOptions struct {
 	passthrough  bool
 	effortLimit  string
 	forceTier    string
+	tierOnly     bool
+	standardOnly bool
 }
 
 func newJSONLex(r io.Reader) *jsonLex { return &jsonLex{r: bufio.NewReaderSize(r, 64*1024)} }
@@ -466,6 +468,18 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 		}
 		seenKeys[key] = true
 		first = false
+		if (opts.tierOnly || !opts.passthrough || opts.standardOnly) && (key == "speed" || (key == "service_tier" && opts.tierOnly)) {
+			if x = lex.copyValue(io.Discard); x != nil {
+				return nil, x
+			}
+			continue
+		}
+		if opts.tierOnly {
+			if x = writeField(key, func() error { return lex.copyValue(bw) }); x != nil {
+				return nil, x
+			}
+			continue
+		}
 		// Capture only bounded routing hints, including metadata stripped from
 		// the wire. Forward large or non-string values without buffering them.
 		if !opts.passthrough && (key == "prompt_cache_key" || key == "session_id" || key == "conversation_id" || key == "conversation" || key == "metadata" || key == "meta") {
@@ -569,7 +583,13 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 				x = lex.decodeSmallValue(&reasoningRaw, contextRequestLimit)
 			}
 		case "service_tier":
-			if opts.passthrough {
+			if opts.standardOnly {
+				var tier string
+				x = lex.decodeSmallValue(&tier, 65536)
+				if x == nil {
+					x = writeField(key, func() error { v, _ := json.Marshal(poolTier(tier)); _, z := bw.Write(v); return z })
+				}
+			} else if opts.passthrough {
 				x = writeField(key, func() error { return lex.copyValue(bw) })
 			} else {
 				x = lex.decodeSmallValue(&serviceTierRaw, 64*1024)
@@ -685,7 +705,7 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 				}
 				reasoning["effort"] = updatedEffort
 			}
-			resolveCodexEffort(reasoning, res.Model, opts.effortLimit)
+			resolveCodexEffort(reasoning, opts.effortLimit)
 			encoded, marshalErr := json.Marshal(reasoningValue)
 			if marshalErr != nil {
 				return nil, marshalErr
@@ -707,6 +727,10 @@ func streamResponsesRequest(r io.Reader, maxBytes int64, opts responsesStreamOpt
 		if len(serviceTierRaw) > 0 {
 			if e = json.Unmarshal(serviceTierRaw, &res.ServiceTier); e != nil {
 				return nil, e
+			}
+			if res.ServiceTier != poolTier(res.ServiceTier) {
+				res.ServiceTier = "default"
+				serviceTierRaw, _ = json.Marshal(res.ServiceTier)
 			}
 			if e = writeField("service_tier", func() error { _, z := bw.Write(serviceTierRaw); return z }); e != nil {
 				return nil, e

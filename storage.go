@@ -143,6 +143,8 @@ type rateLimitSnapshot struct {
 }
 
 type storedRequestUsage struct {
+	RequestedTier          string      `json:"tr,omitempty"`
+	ReportedTier           string      `json:"ts,omitempty"`
 	Version                int         `json:"v"`
 	Timestamp              int64       `json:"t"`
 	AccountID              string      `json:"a,omitempty"`
@@ -190,7 +192,7 @@ func loadStoredTime(value int64) time.Time {
 func encodeRequestUsage(usage RequestUsage) ([]byte, error) {
 	return json.Marshal(storedRequestUsage{
 		Version: 1, Timestamp: storedTime(usage.Timestamp), AccountID: usage.AccountID, PlanType: usage.PlanType,
-		UserID: usage.UserID, OriginID: usage.OriginID, PromptCacheKey: usage.PromptCacheKey,
+		UserID: usage.UserID, OriginID: usage.OriginID, RequestedTier: usage.RequestedTier, ReportedTier: usage.ReportedTier, PromptCacheKey: usage.PromptCacheKey,
 		RequestID: usage.RequestID, ProxyRequestID: usage.ProxyRequestID, ClientCredentialID: usage.ClientCredentialID,
 		UsageSequence: usage.UsageSequence, AttemptNumber: usage.AttemptNumber, UsageCompleteness: usage.UsageCompleteness,
 		InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheCreationTokens: usage.CacheCreationTokens,
@@ -221,7 +223,7 @@ func decodeRequestUsage(data []byte, usage *RequestUsage) error {
 	}
 	*usage = RequestUsage{
 		Timestamp: loadStoredTime(stored.Timestamp), AccountID: stored.AccountID, PlanType: stored.PlanType,
-		UserID: stored.UserID, OriginID: stored.OriginID, PromptCacheKey: stored.PromptCacheKey,
+		UserID: stored.UserID, OriginID: stored.OriginID, RequestedTier: stored.RequestedTier, ReportedTier: stored.ReportedTier, PromptCacheKey: stored.PromptCacheKey,
 		RequestID: stored.RequestID, ProxyRequestID: stored.ProxyRequestID, ClientCredentialID: stored.ClientCredentialID,
 		UsageSequence: stored.UsageSequence, AttemptNumber: stored.AttemptNumber, UsageCompleteness: stored.UsageCompleteness,
 		InputTokens: stored.InputTokens, CachedInputTokens: stored.CachedInputTokens, CacheCreationTokens: stored.CacheCreationTokens,
@@ -366,10 +368,8 @@ func (s *usageStore) recordWithCost(u RequestUsage, costUSD float64) error {
 		if err := requests.Put([]byte(key), val); err != nil {
 			return err
 		}
-		if u.UserID != "" {
-			if err := putAnalyticsOutbox(tx, analyticsFactFromUsage(u, costUSD)); err != nil {
-				return fmt.Errorf("store analytics outbox: %w", err)
-			}
+		if err := putAnalyticsOutbox(tx, analyticsFactFromUsage(u, costUSD)); err != nil {
+			return fmt.Errorf("store analytics outbox: %w", err)
 		}
 
 		// Update account aggregates

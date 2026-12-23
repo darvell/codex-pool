@@ -124,10 +124,6 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 ) codexCyberSwapResult {
 	ctx := clientReq.Context()
 
-	if opts.InitialAccount.frozen() {
-		http.Error(w, "account unavailable", http.StatusServiceUnavailable)
-		return codexCyberSwapResult{statusCode: http.StatusServiceUnavailable, finalAccount: opts.InitialAccount}
-	}
 	dialCtx, disarmDial := beginFirstByteDeadline(ctx, opts.FirstByteTimeout)
 	initialHeaders := cloneHeader(opts.InitialUpstreamHeaders)
 	scopeCodexDeviceHeaders(initialHeaders, opts.InitialAccount, opts.UserID)
@@ -309,7 +305,7 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 }
 
 type codexRelayTurn struct {
-	outcomes        codexTurnOutcomes
+	requestedTier   string
 	started         time.Time
 	request         []byte
 	model           string
@@ -765,7 +761,7 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 			}
 			s.failTurn(turn, reason+"_unavailable")
 			if reason == "astra_audio" {
-				return astraUnavailableFrame(), nil
+				return seatModelUnavailableFrame(), nil
 			}
 			return data, nil
 		}
@@ -778,7 +774,6 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 			turn = s.turns[0]
 		}
 		if turn != nil {
-			turn.outcomes.shed(s.activeAccount, turn.conversationID, turn.attempt, data)
 			count := s.recordOverload(s.activeAccount)
 			if !turn.outputStarted && len(s.turns) == 1 && turn.overloadRetries < maxOverloadRetries {
 				turn.overloadRetries++
@@ -865,14 +860,13 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	} else {
 		data = applyModelAliasToJSONFrame(s.h, s.opts.ReqID, data)
 	}
+	var tierOverride string
 	if s.h != nil {
-		if tier := s.h.serviceTierOverride.modelFor(s.opts.ClientIP); tier != "" {
-			var err error
-			data, err = forceServiceTier(data, tier)
-			if err != nil {
-				return nil, err
-			}
-		}
+		tierOverride = s.h.serviceTierOverride.modelFor(s.opts.ClientIP)
+	}
+	data, err := standardFrame(data, tierOverride)
+	if err != nil {
+		return nil, err
 	}
 	data, override, err := s.prepareAstraEffort(data)
 	if err != nil {
@@ -908,7 +902,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	model = extractCodexWebSocketRequestedModel(data)
 	if model == "" {
 		model = s.activeModel
-		if isAstra63(model) {
+		if isGatedCodexModel(model) {
 			data, err = redirectWSModel(data, model)
 			if err != nil {
 				return nil, err
@@ -929,11 +923,12 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 	}
 	s.turns = append(s.turns, turn)
 	tier := serviceTierFromJSON(data)
+	turn.requestedTier = accountingTier(tier)
 	var current *Account
 	unavailable, unsupported := false, false
 	if s.h != nil && s.h.pool != nil && s.activeAccount != nil {
 		current = s.h.pool.currentCodexSeat(s.activeAccount)
-		unavailable = current == nil || current.blocksAstra(model) || !s.h.pool.codexTurnEligible(current, s.opts.RequiredPlan, s.opts.ClientIP, false)
+		unavailable = current == nil || current.blocksCodexModel(model) || !s.h.pool.codexTurnEligible(current, s.opts.RequiredPlan, s.opts.ClientIP, false)
 		unsupported = !unavailable && !s.h.pool.codexSupportsTurn(current, model, tier)
 		// The handshake may not carry any ID. Honor an established owner
 		// before forwarding an independent first frame, never mid-chain.
@@ -1059,7 +1054,6 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 				if s.h != nil && s.h.pool != nil {
 					s.h.pool.commitPin(turn.conversationID, turn.account, turn.started)
 				}
-				turn.outcomes.record(turn.account, turn.conversationID, freezeTurnID(turn.attempt), false)
 				turn.account.completedCodexTurn(turn.sentAt)
 				if turn.responseID != "" && turn.astraEffort.selected != "" {
 					if s.astraOverrides == nil {
@@ -1206,8 +1200,8 @@ func (s *codexRelayState) historyFor(conversationID string) []json.RawMessage {
 	return s.history[key]
 }
 
-func astraUnavailableFrame() []byte {
-	return []byte(`{"type":"error","status":503,"error":{"type":"server_error","code":"model_unavailable","message":"No verified GPT-6.3 Astra account is available."}}`)
+func seatModelUnavailableFrame() []byte {
+	return []byte(`{"type":"error","status":503,"error":{"type":"server_error","code":"model_unavailable","message":"No eligible account is available for the requested model."}}`)
 }
 
 // surfaceRelayErr writes the client-visible frame for a terminal relay
@@ -1219,8 +1213,8 @@ func (s *codexRelayState) surfaceRelayErr(err error) (int, bool) {
 	case errors.Is(err, errUpstreamFirstByteTimeout):
 		s.writeClientFrame(upstreamFirstByteTimeoutFrame())
 		return 101, true
-	case errors.Is(err, errAstraFlagged):
-		s.writeClientFrame(astraUnavailableFrame())
+	case errors.Is(err, errSeatModelBlocked):
+		s.writeClientFrame(seatModelUnavailableFrame())
 		return 101, true
 	case errors.Is(err, errPreviousResponseUnreplayable):
 		return 101, true
@@ -1279,6 +1273,7 @@ func (s *codexRelayState) recordCompletedUsage(data []byte, turn *codexRelayTurn
 	account := s.activeAccount
 	if turn != nil {
 		account = turn.account
+		ru.RequestedTier = turn.requestedTier
 	}
 	ru.AccountID = account.ID
 	ru.AccountType = account.Type
@@ -1329,7 +1324,7 @@ func applyEffortCapToJSONFrame(h *proxyHandler, reqID, userID, clientIP string, 
 	if !changed {
 		return data
 	}
-	if shouldLogEffortCap(previous, limit) {
+	if previous != "auto" {
 		log.Printf("[%s] ws effort cap: %s -> %s (user=%s ip=%s)", reqID, previous, limit, userID, clientIP)
 	}
 	return capped
@@ -1421,7 +1416,7 @@ func (s *codexRelayState) recordOverload(account *Account) int {
 // The caller holds turnMu.
 func (s *codexRelayState) overloadAction(pending *overloadPendingErr) overloadAction {
 	hint, _ := overloadRetryHint(nil, pending.frame)
-	if s.activeAccount.frozen() || pending.count > 1 || s.activeAccount.recoveringOverload() || hint > maxOverloadRetryDelay {
+	if pending.count > 1 || s.activeAccount.recoveringOverload() || hint > maxOverloadRetryDelay {
 		return overloadMove
 	}
 	context := overloadContextWebsocket
@@ -1566,7 +1561,7 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 			s.turnMu.Unlock()
 			return s.replaceTurnUpstream(cand, turn, "overload")
 		}
-		if s.activeAccount.frozen() || s.activeAccount.upstreamWait() > maxOverloadRetryDelay {
+		if s.activeAccount.upstreamWait() > maxOverloadRetryDelay {
 			s.turnMu.Unlock()
 			return errors.New("upstream overload wait still active")
 		}
@@ -1610,15 +1605,11 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 	turn.responseID = ""
 	turn.restartHealthClock()
 	active := s.activeAccount
-	if active.blocksAstra(turn.model) {
-		s.turnMu.Unlock()
-		return errAstraFlagged
-	}
-	if active.frozen() {
-		s.turnMu.Unlock()
-		return errCodexFrozen
-	}
 	replay := scopeCodexDeviceBody(append([]byte(nil), turn.request...), active, s.opts.UserID)
+	if active.blocksCodexModel(turn.model) {
+		s.turnMu.Unlock()
+		return errSeatModelBlocked
+	}
 	writeErr := s.upstreamConn.Write(s.ctx, websocket.MessageText, replay)
 	s.turnMu.Unlock()
 	if writeErr == nil {
@@ -1720,13 +1711,9 @@ func (s *codexRelayState) replaceTurnUpstream(cand *Account, turn *codexRelayTur
 		}
 	}
 	replay = scopeCodexDeviceBody(replay, cand, s.opts.UserID)
-	if cand.blocksAstra(turn.model) {
+	if cand.blocksCodexModel(turn.model) {
 		newConn.CloseNow()
-		return errAstraFlagged
-	}
-	if cand.frozen() {
-		newConn.CloseNow()
-		return errCodexFrozen
+		return errSeatModelBlocked
 	}
 	if err := newConn.Write(s.ctx, websocket.MessageText, replay); err != nil {
 		newConn.CloseNow()
@@ -1810,13 +1797,9 @@ func (s *codexRelayState) doSwap(cand *Account) error {
 		}
 	}
 	replay = scopeCodexDeviceBody(replay, cand, s.opts.UserID)
-	if cand.blocksAstra(turn.model) {
+	if cand.blocksCodexModel(turn.model) {
 		newConn.CloseNow()
-		return errAstraFlagged
-	}
-	if cand.frozen() {
-		newConn.CloseNow()
-		return errCodexFrozen
+		return errSeatModelBlocked
 	}
 	if err := newConn.Write(s.ctx, websocket.MessageText, replay); err != nil {
 		newConn.CloseNow()
@@ -1950,9 +1933,6 @@ func (h *proxyHandler) dialSwappedUpstream(
 	acc *Account,
 	subprotocols []string,
 ) (*websocket.Conn, *http.Response, *Account, error) {
-	if acc.frozen() {
-		return nil, nil, nil, errCodexFrozen
-	}
 	if !h.cfg.disableRefresh && h.needsRefresh(acc) {
 		if err := h.refreshAccount(ctx, acc); err != nil {
 			if h.cfg.debug.Load() {
@@ -1982,9 +1962,6 @@ func (h *proxyHandler) dialSwappedUpstream(
 	h.guardCodexTurnStateEcho(opts.UserID, opts.ConversationID, acc, tmpReq.Header)
 	scopeCodexDeviceHeaders(tmpReq.Header, acc, opts.UserID)
 
-	if acc.frozen() {
-		return nil, nil, nil, errCodexFrozen
-	}
 	dialCtx, disarm := beginFirstByteDeadline(ctx, opts.FirstByteTimeout)
 	conn, resp, _, err := dialUpstreamWebSocketWithSubprotocols(dialCtx, h.transport, opts.InitialOutURL, tmpReq.Header, subprotocols, opts.ReadLimit, opts.CompressionEnabled)
 	if disarm() || errors.Is(err, errUpstreamFirstByteTimeout) || errors.Is(context.Cause(dialCtx), errUpstreamFirstByteTimeout) {

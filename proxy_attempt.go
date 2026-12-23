@@ -325,7 +325,7 @@ func (h *proxyHandler) tryOnce(
 
 	resp, err := h.roundTripForSeat(acc, requestedModel, outReq)
 	captureCodexResponseState(acc, resp, reqID)
-	if errors.Is(err, errAstraFlagged) {
+	if errors.Is(err, errSeatModelBlocked) {
 		return nil, nil, false, err
 	}
 	if err != nil {
@@ -369,7 +369,7 @@ func (h *proxyHandler) tryOnce(
 				}
 				resp, err = h.roundTripForSeat(acc, requestedModel, outReq)
 				captureCodexResponseState(acc, resp, reqID)
-				if errors.Is(err, errAstraFlagged) {
+				if errors.Is(err, errSeatModelBlocked) {
 					return nil, nil, false, err
 				}
 				if err != nil {

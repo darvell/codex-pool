@@ -66,6 +66,11 @@ func (h *proxyHandler) proxyRequestWebSocket(
 	if tier := h.serviceTierOverride.modelFor(clientIP); tier != "" {
 		hintTier = tier
 	}
+	r.Header.Del(codexRoutingHintHeader)
+	hintTier = poolTier(hintTier)
+	if resolved, ok := h.aliases.resolve(hintModel); ok {
+		hintModel = resolved
+	}
 	if model := h.modelRedirects.modelFor(clientIP); model != "" {
 		hintModel = model
 	}
@@ -332,6 +337,7 @@ func (h *proxyHandler) proxyPassthroughWebSocket(
 		log.Printf("[%s] passthrough websocket tunnel -> %s", reqID, outURL.String())
 	}
 
+	upstreamHeaders.Del(codexRoutingHintHeader)
 	readLimit := effectiveWebSocketReadLimit(providerType, h.cfg.websocketReadLimit)
 	downstreamHeartbeatInterval := time.Duration(0)
 	if providerType == AccountTypeCodex {
@@ -358,6 +364,10 @@ func (h *proxyHandler) proxyPassthroughWebSocket(
 		relayOpts.TransformClientMessage = func(data []byte) ([]byte, error) {
 			if !isCodexResponseCreate(data) {
 				return data, nil
+			}
+			data, err := standardFrame(data, "")
+			if err != nil {
+				return nil, err
 			}
 			filtered, _, err := filterHostedMCPRequestJSON(data)
 			return filtered, err
@@ -579,14 +589,8 @@ type webSocketWriter struct {
 func (w *webSocketWriter) Write(ctx context.Context, msgType websocket.MessageType, data []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.seat != nil && !w.seat.astraVerified() && isCodexResponseCreate(data) {
-		model := extractCodexWebSocketRequestedModel(data)
-		if isAstra63(model) {
-			return errAstraFlagged
-		}
-	}
-	if w.seat.frozen() {
-		return errCodexFrozen
+	if w.seat != nil && !w.seat.astraVerified() && isCodexResponseCreate(data) && w.seat.blocksCodexModel(extractCodexWebSocketRequestedModel(data)) {
+		return errSeatModelBlocked
 	}
 	return w.conn.Write(ctx, msgType, data)
 }
@@ -594,9 +598,6 @@ func (w *webSocketWriter) Write(ctx context.Context, msgType websocket.MessageTy
 func (w *webSocketWriter) Ping(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.seat.frozen() {
-		return nil
-	}
 	return w.conn.Ping(ctx)
 }
 

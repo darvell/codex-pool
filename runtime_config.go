@@ -59,7 +59,7 @@ type config struct {
 	backupDir                  string
 	restoreManifest            string
 	compactBoltOutput          string
-	duckPath                   string
+	analyticsPath              string
 	requestTimeout             time.Duration
 	streamTimeout              time.Duration
 	streamIdleTimeout          time.Duration
@@ -272,8 +272,8 @@ func buildConfig() *config {
 	cfg.tierThreshold = getConfigFloat64("TIER_THRESHOLD", fileCfg.TierThreshold, 0.50)
 
 	flag.StringVar(&cfg.listenAddr, "listen", cfg.listenAddr, "listen address")
-	flag.StringVar(&cfg.backupDir, "backup-dir", "", "create an offline paired Bolt/DuckDB backup in this directory, then exit")
-	flag.StringVar(&cfg.restoreManifest, "restore-manifest", "", "restore Bolt/DuckDB from a paired backup manifest, then exit")
+	flag.StringVar(&cfg.backupDir, "backup-dir", "", "create an offline paired Bolt/SQLite backup in this directory, then exit")
+	flag.StringVar(&cfg.restoreManifest, "restore-manifest", "", "restore Bolt/SQLite from a paired backup manifest, then exit")
 	flag.StringVar(&cfg.compactBoltOutput, "compact-bolt-output", "", "write a compacted, optimized copy of the offline Bolt database, then exit")
 	flag.Parse()
 	return cfg

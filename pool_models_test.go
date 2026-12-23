@@ -24,6 +24,8 @@ func TestPoolModelDescriptorsCoverEveryProvider(t *testing.T) {
 		"gpt-5.6-sol[1m]":   "openai",
 		"gpt-5.6-luna[1m]":  "openai",
 		"gemini-3.7-flash":  "gemini",
+		"claude-sonnet-5-6": "anthropic",
+		"claude-opus-5-6":   "anthropic",
 		"claude-sonnet-5":   "anthropic",
 		"claude-fable-5-1":  "anthropic",
 		"claude-opus-5-5":   "anthropic",

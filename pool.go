@@ -81,7 +81,6 @@ type Account struct {
 	health                  accountHealth
 	RateLimitUntil          time.Time
 	routing                 *codexRouting
-	freeze                  *codexFreeze
 	astra                   *astraGate
 	BackoffLevel            int // exponent: cooldown = min(1s * 2^level, 30m)
 	AllowedSourceIPs        []string
@@ -194,6 +193,8 @@ type RequestUsage struct {
 	PlanType            string
 	UserID              string
 	OriginID            string
+	RequestedTier       string
+	ReportedTier        string
 	PromptCacheKey      string
 	RequestID           string
 	ProxyRequestID      string
@@ -500,7 +501,6 @@ type poolState struct {
 	accounts            []*Account
 	antigravityModels   antigravityModelRegistry
 	chatGPTReservations map[string]chatGPTReservation
-	freezes             codexFreezeRegistry
 	astraFlags          astraRegistry
 	convPin             map[string]string // conversation_id -> account ID
 	pinTimes            map[string]pinTime
@@ -876,7 +876,7 @@ func (p *poolState) candidateForModel(conversationID string, exclude map[string]
 
 func (p *poolState) candidateForModelAttempt(conversationID string, exclude map[string]bool, accountType AccountType, requiredPlan, clientIP, model string, fallback bool) *Account {
 	requiresEntitlement := p.discoveredModelRequiresEntitlement(accountType, model)
-	if !requiresEntitlement && !(accountType == AccountTypeCodex && isAstra63(model)) {
+	if !requiresEntitlement && !(accountType == AccountTypeCodex && isGatedCodexModel(model)) {
 		return p.candidateAttempt(conversationID, exclude, accountType, requiredPlan, clientIP, fallback)
 	}
 
@@ -891,7 +891,7 @@ func (p *poolState) candidateForModelAttempt(conversationID string, exclude map[
 		account.mu.Lock()
 		_, supported := accountDiscoveredModel(account, model)
 		account.mu.Unlock()
-		if (requiresEntitlement && !supported) || account.blocksAstra(model) {
+		if (requiresEntitlement && !supported) || account.blocksCodexModel(model) {
 			filtered[account.ID] = true
 		}
 	}
@@ -1602,8 +1602,6 @@ func scoreTooltipFromBreakdownLocked(a *Account, now time.Time, breakdown scoreB
 	if a.Type == AccountTypeCodex {
 		r := a.recoveryLocked()
 		switch {
-		case a.frozenUntil().After(now):
-			lines = append(lines, "Frozen for overload until "+a.frozenUntil().Format(time.RFC3339))
 		case !accountAvailableForRoutingLocked(a, now):
 			lines = append(lines, "New chats: unavailable")
 		case accountOverloadedLocked(a, now) || a.probeBusyLocked(r):
@@ -2462,8 +2460,6 @@ func (p *poolState) getPoolStats() UsagePoolStats {
 			stats.DeadCount++
 		} else if a.Disabled {
 			status = "disabled"
-		} else if a.frozen() {
-			status = "frozen"
 		} else {
 			stats.HealthyCount++
 		}
@@ -2480,7 +2476,7 @@ func (p *poolState) getPoolStats() UsagePoolStats {
 		primaryAvailable := usagePrimaryWindowAvailable(a.Usage)
 		secondaryAvailable := usageSecondaryWindowAvailable(a.Usage)
 
-		isHealthy := !a.Dead && !a.Disabled && !a.frozen()
+		isHealthy := !a.Dead && !a.Disabled
 
 		// Track min/max for healthy accounts with an actual window. An absent
 		// five-hour limit is not the same thing as a five-hour limit at 0%.

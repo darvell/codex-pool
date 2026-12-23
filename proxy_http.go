@@ -18,6 +18,18 @@ import (
 
 func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqID string) {
 	start := time.Now()
+	stripFastBeta(r.Header)
+	if !isWebSocketUpgradeRequest(r) {
+		r.Header.Del(codexRoutingHintHeader)
+	}
+	if r.Method == http.MethodPost && (isCodexResponsesPath(r.URL.Path) || codexPassthroughNeedsBodyRewrite(r.URL.Path)) {
+		switch strings.ToLower(strings.TrimSpace(strings.Join(r.Header.Values("Content-Encoding"), ","))) {
+		case "", "identity", "gzip", "zstd":
+		default:
+			responsesSpoolError(w, "", errResponsesUnsupportedEncoding)
+			return
+		}
+	}
 	authHeader := r.Header.Get("Authorization")
 
 	// codex_apps MCP and other noop paths must never require a pool token.
@@ -291,6 +303,17 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	if redirectModel != "" || forcedTier != "" || accountType == AccountTypeAdverserial || accountType == AccountTypeGrok || isMistralType(accountType) {
 		streamBody = false
 	}
+	if streamBody && r.Method == http.MethodPost && accountType == AccountTypeClaude {
+		done, err := h.standardUpload(w, r)
+		if err != nil {
+			responsesSpoolError(w, "Messages controls: ", err)
+			return
+		}
+		defer done()
+	}
+	if accountType == AccountTypeCodex && codexPassthroughNeedsBodyRewrite(r.URL.Path) {
+		streamBody = false
+	}
 	if streamBody {
 		if h.cfg.debug.Load() {
 			log.Printf("[%s] streaming request body: method=%s path=%s provider=%s content-length=%d",
@@ -418,16 +441,14 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					r.ContentLength = int64(len(bodyBytes))
 					r.Header.Del("Content-Length")
 				}
-				if shouldLogEffortCap(previous, limit) {
-					log.Printf("[%s] effort cap: %s -> %s (user=%s origin=%s model=%s)", reqID, previous, limit, userID, originID, requestedModel)
-				}
+				log.Printf("[%s] effort cap: %s -> %s (user=%s origin=%s model=%s)", reqID, previous, limit, userID, originID, requestedModel)
 			}
 		}
 	}
 
 	if forcedTier != "" && isOpenAIModel(requestedModel) {
 		var err error
-		bodyBytes, err = forceServiceTier(bodyBytes, forcedTier)
+		bodyBytes, err = forceServiceTier(bodyBytes, poolTier(forcedTier))
 		if err != nil {
 			http.Error(w, "invalid service tier request", http.StatusBadRequest)
 			return
@@ -491,6 +512,13 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		logTranslation(reqID, translateDir, h.cfg.debug.Load())
 	}
 
+	if r.Method == http.MethodPost && (accountType == AccountTypeClaude || (accountType == AccountTypeCodex && (isCodexResponsesPath(r.URL.Path) || codexPassthroughNeedsBodyRewrite(r.URL.Path)))) {
+		bodyBytes, err = standardControls(bodyBytes, accountType == AccountTypeClaude)
+		if err != nil {
+			http.Error(w, "invalid service controls", http.StatusBadRequest)
+			return
+		}
+	}
 	imageGenerationRequest := false
 	compactRequest := accountType == AccountTypeCodex && r.Method == http.MethodPost && isCompactPath(r.URL.Path)
 	if accountType == AccountTypeCodex {
@@ -618,7 +646,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	if accountType == AccountTypeCodex {
 		conversationID = codexPinKey(userID, conversationID)
 	}
-	var outcomes codexTurnOutcomes
 	var tracked *codexAttempt
 	if accountType == AccountTypeCodex && isCodexResponsesPath(r.URL.Path) {
 		tracked = h.requestTracker().begin(codexClientName(r.Header), bodyBytes, r.Header, conversationID)
@@ -663,7 +690,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	// A first shed retries on the same account or moves, as the overload
 	// policy decides. A repeat shed always moves and cools the account down.
 	retryOverload := func(acc *Account, header http.Header, body []byte) bool {
-		outcomes.shed(acc, conversationID, tracked, body)
 		hint, _ := overloadRetryHint(header, body)
 		if serverOverloadRetries >= maxOverloadRetries {
 			applyOverloadWait(acc, hint)
@@ -679,7 +705,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		}
 		firstShed := sameAccountOverloads[acc.ID] == 0
 		sameAccountOverloads[acc.ID]++
-		if !acc.frozen() && firstShed && hint <= maxOverloadRetryDelay && !acc.recoveringOverload() && h.requestTracker().decide(tracked, overloadContextHTTP) == overloadRetrySame {
+		if firstShed && hint <= maxOverloadRetryDelay && !acc.recoveringOverload() && h.requestTracker().decide(tracked, overloadContextHTTP) == overloadRetrySame {
 			delay := serverOverloadRetryDelay(header, body, 1)
 			if h.cfg.debug.Load() {
 				log.Printf("[%s] upstream overloaded on account %s; retrying same account in %s (%d/%d)", reqID, acc.ID, delay, serverOverloadRetries, maxOverloadRetries)
@@ -699,7 +725,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			}
 			return true
 		}
-		if acc.frozen() || acc.upstreamWait() > maxOverloadRetryDelay {
+		if acc.upstreamWait() > maxOverloadRetryDelay {
 			return false
 		}
 		exclude = map[string]bool{}
@@ -725,7 +751,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 	for attempt := 1; attempt <= attempts; attempt++ {
 		releaseAttempt()
 		acc := retryAccount
-		if acc.frozen() || acc.blocksAstra(requestedModel) {
+		if acc.blocksCodexModel(requestedModel) {
 			acc = nil
 		}
 		retryAccount = nil
@@ -808,7 +834,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 
 		serving = acc
 
-		if errors.Is(err, errAstraFlagged) {
+		if errors.Is(err, errSeatModelBlocked) {
 			if attempt < attempts {
 				continue
 			}
@@ -882,7 +908,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				if retryOtherSeat(attempt) {
 					continue
 				}
-				prelude.httpError(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+				prelude.httpError(w, errSeatModelBlocked.Error(), http.StatusServiceUnavailable)
 				return
 			}
 			if nativeCodex && resp.StatusCode == http.StatusBadRequest && astraPersistentRejected(requestedModel, errBody) && retryOtherSeat(attempt) {
@@ -890,7 +916,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			}
 			serverOverloaded := accountType == AccountTypeCodex && isServerOverloadedError(errBody)
 			if serverOverloaded {
-				outcomes.shed(acc, conversationID, tracked, errBody)
 				errClass = ErrorClassTransient
 			}
 
@@ -1087,7 +1112,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				if retryOtherSeat(attempt) {
 					continue
 				}
-				prelude.httpError(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+				prelude.httpError(w, errSeatModelBlocked.Error(), http.StatusServiceUnavailable)
 				return
 			}
 			if shed != nil && codexSeatQuota(shed) {
@@ -1154,13 +1179,36 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			log.Printf("[%s] response: isSSE=%v content-type=%s translateDir=%d status=%d", reqID, isSSE, respContentType, translateDir, resp.StatusCode)
 		}
 
+		recordBufferedUsage := func(obj map[string]any) {
+			ru := provider.ParseUsage(obj)
+			if ru == nil {
+				return
+			}
+			ru.AccountID, ru.AccountType, ru.UserID, ru.OriginID = acc.ID, acc.Type, userID, originID
+			if accountType == AccountTypeCodex {
+				ru.RequestedTier = accountingTier(requestedTier)
+			}
+			if ru.Model == "" {
+				ru.Model = requestedModel
+			}
+			if ru.PrimaryUsedPct == 0 {
+				ru.PrimaryUsedPct = headerPrimaryPct
+			}
+			if ru.SecondaryUsedPct == 0 {
+				ru.SecondaryUsedPct = headerSecondaryPct
+			}
+			acc.mu.Lock()
+			ru.PlanType = acc.PlanType
+			acc.mu.Unlock()
+			h.recordUsage(acc, *ru)
+		}
 		// Client wanted non-streaming but Codex requires streaming:
 		// buffer SSE events and assemble a non-streaming response.
 		if clientWantsNonStreaming && isSSE && translateDir == TranslateNone && accountType == AccountTypeCodex && strings.HasPrefix(r.URL.Path, "/v1/responses") {
 			w.Header().Del("Content-Length")
 			w.Header().Set("Content-Type", "application/json")
 
-			bufWriter := &responsesBufferingWriter{model: requestedModel}
+			bufWriter := &responsesBufferingWriter{model: requestedModel, onUsage: recordBufferedUsage}
 			inspectWriter := h.wrapBufferedSSEWithCyberDetector(bufWriter, accountType, acc, conversationID, requiredPlan, originIP, reqID, &cyberPinned)
 			inspectWriter = &hostedMCPResponseFilterWriter{w: inspectWriter}
 			if _, err := io.Copy(inspectWriter, resp.Body); err != nil {
@@ -1177,7 +1225,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			// An overload delivered inside an HTTP 200 stream has not reached the
 			// client yet, so recover exactly like a pre-stream overload.
 			if bufWriter.status == "completed" {
-				outcomes.record(acc, conversationID, freezeTurnID(tracked), false)
 				acc.completedCodexTurn(attemptStart)
 			}
 			if bufWriter.status == "failed" {
@@ -1187,7 +1234,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					if retryOtherSeat(attempt) {
 						continue
 					}
-					prelude.httpError(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+					prelude.httpError(w, errSeatModelBlocked.Error(), http.StatusServiceUnavailable)
 					return
 				}
 				if codexSeatQuota(failure) && retryQuota(acc, resp.Header, failure, attempt) {
@@ -1236,21 +1283,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				var obj map[string]any
 				if json.Unmarshal(data, &obj) == nil {
 					if accountType == AccountTypeCodex {
-						outcomes.event(acc, conversationID, tracked, obj, data)
 						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
-					if ru := provider.ParseUsage(obj); ru != nil {
-						if ru.PrimaryUsedPct == 0 && headerPrimaryPct > 0 {
-							ru.PrimaryUsedPct = headerPrimaryPct
-						}
-						if ru.SecondaryUsedPct == 0 && headerSecondaryPct > 0 {
-							ru.SecondaryUsedPct = headerSecondaryPct
-						}
-						ru.UserID = userID
-						ru.OriginID = originID
-						ru.AccountType = acc.Type
-						h.recordUsage(acc, *ru)
-					}
+					recordBufferedUsage(obj)
 				}
 			}
 
@@ -1284,7 +1319,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			w.Header().Del("Content-Length")
 			w.Header().Set("Content-Type", "application/json")
 
-			bufWriter := &responsesBufferingWriter{model: requestedModel}
+			bufWriter := &responsesBufferingWriter{model: requestedModel, onUsage: recordBufferedUsage}
 			inspectWriter := h.wrapBufferedSSEWithCyberDetector(bufWriter, accountType, acc, conversationID, requiredPlan, originIP, reqID, &cyberPinned)
 			var rawImageStream bytes.Buffer
 			if accountType == AccountTypeCodex {
@@ -1330,21 +1365,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				var obj map[string]any
 				if json.Unmarshal(data, &obj) == nil {
 					if accountType == AccountTypeCodex {
-						outcomes.event(acc, conversationID, tracked, obj, data)
 						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
-					if ru := provider.ParseUsage(obj); ru != nil {
-						if ru.PrimaryUsedPct == 0 && headerPrimaryPct > 0 {
-							ru.PrimaryUsedPct = headerPrimaryPct
-						}
-						if ru.SecondaryUsedPct == 0 && headerSecondaryPct > 0 {
-							ru.SecondaryUsedPct = headerSecondaryPct
-						}
-						ru.UserID = userID
-						ru.OriginID = originID
-						ru.AccountType = acc.Type
-						h.recordUsage(acc, *ru)
-					}
+					recordBufferedUsage(obj)
 				}
 			}
 
@@ -1390,21 +1413,9 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				var obj map[string]any
 				if json.Unmarshal(data, &obj) == nil {
 					if accountType == AccountTypeCodex {
-						outcomes.event(acc, conversationID, tracked, obj, data)
 						acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 					}
-					if ru := provider.ParseUsage(obj); ru != nil {
-						if ru.PrimaryUsedPct == 0 && headerPrimaryPct > 0 {
-							ru.PrimaryUsedPct = headerPrimaryPct
-						}
-						if ru.SecondaryUsedPct == 0 && headerSecondaryPct > 0 {
-							ru.SecondaryUsedPct = headerSecondaryPct
-						}
-						ru.UserID = userID
-						ru.OriginID = originID
-						ru.AccountType = acc.Type
-						h.recordUsage(acc, *ru)
-					}
+					recordBufferedUsage(obj)
 				}
 			}
 
@@ -1448,7 +1459,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			if sampleBuf != nil {
 				sampleBuf.Write(respBody)
 			}
-			h.updateUsageFromBody(acc, respBody, userID, originID)
+			h.updateUsageFromBody(acc, respBody, userID, originID, requestedTier)
 
 			var translated []byte
 			if resp.StatusCode >= 400 {
@@ -1554,10 +1565,12 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 						codexFailed = true
 						acc.observeAstraRejection(requestedModel, data)
 					}
-					outcomes.event(acc, conversationID, tracked, obj, data)
 					acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 				}
 				ru := provider.ParseUsage(obj)
+				if ru != nil && accountType == AccountTypeCodex {
+					ru.RequestedTier = accountingTier(requestedTier)
+				}
 				if ru == nil {
 					return
 				}
@@ -1733,7 +1746,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				log.Printf("[%s] response body sample (%d bytes): %s", reqID, len(respSample), safeText(respSample))
 			}
 			if !isSSE && len(respSample) > 0 {
-				h.updateUsageFromBody(acc, respSample, userID, originID)
+				h.updateUsageFromBody(acc, respSample, userID, originID, requestedTier)
 			}
 		}
 
@@ -1753,9 +1766,6 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 						conversationID = codexPinKey(userID, conversationID)
 					}
 				}
-			}
-			if accountType == AccountTypeCodex && !isSSE && (isCodexResponsesPath(r.URL.Path) || translateDir != TranslateNone) {
-				outcomes.record(acc, conversationID, freezeTurnID(tracked), false)
 			}
 			if conversationID != "" && !cyberPinned {
 				h.pool.commitPin(conversationID, acc, start)

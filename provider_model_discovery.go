@@ -231,9 +231,6 @@ func providerModelsURL(provider Provider) (*url.URL, bool) {
 }
 
 func fetchProviderModels(ctx context.Context, transport http.RoundTripper, provider Provider, account *Account) (providerModelSnapshot, error) {
-	if account.frozen() {
-		return providerModelSnapshot{}, errCodexFrozen
-	}
 	catalog, err := catalogFor(provider)
 	if err != nil {
 		return providerModelSnapshot{}, err
@@ -313,7 +310,7 @@ func syncProviderModels(ctx context.Context, transport http.RoundTripper, regist
 		return errors.New("missing provider model discovery dependency")
 	}
 	account.mu.Lock()
-	unavailable := account.Dead || account.Disabled || account.frozen()
+	unavailable := account.Dead || account.Disabled
 	account.mu.Unlock()
 	if unavailable {
 		return nil
@@ -371,7 +368,7 @@ func (h *proxyHandler) startProviderModelPoller() {
 	syncAll := func() {
 		for _, account := range h.pool.allAccounts() {
 			account.mu.Lock()
-			unavailable := account.Dead || account.Disabled || account.frozen()
+			unavailable := account.Dead || account.Disabled
 			account.mu.Unlock()
 			if unavailable {
 				continue
@@ -426,7 +423,7 @@ func discoveredModelsForPool(pool *poolState) []poolModelDescriptor {
 				entry = &aggregate{model: model, sourceID: id, provider: account.Type}
 				aggregates[key] = entry
 			}
-			if account.Type == AccountTypeCodex && isAstra63(id) {
+			if account.Type == AccountTypeCodex && isGatedCodexModel(id) {
 				continue
 			}
 			entry.supporting++
@@ -456,7 +453,7 @@ func discoveredModelsForPool(pool *poolState) []poolModelDescriptor {
 		} else {
 			metadata.Tools = true
 		}
-		if entry.provider == AccountTypeCodex && isAstra63(entry.sourceID) {
+		if entry.provider == AccountTypeCodex && isGatedCodexModel(entry.sourceID) {
 			entry.supporting, entry.available, _ = poolModelAvailability(pool, entry.provider, entry.sourceID)
 		}
 		if entry.provider == AccountTypeSubQ {

@@ -537,7 +537,7 @@ func decodeAccountingCursor(raw string) (*accountingCursor, error) {
 }
 
 func (h *proxyHandler) handleOperatorAccountingRequests(w http.ResponseWriter, r *http.Request) {
-	if h.duckAnalytics == nil {
+	if h.ledger == nil {
 		respondJSONError(w, http.StatusServiceUnavailable, "analytics unavailable")
 		return
 	}
@@ -579,7 +579,7 @@ func (h *proxyHandler) handleOperatorAccountingRequests(w http.ResponseWriter, r
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	rows, next, err := h.duckAnalytics.AccountingRequests(ctx, from, to, limit, cursor, r.URL.Query().Get("principal_id"), r.URL.Query().Get("provider"), r.URL.Query().Get("model"))
+	rows, next, err := h.ledger.AccountingRequests(ctx, from, to, limit, cursor, r.URL.Query().Get("principal_id"), r.URL.Query().Get("provider"), r.URL.Query().Get("model"))
 	if err != nil {
 		respondJSONError(w, 500, "accounting query failed")
 		return

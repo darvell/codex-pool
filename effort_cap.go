@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
-	"log"
 	"strings"
 	"sync"
 )
@@ -106,15 +104,8 @@ func (c *effortCap) limitFor(userID, clientIP string) string {
 	return best
 }
 
-// Normalization can rewrite a request without any operator cap. A minimal
-// ceiling on Astra is logged by the resolver with the actual wire value.
-func shouldLogEffortCap(previous, limit string) bool {
-	ceiling, ok := codexEffortRank[limit]
-	return ok && limit != "minimal" && codexEffortRank[previous] > ceiling
-}
-
 // Resolve auto before enforcing the ceiling so a low cap still takes effect.
-func resolveCodexEffort(reasoning map[string]any, model, limit string) (string, bool) {
+func resolveCodexEffort(reasoning map[string]any, limit string) (string, bool) {
 	current, _ := reasoning["effort"].(string)
 	current = strings.ToLower(strings.TrimSpace(current))
 	effort := current
@@ -125,12 +116,6 @@ func resolveCodexEffort(reasoning map[string]any, model, limit string) (string, 
 	if ceiling, ok := codexEffortRank[limit]; ok && codexEffortRank[effort] > ceiling {
 		effort = limit
 	}
-	// Astra's lowest supported active effort is low. Normalize after caps
-	// so a configured minimal ceiling cannot reintroduce an invalid value.
-	if effort == "minimal" && strings.EqualFold(model, astraSlug) {
-		log.Printf("codex effort normalized model=%s from=minimal to=low cap_applied=%t", astraSlug, current != "minimal")
-		effort = "low"
-	}
 	if effort == current {
 		return "", false
 	}
@@ -140,12 +125,12 @@ func resolveCodexEffort(reasoning map[string]any, model, limit string) (string, 
 
 func capCodexEffortValue(obj map[string]any, limit string) (string, bool) {
 	reasoning, _ := obj["reasoning"].(map[string]any)
-	model, _ := obj["model"].(string)
-	return resolveCodexEffort(reasoning, model, limit)
+	return resolveCodexEffort(reasoning, limit)
 }
 
 // capCodexEffortInBody clamps reasoning effort in a flat Responses body or a
-// nested websocket "response.create" envelope. Only re-encode on change.
+// nested websocket "response.create" envelope. The body is returned unchanged
+// when no cap applies, so non-matching traffic pays no re-encoding cost.
 func capCodexEffortInBody(body []byte, limit string) (out []byte, previous string, changed bool) {
 	if len(body) == 0 {
 		return body, "", false
@@ -155,9 +140,7 @@ func capCodexEffortInBody(body []byte, limit string) (out []byte, previous strin
 		return body, "", false
 	}
 	var obj map[string]any
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	if !json.Valid(body) || dec.Decode(&obj) != nil {
+	if err := json.Unmarshal(body, &obj); err != nil {
 		return body, "", false
 	}
 

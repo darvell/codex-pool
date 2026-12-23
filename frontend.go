@@ -657,8 +657,6 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 			status = "disabled"
 		} else if acc.Dead {
 			status = "dead"
-		} else if acc.frozenUntil().After(stats.GeneratedAt) {
-			status = "frozen"
 		} else if reserved {
 			status = "reserved"
 		} else if acc.NeedsVerification {
@@ -741,9 +739,6 @@ func (h *proxyHandler) handlePoolStats(w http.ResponseWriter, r *http.Request) {
 		}
 		if showNames {
 			as.Alias = acc.ID
-		}
-		if until := acc.frozenUntil(); until.After(stats.GeneratedAt) {
-			as.FrozenUntil = until.Format(time.RFC3339)
 		}
 		for _, credit := range acc.RateLimitResetCredits {
 			as.ResetCreditExpirations = append(as.ResetCreditExpirations, credit.ExpiresAt.UTC().Format(time.RFC3339Nano))

@@ -116,9 +116,6 @@ func (p *CodexProvider) SetAuthHeaders(req *http.Request, acc *Account) {
 }
 
 func (p *CodexProvider) RefreshToken(ctx context.Context, acc *Account, transport http.RoundTripper) error {
-	if acc.frozen() {
-		return errCodexFrozen
-	}
 	ctx, cancel := context.WithTimeout(ctx, codexRefreshTimeout)
 	defer cancel()
 	unlock, err := lockCodexFile(ctx, acc.File)
@@ -131,7 +128,7 @@ func (p *CodexProvider) RefreshToken(ctx context.Context, acc *Account, transpor
 		return err
 	}
 	acc.mu.Lock()
-	unavailable := acc.frozen() || acc.Dead || acc.Disabled || auth.Dead || auth.Disabled
+	unavailable := acc.Dead || acc.Disabled || auth.Dead || auth.Disabled
 	matches := codexFileMatches(acc, auth)
 	acc.mu.Unlock()
 	if unavailable {
@@ -267,12 +264,29 @@ func (p *CodexProvider) RefreshToken(ctx context.Context, acc *Account, transpor
 }
 
 func (p *CodexProvider) ParseUsage(obj map[string]any) *RequestUsage {
-	// Try token_count event format first
-	if ru := p.parseTokenCountEvent(obj); ru != nil {
-		return ru
+	ru := p.parseTokenCountEvent(obj)
+	if ru == nil {
+		ru = p.parseResponseUsage(obj)
 	}
-	// Then try response usage format
-	return p.parseResponseUsage(obj)
+	if ru != nil {
+		tier, _ := obj["service_tier"].(string)
+		if resp, ok := obj["response"].(map[string]any); ok {
+			if value, ok := resp["service_tier"].(string); ok && value != "" {
+				tier = value
+			}
+		}
+		ru.ReportedTier = accountingTier(tier)
+	}
+	return ru
+}
+
+func accountingTier(tier string) string {
+	switch value := strings.ToLower(strings.TrimSpace(tier)); value {
+	case "", "default", "standard", "auto", "priority", "fast", "ultrafast", "flex", "scale":
+		return value
+	default:
+		return "other"
+	}
 }
 
 // parseTokenCountEvent delegates to the shared implementation in usage.go.

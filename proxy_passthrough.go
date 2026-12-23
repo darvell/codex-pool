@@ -99,7 +99,7 @@ func (h *proxyHandler) proxyPassthrough(w http.ResponseWriter, r *http.Request, 
 				return
 			}
 			defer releaseSpool()
-			spooled, err := h.spoolHTTPResponsesRequest(w, r, responsesStreamOptions{passthrough: true})
+			spooled, err := h.spoolHTTPResponsesRequest(w, r, responsesStreamOptions{passthrough: true, standardOnly: true})
 			if err != nil {
 				responsesSpoolError(w, "streaming passthrough Responses filter: ", err)
 				return
@@ -140,6 +140,14 @@ func (h *proxyHandler) proxyPassthrough(w http.ResponseWriter, r *http.Request, 
 	if providerType == AccountTypeCodex && (codexPassthroughNeedsBodyRewrite(path) || isCodexResponsesPath(path)) {
 		streamBody = false
 	}
+	if streamBody && r.Method == http.MethodPost && providerType == AccountTypeClaude {
+		done, err := h.standardUpload(w, r)
+		if err != nil {
+			responsesSpoolError(w, "Messages controls: ", err)
+			return
+		}
+		defer done()
+	}
 	if streamBody {
 		if h.cfg.debug.Load() {
 			log.Printf("[%s] passthrough streaming body: method=%s path=%s provider=%s content-length=%d",
@@ -164,6 +172,22 @@ func (h *proxyHandler) proxyPassthrough(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	if r.Method == http.MethodPost && (providerType == AccountTypeClaude || (providerType == AccountTypeCodex && (isCodexResponsesPath(path) || codexPassthroughNeedsBodyRewrite(path)))) {
+		var changed bool
+		bodyBytes, changed, err = decodeRequestBody(r.Header.Get("Content-Encoding"), bodyBytes, h.cfg.maxInMemoryBodyBytes)
+		if changed {
+			r.Header.Del("Content-Encoding")
+		}
+		if err == nil {
+			bodyBytes, err = standardControls(bodyBytes, providerType == AccountTypeClaude)
+		}
+		if err != nil {
+			http.Error(w, "invalid service controls", http.StatusBadRequest)
+			return
+		}
+		r.Header.Del("Content-Length")
+		r.ContentLength = int64(len(bodyBytes))
+	}
 	passthroughTranslateDir := TranslateNone
 	compactRequest := providerType == AccountTypeCodex && r.Method == http.MethodPost && isCompactPath(path)
 	if compactRequest {

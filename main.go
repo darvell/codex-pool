@@ -20,7 +20,8 @@ import (
 func main() {
 	cfg := buildConfig()
 	duckPath := getenv("DUCKDB_PATH", "./data/usage.duckdb")
-	cfg.duckPath = duckPath
+	analyticsDBPath := getenv("ANALYTICS_DB_PATH", "./data/analytics.db")
+	cfg.analyticsPath = analyticsDBPath
 	maintenanceActions := 0
 	for _, value := range []string{cfg.backupDir, cfg.restoreManifest, cfg.compactBoltOutput} {
 		if value != "" {
@@ -31,7 +32,7 @@ func main() {
 		log.Fatal("choose only one maintenance operation")
 	}
 	if cfg.backupDir != "" {
-		manifest, err := createPairedBackup(cfg.storePath, duckPath, cfg.backupDir)
+		manifest, err := createPairedBackup(cfg.storePath, analyticsDBPath, cfg.backupDir)
 		if err != nil {
 			log.Fatalf("create paired backup: %v", err)
 		}
@@ -39,7 +40,7 @@ func main() {
 		return
 	}
 	if cfg.restoreManifest != "" {
-		if err := restorePairedBackup(cfg.restoreManifest, cfg.storePath, duckPath); err != nil {
+		if err := restorePairedBackup(cfg.restoreManifest, cfg.storePath, duckPath, analyticsDBPath); err != nil {
 			log.Fatalf("restore paired backup: %v", err)
 		}
 		log.Printf("paired backup restored from %s", cfg.restoreManifest)
@@ -98,9 +99,6 @@ func main() {
 		log.Fatalf("open usage store: %v", err)
 	}
 	defer store.Close()
-	if err := pool.freezes.restore(store.db); err != nil {
-		log.Fatalf("restore Codex account freezes: %v", err)
-	}
 	if err := pool.astraFlags.restore(store.db); err != nil {
 		log.Fatalf("restore Astra account flags: %v", err)
 	}
@@ -215,30 +213,26 @@ func main() {
 	pricing := newPricingData()
 	pricing.startPricingRefresh()
 
-	// Initialize canonical DuckDB analytics. SQLite remains during migration.
-	duckAnalytics, duckErr := newDuckAnalytics(duckPath, store.db)
-	if duckErr != nil {
-		log.Printf("warning: failed to open DuckDB analytics: %v (durable outbox will accumulate)", duckErr)
-	} else {
-		defer duckAnalytics.Close()
-		log.Printf("DuckDB analytics initialized")
-	}
-
-	analyticsDBPath := "./data/analytics.db"
+	// The queue and raw usage commit together in Bolt. Only the ledger worker
+	// projects events and costs into the shared SQLite transaction.
+	var ledger *AnalyticsLedger
 	analyticsStore, err := newAnalyticsStore(analyticsDBPath)
+	if err == nil {
+		ledger, err = startLedger(analyticsStore.db, store.db, duckPath)
+		if err != nil {
+			analyticsStore.Close()
+			analyticsStore = nil
+		}
+	}
 	if err != nil {
-		log.Printf("warning: failed to open analytics store: %v (cost tracking disabled)", err)
+		log.Printf("analytics unavailable; preserving Bolt queue: %v", err)
 	} else {
 		defer analyticsStore.Close()
-		analyticsStore.enableAsyncWrites()
-		go func() {
-			if err := analyticsStore.rebuildPricingFromBoltDB(store, pricing); err != nil {
-				log.Printf("warning: failed to rebuild analytics pricing: %v", err)
-				analyticsStore.seedFromBoltDB(store, pricing)
-			}
-		}()
+		defer ledger.Close()
+		stopArchive := ledger.startArchive(analyticsDBPath + ".parquet")
+		defer stopArchive()
 		analyticsStore.startDailyRollup()
-		log.Printf("analytics store initialized at %s", analyticsDBPath)
+		log.Printf("SQLite analytics initialized at %s", analyticsDBPath)
 	}
 
 	var aliasesCfg, redirectsCfg, tierCfg map[string]string
@@ -273,7 +267,7 @@ func main() {
 		registry:             registry,
 		store:                store,
 		analyticsStore:       analyticsStore,
-		duckAnalytics:        duckAnalytics,
+		ledger:               ledger,
 		pricing:              pricing,
 		aliases:              newModelAliases(aliasesCfg),
 		modelRedirects:       newModelRedirects(redirectsCfg),

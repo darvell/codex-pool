@@ -70,7 +70,7 @@ func (h *proxyHandler) pollUpstreamUsage() {
 		// Dead OAuth accounts stay retired until their credential file is replaced.
 		// Re-polling dead Codex accounts and force-refreshing on WHAM 401 spent
 		// stale refresh tokens and logged out still-valid sibling sessions.
-		if !hasToken || a.frozen() || (dead && !accountUsesStaticAPIKey(accType)) {
+		if !hasToken || (dead && !accountUsesStaticAPIKey(accType)) {
 			continue
 		}
 		if accType == AccountTypeCodex {
@@ -308,9 +308,6 @@ func (h *proxyHandler) fetchGrokBillingPart(a *Account, weekly bool) ([]byte, er
 }
 
 func (h *proxyHandler) fetchCodexUsage(now time.Time, a *Account) error {
-	if a.frozen() {
-		return errCodexFrozen
-	}
 	if a.Type != AccountTypeCodex {
 		return nil
 	}
@@ -370,9 +367,6 @@ func (h *proxyHandler) fetchCodexUsage(now time.Time, a *Account) error {
 			req.Header.Set("ChatGPT-Account-ID", chatgptHeaderID)
 		}
 		applyCodexClientIdentity(req.Header)
-		if a.frozen() {
-			return nil, errCodexFrozen
-		}
 		return h.transport.RoundTrip(req)
 	}
 
@@ -513,9 +507,6 @@ func buildWhamConsumeResetCreditURL(base *url.URL) string {
 }
 
 func (h *proxyHandler) fetchCodexResetCredits(a *Account) error {
-	if a.frozen() {
-		return errCodexFrozen
-	}
 	req, err := http.NewRequest(http.MethodGet, buildWhamResetCreditsURL(h.cfg.whamBase), nil)
 	if err != nil {
 		return err
@@ -584,7 +575,7 @@ func (h *proxyHandler) fetchCodexResetCredits(a *Account) error {
 
 func (h *proxyHandler) autoRedeemExpiringCodexResetCredit(now time.Time, a *Account) error {
 	a.mu.Lock()
-	if a.frozen() || a.ResetCreditRedeeming {
+	if a.ResetCreditRedeeming {
 		a.mu.Unlock()
 		return nil
 	}
@@ -642,9 +633,6 @@ func (h *proxyHandler) autoRedeemExpiringCodexResetCredit(now time.Time, a *Acco
 }
 
 func (h *proxyHandler) consumeCodexResetCredit(a *Account, credit RateLimitResetCredit) (string, int, error) {
-	if a.frozen() {
-		return "", 0, errCodexFrozen
-	}
 	body, err := json.Marshal(map[string]string{
 		"redeem_request_id": "codex-pool:" + credit.ID,
 		"credit_id":         credit.ID,
@@ -946,9 +934,6 @@ type DailyBreakdownDay struct {
 
 // fetchDailyBreakdownData fetches the daily token usage breakdown and returns structured data.
 func (h *proxyHandler) fetchDailyBreakdownData(a *Account) ([]DailyBreakdownDay, error) {
-	if a.frozen() {
-		return nil, errCodexFrozen
-	}
 	base := h.cfg.whamBase
 	joined := singleJoin(base.Path, "/wham/usage/daily-token-usage-breakdown")
 	u := *base

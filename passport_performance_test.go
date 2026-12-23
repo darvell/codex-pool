@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"testing"
 	"time"
@@ -47,7 +49,7 @@ func BenchmarkAuthorizePrincipal(b *testing.B) {
 
 // Set ANALYTICS_BENCH_ROWS to measure query latency with a staging-sized ledger.
 // The allocator can exceed a development machine's memory budget.
-func BenchmarkDuckDBUsageQueries(b *testing.B) {
+func BenchmarkSQLiteUsageQueries(b *testing.B) {
 	if os.Getenv("ANALYTICS_BENCH_ROWS") == "" {
 		b.Skip("skipped locally; set ANALYTICS_BENCH_ROWS to run on staging hardware")
 	}
@@ -57,25 +59,11 @@ func BenchmarkDuckDBUsageQueries(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { _ = store.Close() })
-	analytics, err := newDuckAnalytics(filepath.Join(b.TempDir(), "usage.duckdb"), store.db)
+	analytics, err := newTestLedger(filepath.Join(b.TempDir(), "usage.sqlite"), store.db)
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { _ = analytics.Close() })
-
-	mem := os.Getenv("ANALYTICS_BENCH_MEMORY")
-	if mem == "" {
-		mem = "4GB"
-	}
-	if _, err := analytics.db.Exec("SET memory_limit='" + mem + "'"); err != nil {
-		b.Fatal(err)
-	}
-	if _, err := analytics.db.Exec("SET threads=2"); err != nil {
-		b.Fatal(err)
-	}
-	if _, err := analytics.db.Exec("SET preserve_insertion_order=false"); err != nil {
-		b.Fatal(err)
-	}
 
 	seedAnalyticsFacts(b, analytics, analyticsBenchRows(b))
 
@@ -85,11 +73,21 @@ func BenchmarkDuckDBUsageQueries(b *testing.B) {
 
 	b.Run("self-30d", func(b *testing.B) {
 		b.ReportAllocs()
+		samples := make([]time.Duration, 0, b.N)
+		defer func() {
+			b.StopTimer()
+			sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+			if len(samples) > 0 {
+				b.ReportMetric(float64(samples[(len(samples)*95-1)/100].Microseconds())/1000, "ms-p95")
+			}
+		}()
 		for i := 0; i < b.N; i++ {
+			start := time.Now()
 			points, err := analytics.UserHourly(ctx, "principal-0", selfSince)
 			if err != nil {
 				b.Fatal(err)
 			}
+			samples = append(samples, time.Since(start))
 			if len(points) == 0 {
 				b.Fatal("self query returned no points")
 			}
@@ -98,11 +96,21 @@ func BenchmarkDuckDBUsageQueries(b *testing.B) {
 
 	b.Run("operator-1y", func(b *testing.B) {
 		b.ReportAllocs()
+		samples := make([]time.Duration, 0, b.N)
+		defer func() {
+			b.StopTimer()
+			sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+			if len(samples) > 0 {
+				b.ReportMetric(float64(samples[(len(samples)*95-1)/100].Microseconds())/1000, "ms-p95")
+			}
+		}()
 		for i := 0; i < b.N; i++ {
+			start := time.Now()
 			ranking, err := analytics.PrincipalRanking(ctx, operatorSince)
 			if err != nil {
 				b.Fatal(err)
 			}
+			samples = append(samples, time.Since(start))
 			if len(ranking) == 0 {
 				b.Fatal("operator ranking returned no rows")
 			}
@@ -122,57 +130,24 @@ func analyticsBenchRows(b *testing.B) int {
 	return rows
 }
 
-// seedAnalyticsFacts writes representative facts straight into DuckDB using the
+// seedAnalyticsFacts writes representative facts straight into SQLite using the
 // same column order the outbox drain uses. Routing millions of rows through the
 // Bolt outbox would measure the outbox rather than the query shapes under test.
-// Inserts run in batches to stay within the DuckDB memory budget.
-func seedAnalyticsFacts(b *testing.B, a *DuckAnalytics, rows int) {
+// Inserts run in batches to stay within the SQLite memory budget.
+func seedAnalyticsFacts(b *testing.B, a *AnalyticsLedger, rows int) {
 	b.Helper()
-	const (
-		principals = 50
-		batchSize  = 10000
-	)
-	providers := []string{"codex", "claude", "gemini", "kimi", "minimax"}
-	models := []string{"gpt-5.6", "claude-opus-5", "gemini-3-pro", "kimi-k2", "minimax-m2"}
-	spread := 365 * 24 * time.Hour
-
-	now := time.Now().UTC()
-	for start := 0; start < rows; start += batchSize {
-		end := start + batchSize
-		if end > rows {
-			end = rows
-		}
-		tx, err := a.db.Begin()
+	now := time.Now().UTC().UnixNano()
+	start := time.Now()
+	for i := 0; i < rows; i += 10000 {
+		n := min(10000, rows-i)
+		_, err := a.db.Exec(`WITH RECURSIVE seq(i) AS (VALUES(?1) UNION ALL SELECT i+1 FROM seq WHERE i+1<?2)
+ INSERT INTO usage_events SELECT 'event-'||i,'request-'||i,1,'upstream-'||i,1,?3-i*?4,
+ 'principal-'||(i%50),'client-'||(i%3),'origin-'||(i%97),'account-'||(i%9),
+ CASE i%5 WHEN 0 THEN 'codex' WHEN 1 THEN 'claude' WHEN 2 THEN 'gemini' WHEN 3 THEN 'kimi' ELSE 'minimax' END,
+ 'pro','model-'||(i%5),'model-'||(i%5),'model-id-v1',1200+i%800,i%5000,i%300,400+i%600,i%200,1600+i%1400,0.0042,'v1','complete','bench','request','default','default' FROM seq`, i, i+n, now, int64(365*24*time.Hour)/int64(rows))
 		if err != nil {
-			b.Fatal(err)
-		}
-		stmt, err := tx.Prepare(`INSERT OR IGNORE INTO usage_events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-		if err != nil {
-			_ = tx.Rollback()
-			b.Fatal(err)
-		}
-		for i := start; i < end; i++ {
-			principal := fmt.Sprintf("principal-%d", i%principals)
-			provider := providers[i%len(providers)]
-			observed := now.Add(-time.Duration(float64(spread) * float64(i) / float64(rows)))
-			if _, err := stmt.Exec(
-				fmt.Sprintf("event-%d", i), fmt.Sprintf("request-%d", i), 1, fmt.Sprintf("upstream-%d", i), 1, observed,
-				principal, fmt.Sprintf("%s-c-%d", principal, i%3), fmt.Sprintf("origin-%d", i%97),
-				fmt.Sprintf("account-%d", i%9), provider, "pro", models[i%len(models)], models[i%len(models)],
-				"model-id-v1", int64(1200+i%800), int64(i%5000), int64(i%300), int64(400+i%600), int64(i%200),
-				int64(1600+i%1400), 0.0042, analyticsPricingVersion, "complete", "bench", "request",
-			); err != nil {
-				_ = stmt.Close()
-				_ = tx.Rollback()
-				b.Fatal(err)
-			}
-		}
-		if err := stmt.Close(); err != nil {
-			_ = tx.Rollback()
-			b.Fatal(err)
-		}
-		if err := tx.Commit(); err != nil {
 			b.Fatal(err)
 		}
 	}
+	log.Printf("seeded %d rows in %s", rows, time.Since(start))
 }

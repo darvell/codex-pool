@@ -272,17 +272,27 @@ func TestDailyRollupIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestAsyncAnalyticsWritesDrainOnClose(t *testing.T) {
+func TestLedgerCostProjectionSurvivesClose(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "analytics.db")
 	store, err := newAnalyticsStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.enableAsyncWrites()
+	usage := testUsageStore(t)
+	ledger, err := startLedger(store.db, usage.db, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 1000; i++ {
-		if err := store.recordRequest(RequestUsage{Timestamp: time.Now(), AccountID: "a", AccountType: AccountTypeCodex, Model: "m"}, 1); err != nil {
+		if err := usage.recordWithCost(RequestUsage{Timestamp: time.Now(), AccountID: "a", AccountType: AccountTypeCodex, Model: "m", OriginID: "ip_test", RequestedTier: "priority", ReportedTier: "default"}, 1); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := ledger.drain(1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
@@ -293,7 +303,7 @@ func TestAsyncAnalyticsWritesDrainOnClose(t *testing.T) {
 	}
 	defer db.Close()
 	var count int
-	if err := db.QueryRow("SELECT COUNT(*) FROM request_costs").Scan(&count); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM request_costs WHERE origin_id='ip_test' AND requested_tier='priority' AND reported_tier='default'").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1000 {

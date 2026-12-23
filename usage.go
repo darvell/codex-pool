@@ -331,13 +331,12 @@ func (h *proxyHandler) recordUsage(a *Account, ru RequestUsage) {
 	if h.store != nil {
 		if err := h.store.recordReliably(ru, costUSD); err != nil {
 			log.Printf("analytics: durable usage write failed: %v", err)
-		} else if h.duckAnalytics != nil {
-			h.duckAnalytics.Notify()
+		} else if h.ledger != nil {
+			h.ledger.Notify()
 		}
 	}
-	// SQLite keeps a best-effort request-cost projection alongside durable
-	// subscription and quota records; the Bolt outbox is the request ledger.
-	if h.analyticsStore != nil {
+	// Standalone handlers without a ledger (diagnostics and tests) write directly.
+	if h.analyticsStore != nil && h.ledger == nil {
 		if err := h.analyticsStore.recordRequest(ru, costUSD); err != nil {
 			log.Printf("analytics: request-cost projection failed: %v", err)
 		}

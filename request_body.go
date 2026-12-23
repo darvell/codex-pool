@@ -376,7 +376,7 @@ func (h *proxyHandler) spoolHTTPResponsesRequest(w http.ResponseWriter, r *http.
 	// Small bodies must enter the established buffered pipeline before any
 	// disk-only control limits or Codex-specific parsing/routing. Compression
 	// must not reject buffered provider routes or valid small BYOK requests.
-	if originalSize <= h.cfg.maxInMemoryBodyBytes {
+	if !opts.tierOnly && originalSize <= h.cfg.maxInMemoryBodyBytes {
 		return &streamedResponsesRequest{OriginalFile: raw, OriginalSize: originalSize}, nil
 	}
 	opts.ctx = r.Context()
@@ -438,4 +438,26 @@ func decodeRequestBody(contentEncoding string, body []byte, maxBytes int64) ([]b
 		return nil, false, fmt.Errorf("decoded request body exceeds %d byte limit", maxBytes)
 	}
 	return decoded, true, nil
+}
+
+// Messages uploads may put speed after a multi-megabyte prompt. Inspect the
+// entire envelope under the same disk and admission bounds as Responses.
+func (h *proxyHandler) standardUpload(w http.ResponseWriter, r *http.Request) (func(), error) {
+	release, err := h.acquireResponsesSpool(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	sp, err := h.spoolHTTPResponsesRequest(w, r, responsesStreamOptions{passthrough: true, tierOnly: true})
+	if err != nil {
+		release()
+		return nil, err
+	}
+	closeAndRemoveTemp(sp.OriginalFile)
+	sp.OriginalFile = nil
+	r.Body = io.NopCloser(io.NewSectionReader(sp.File, 0, sp.Size))
+	r.ContentLength = sp.Size
+	r.GetBody = nil
+	r.Header.Del("Content-Encoding")
+	r.Header.Del("Content-Length")
+	return func() { sp.Close(); release() }, nil
 }

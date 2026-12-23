@@ -99,9 +99,9 @@ func (h *proxyHandler) proxyHTTPBackedWebSocket(w http.ResponseWriter, r *http.R
 			} else {
 				data = applyModelAliasToJSONFrame(h, reqID, data)
 			}
-			if tier := h.serviceTierOverride.modelFor(getClientIP(r)); tier != "" && isCodexResponseCreate(data) {
+			if isCodexResponseCreate(data) {
 				var err error
-				data, err = forceServiceTier(data, tier)
+				data, err = standardFrame(data, h.serviceTierOverride.modelFor(getClientIP(r)))
 				if err != nil {
 					return
 				}

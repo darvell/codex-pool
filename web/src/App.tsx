@@ -1690,7 +1690,7 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
   };
   const normalizedQuery = query.trim().toLowerCase();
   const matching = stats.accounts.filter(a => (!providerFilter || a.type === providerFilter) && (!normalizedQuery ||
-    [providerDisplay(a.type).label,a.type,a.plan_type,a.id,nameOf(a),stateName[a.status],a.astra_flag ? "flagged astra gpt-6.3-astra" : ""].some(value=>value?.toLowerCase().includes(normalizedQuery))));
+    [providerDisplay(a.type).label,a.type,a.plan_type,a.id,nameOf(a),stateName[a.status],a.astra_flag ? "flagged astra gpt-6.3-astra sol gpt-6.2-sol" : ""].some(value=>value?.toLowerCase().includes(normalizedQuery))));
   const attentionCount = matching.filter(needsAttention).length;
   const filteredAccounts = attentionOnly ? matching.filter(needsAttention) : matching;
   const selectedAccount = stats.accounts.find(a=>a.id === selected || nameOf(a) === selected) ?? null;
@@ -1793,10 +1793,10 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
                 key={account.id}
                 onClick={event => openAccount(rowID, event.currentTarget)}
                 style={{ "--provider": provider.color } as CSSProperties}
-                aria-label={`Open ${provider.label} ${nameOf(account)} details: ${accountNote(account)}${account.astra_flag ? ", flagged for GPT-6.3 Astra" : ""}`}
+                aria-label={`Open ${provider.label} ${nameOf(account)} details: ${accountNote(account)}${account.astra_flag ? ", flagged for GPT-6.3 Astra and GPT-6.2 Sol" : ""}`}
               >
                 <span className="account-identity"><ProviderIcon type={account.type} /><b>{nameOf(account)}</b><small>{provider.label} · {account.plan_type || "No plan"}</small></span>
-                <span className="route-note"><b className={`health ${account.status}`}>{stateName[account.status]}</b>{account.astra_flag && <strong className="astra-flag">Flagged · Astra</strong>}{needsRoutingAttention(account) && <small>{accountNote(account)}</small>}</span>
+                <span className="route-note"><b className={`health ${account.status}`}>{stateName[account.status]}</b>{account.astra_flag && <strong className="astra-flag">Flagged · Astra &amp; Sol</strong>}{needsRoutingAttention(account) && <small>{accountNote(account)}</small>}</span>
                 <span className="account-windows" data-label="Quota used · resets in"><AccountWindows account={account} compact /></span>
                 <span data-label="In flight">{account.inflight ?? "—"}</span>
                 <span data-label="Cache hit">{account.total_input_tokens || account.total_cached_tokens ? `${account.cache_hit_rate_pct.toFixed(0)}%` : "—"}</span>
@@ -1820,8 +1820,8 @@ function Providers({ stats, adminAccounts, loading, onAccountsChanged, navigate 
                 <h2 id="account-inspector-title">{nameOf(selectedAccount)}</h2>
                 <p className="account-note">{accountNote(selectedAccount)}</p>
                 {selectedAccount.astra_flag && <div className="astra-warning">
-                  <strong>Flagged · GPT-6.3 Astra</strong>
-                  <p>Audio input was rejected. All GPT-6.3 Astra requests are blocked on this account until it passes an audio check. Other models are unaffected.</p>
+                  <strong>GPT-6.3 Astra and GPT-6.2 Sol blocked</strong>
+                  <p>This account rejected Astra audio. The pool skips it for both models until it passes the audio check. Luna is unaffected.</p>
                   <small>Flagged {new Date(selectedAccount.astra_flag.since).toLocaleString()}<br />
                     {Date.parse(selectedAccount.astra_flag.next_check) <= Date.parse(stats.generated_at) ? "Audio check due when eligible" : `Next audio check ${new Date(selectedAccount.astra_flag.next_check).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}`}
                   </small>

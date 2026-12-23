@@ -78,11 +78,6 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 		r.Header.Del("Content-Length")
 	}
 
-	var outcomes codexTurnOutcomes
-	var turn *codexAttempt
-	if spooled != nil {
-		turn = spooled.freezeAttempt(r.Header)
-	}
 retryAccount:
 	refreshFailed := false
 	if !h.cfg.disableRefresh && h.needsRefresh(acc) {
@@ -176,12 +171,12 @@ retryAccount:
 	resp, err := h.roundTripForSeat(acc, requestedModel, outReq)
 	firstResponseLatency := time.Since(attemptStart)
 	captureCodexResponseState(acc, resp, reqID)
-	if provider.Type() == AccountTypeCodex && upstreamTokenRevoked(resp) {
-		persistDeadAccount(acc, "upstream token revoked")
-	}
-	if errors.Is(err, errAstraFlagged) {
+	if errors.Is(err, errSeatModelBlocked) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
+	}
+	if provider.Type() == AccountTypeCodex && upstreamTokenRevoked(resp) {
+		persistDeadAccount(acc, "upstream token revoked")
 	}
 	if err != nil {
 		if !isContextError(err) {
@@ -216,7 +211,7 @@ retryAccount:
 		setPoolAuth(retry, provider, authAccount, requestedModel)
 		resp, err = h.roundTripForSeat(acc, requestedModel, retry)
 		captureCodexResponseState(acc, resp, reqID)
-		if errors.Is(err, errAstraFlagged) {
+		if errors.Is(err, errSeatModelBlocked) {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
@@ -240,7 +235,7 @@ retryAccount:
 	if accountType == AccountTypeCodex && spooled != nil && r.GetBody != nil {
 		var failure []byte
 		switch {
-		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusBadRequest || resp.StatusCode >= 500:
+		case resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusBadRequest && requestedModel == astraSlug):
 			prefix, _ := readBodyPrefix(resp.Body, 2048)
 			resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
 			failure = bodyForInspection(nil, prefix)
@@ -254,14 +249,11 @@ retryAccount:
 			resp.Body, failure = stageCodexSSE(resp.Body, requestedModel)
 			audioRejected = failure != nil && acc.observeAstraRejection(requestedModel, failure)
 		}
-		if len(failure) > 0 && !audioRejected {
-			outcomes.shed(acc, conversationID, turn, failure)
-		}
 		quotaRejected = len(failure) > 0 && codexSeatQuota(failure)
 		if quotaRejected {
 			acc.holdCodexQuota(resp.Header, failure)
 		}
-		if (audioRejected || persistentRejected || quotaRejected || (acc.frozen() && explicitCodexOverload(failure))) && !spooled.hasPreviousResponseID {
+		if (audioRejected || persistentRejected || quotaRejected) && !spooled.hasPreviousResponseID {
 			if exclude == nil {
 				exclude = make(map[string]bool)
 			}
@@ -277,7 +269,7 @@ retryAccount:
 	}
 	defer resp.Body.Close()
 	if audioRejected {
-		http.Error(w, errAstraFlagged.Error(), http.StatusServiceUnavailable)
+		http.Error(w, errSeatModelBlocked.Error(), http.StatusServiceUnavailable)
 		return
 	}
 
@@ -323,7 +315,6 @@ retryAccount:
 			resp.Body = &prefixReadCloser{r: io.MultiReader(bytes.NewReader(prefix), resp.Body), c: resp.Body}
 			body := bodyForInspection(nil, prefix)
 			if isServerOverloadedError(body) {
-				outcomes.shed(acc, conversationID, turn, body)
 				hint, _ := overloadRetryHint(resp.Header, body)
 				applyOverloadWait(acc, hint)
 			}
@@ -420,10 +411,12 @@ retryAccount:
 					codexFailed = true
 					acc.observeAstraRejection(requestedModel, data)
 				}
-				outcomes.event(acc, conversationID, turn, obj, data)
 				acc.observeCodexStreamOutcome(attemptStart, obj, data, resp.Header)
 			}
 			ru := provider.ParseUsage(obj)
+			if ru != nil && accountType == AccountTypeCodex {
+				ru.RequestedTier = accountingTier(requestedTier)
+			}
 			if ru == nil {
 				return
 			}
@@ -543,13 +536,10 @@ retryAccount:
 		log.Printf("[%s] response body sample (%d bytes): %s", reqID, len(respSample), safeText(respSample))
 	}
 	if !isSSE && len(respSample) > 0 {
-		h.updateUsageFromBody(acc, respSample, userID, originID)
+		h.updateUsageFromBody(acc, respSample, userID, originID, requestedTier)
 	}
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		if accountType == AccountTypeCodex && !isSSE && isCodexResponsesPath(r.URL.Path) {
-			outcomes.record(acc, conversationID, freezeTurnID(turn), false)
-		}
 		if conversationID == "" && len(respSample) > 0 {
 			conversationID = extractConversationIDFromSSE(respSample)
 			if accountType == AccountTypeCodex {

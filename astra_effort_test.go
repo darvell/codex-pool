@@ -16,7 +16,6 @@ import (
 	"github.com/coder/websocket"
 )
 
-const minimalUpdate = `{"type":"configuration_update","reasoning":{"effort":"minimal"}},`
 const persistentUpdate = `{"type":"configuration_update","reasoning":{"effort":"disabled"}},`
 const xhighUpdate = `{"type":"configuration_update","reasoning":{"effort":"xhigh"}},`
 const astraPrompt = `{"type":"message","role":"developer","content":"<persistent_mode>continue</persistent_mode>"}`
@@ -61,15 +60,8 @@ func TestAstraEffortHTTPReplay(t *testing.T) {
 	h.cfg.maxSpoolBodyBytes = 1 << 20
 	for _, limit := range []int64{1 << 20, 256} {
 		h.cfg.maxInMemoryBodyBytes = limit
-		for _, tc := range []struct{ updates, want string }{{persistentUpdate, "disabled"}, {persistentUpdate + xhighUpdate, "xhigh"}, {minimalUpdate, "low"}, {"", "low"}, {"suffix", "low"}} {
-			items := strings.Repeat(`{"role":"user","content":"ping"},`, 123)
-			body := astraBody(items+tc.updates, "")
-			if tc.updates == "suffix" {
-				body = strings.Replace(astraBody(items, ""), astraSlug, astraSlug+"-minimal", 1)
-			}
-			if tc.updates == "" {
-				body = strings.Replace(body, `"medium"`, `"minimal"`, 1)
-			}
+		for _, tc := range []struct{ updates, want string }{{persistentUpdate, "disabled"}, {persistentUpdate + xhighUpdate, "xhigh"}} {
+			body := astraBody(strings.Repeat(`{"role":"user","content":"ping"},`, 123)+tc.updates, "")
 			status, result := contextProxyCall(t, proxy, http.MethodPost, "/v1/responses", "test", []byte(body), http.Header{"X-Test-Effort": {tc.want}})
 			if status != 200 || !bytes.Contains(result, []byte(done)) {
 				t.Fatalf("http %d: %s", status, result)
@@ -149,7 +141,7 @@ func TestAstraEffortStagedInputBeforeModel(t *testing.T) {
 func TestAstraEffortLinkedTurns(t *testing.T) {
 	t.Setenv("POOL_JWT_SECRET", "context-proxy-secret")
 	turns := []struct{ update, parent, want string }{
-		{"", "", "medium"}, {persistentUpdate, "r0", "disabled"}, {"", "r1", "disabled"}, {xhighUpdate, "r2", "xhigh"}, {"", "r3", "xhigh"}, {"", "r1", "disabled"}, {"", "", "medium"}, {minimalUpdate, "r6", "low"}, {"", "r7", "low"},
+		{"", "", "medium"}, {persistentUpdate, "r0", "disabled"}, {"", "r1", "disabled"}, {xhighUpdate, "r2", "xhigh"}, {"", "r3", "xhigh"}, {"", "r1", "disabled"}, {"", "", "medium"},
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
@@ -193,21 +185,5 @@ func TestAstraEffortLinkedTurns(t *testing.T) {
 		if err != nil || !bytes.Contains(reply, []byte("response.completed")) {
 			t.Fatalf("ws %s %v", reply, err)
 		}
-	}
-}
-
-func TestAstraEffortMinimal(t *testing.T) {
-	for _, tc := range []struct{ model, effort, limit, want string }{
-		{astraSlug, "minimal", "", "low"}, {astraSlug, "minimal", "high", "low"}, {astraSlug, "high", "minimal", "low"}, {astraSlug, "disabled", "", "disabled"}, {"gpt-5.5", "minimal", "", "minimal"},
-	} {
-		frame := []byte(fmt.Sprintf(`{"type":"response.create","response":{"model":%q,"reasoning":{"effort":%q},"input":"minimal","sequence":9007199254740993}}`, tc.model, tc.effort))
-		got, _, _ := capCodexEffortInBody(frame, tc.limit)
-		if !bytes.Contains(got, []byte(`"effort":"`+tc.want+`"`)) || !bytes.Contains(got, []byte(`"input":"minimal"`)) || !bytes.Contains(got, []byte(`9007199254740993`)) {
-			t.Errorf("want %s: %s", tc.want, got)
-		}
-	}
-	body, err := translateChatCompletionsToResponses([]byte(`{"model":"gpt-6.3-astra","reasoning_effort":"minimal","messages":[{"role":"user","content":"hello"}]}`))
-	if err != nil || !bytes.Contains(body, []byte(`"effort":"low"`)) {
-		t.Errorf("chat effort: %s %v", body, err)
 	}
 }

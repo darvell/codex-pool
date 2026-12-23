@@ -301,18 +301,15 @@ func TestSignedAndLegacyRefreshCutoffs(t *testing.T) {
 	}
 }
 
-func TestDuckAnalyticsOutboxDrain(t *testing.T) {
+func TestAnalyticsLedgerOutboxDrain(t *testing.T) {
 	s := testUsageStore(t)
-	d, err := newDuckAnalytics(filepath.Join(t.TempDir(), "usage.duckdb"), s.db)
+	d, err := newTestLedger(filepath.Join(t.TempDir(), "usage.sqlite"), s.db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	ru := RequestUsage{Timestamp: time.Now().UTC().Truncate(time.Microsecond), AccountID: "a", AccountType: AccountTypeCodex, UserID: "p1", ClientCredentialID: "mac", ProxyRequestID: "req-1", InputTokens: 10, CachedInputTokens: 3, OutputTokens: 5, ReasoningTokens: 2, BillableTokens: 15, Model: "gpt-test"}
-	var ledgerHour time.Time
-	if err := d.db.QueryRow("SELECT CAST(? AS TIMESTAMPTZ) AT TIME ZONE current_setting('TimeZone')", ru.Timestamp).Scan(&ledgerHour); err != nil {
-		t.Fatal(err)
-	}
+	ledgerHour := ru.Timestamp.UTC()
 	if err = s.recordWithCost(ru, 0.25); err != nil {
 		t.Fatal(err)
 	}
@@ -362,12 +359,12 @@ func TestDuckAnalyticsOutboxDrain(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(rows) == 1 && pending == 0 && acknowledged == sequence {
-			var persistedAt time.Time
+			var persistedAt int64
 			if err := d.db.QueryRowContext(ctx, "SELECT observed_at FROM usage_events WHERE proxy_request_id = ?", ru.ProxyRequestID).Scan(&persistedAt); err != nil {
 				t.Fatal(err)
 			}
-			if !persistedAt.Equal(ru.Timestamp) {
-				t.Fatalf("persisted timestamp=%s, want %s", persistedAt, ru.Timestamp)
+			if !ledgerTime(persistedAt).Equal(ru.Timestamp) {
+				t.Fatalf("persisted timestamp=%d, want %s", persistedAt, ru.Timestamp)
 			}
 			return
 		}
@@ -382,12 +379,12 @@ func TestDuckAnalyticsOutboxDrain(t *testing.T) {
 func TestConsoleUsageHoursFollowsQuery(t *testing.T) {
 	h, passport, _, session := testOperatorAPI(t)
 	member := insertTestPrincipal(t, passport, "member", PrincipalMember, "member", "member@example.com")
-	duck, err := newDuckAnalytics(filepath.Join(t.TempDir(), "hours.duckdb"), h.store.db)
+	duck, err := newTestLedger(filepath.Join(t.TempDir(), "hours.sqlite"), h.store.db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = duck.Close() })
-	h.duckAnalytics = duck
+	h.ledger = duck
 	now := time.Now().UTC()
 	for _, usage := range []RequestUsage{
 		{Timestamp: now.Add(-time.Hour), AccountID: "a", UserID: member.ID, ProxyRequestID: "recent", BillableTokens: 10},

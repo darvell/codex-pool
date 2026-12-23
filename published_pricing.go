@@ -88,10 +88,10 @@ func publishedModelPricing(now time.Time) map[string]ModelPricing {
 		"grok-4.7":                  flatPricing(2, 6, 0.3, 0),
 		// CLI model discovery lists Fast at twice the regular 4.7 price.
 		"grok-4.7-build-fast": flatPricing(4, 12, 0.6, 0),
-		"grok-4.6":                  flatPricing(2, 6, 0.3, 0),
-		"grok-4.5":                  flatPricing(2, 6, 0.3, 0),
-		"lordx64/cyberkimi":         flatPricing(8, 30, 0.8, 0), // billing.adverserial.ai rate card, 2026-09-15
-		"lordx64/cyberglm":          flatPricing(4, 15, 0.8, 0), // CyberGLM listing on chat.adverserial.ai, 2026-09-15
+		"grok-4.6":            flatPricing(2, 6, 0.3, 0),
+		"grok-4.5":            flatPricing(2, 6, 0.3, 0),
+		"lordx64/cyberkimi":   flatPricing(8, 30, 0.8, 0), // billing.adverserial.ai rate card, 2026-09-15
+		"lordx64/cyberglm":    flatPricing(4, 15, 0.8, 0), // CyberGLM listing on chat.adverserial.ai, 2026-09-15
 
 		"gemini-3.1-pro-preview": tieredPricing(2, 12, 0.2, 0, 200000, 4, 18, 0.4, 0),
 		"gemini-3-flash-preview": flatPricing(0.5, 3, 0.05, 0),
@@ -104,6 +104,9 @@ func publishedModelPricing(now time.Time) map[string]ModelPricing {
 	}
 
 	prices["claude-sonnet-5"] = flatPricing(2, 10, 0.2, 2.5)
+	// Provisional 5.6 estimates until the pricing feed has exact IDs.
+	prices["claude-opus-5-6"] = prices["claude-opus-5-5"]
+	prices["claude-sonnet-5-6"] = prices["claude-sonnet-5"]
 	return prices
 }
 

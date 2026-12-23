@@ -211,7 +211,7 @@ func TestCodexWebSocketCompletionRecordsUsageOnce(t *testing.T) {
 		if _, _, err := conn.Read(ctx); err != nil {
 			return
 		}
-		completed := []byte(`{"type":"response.completed","response":{"id":"resp_usage","model":"gpt-5.5","status":"completed","usage":{"input_tokens":3000000,"input_tokens_details":{"cached_tokens":1000000},"output_tokens":250000,"output_tokens_details":{"reasoning_tokens":125000}}}}`)
+		completed := []byte(`{"type":"response.completed","response":{"id":"resp_usage","service_tier":"default","model":"gpt-5.5","status":"completed","usage":{"input_tokens":3000000,"input_tokens_details":{"cached_tokens":1000000},"output_tokens":250000,"output_tokens_details":{"reasoning_tokens":125000}}}}`)
 		_ = conn.Write(ctx, websocket.MessageText, completed)
 		_ = conn.Write(ctx, websocket.MessageText, completed)
 	})
@@ -237,7 +237,7 @@ func TestCodexWebSocketCompletionRecordsUsageOnce(t *testing.T) {
 	conn := dialClientWS(t, fx, http.Header{
 		"Authorization": []string{"Bearer " + generateClaudePoolToken("test-secret", "ws-user")},
 	})
-	if err := conn.Write(context.Background(), websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-5.5","input":"burn"}`)); err != nil {
+	if err := conn.Write(context.Background(), websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority","input":"burn"}`)); err != nil {
 		t.Fatalf("client write: %v", err)
 	}
 	frames := mustReadUntil(t, conn, `"response.completed"`, 4*time.Second)
@@ -260,13 +260,16 @@ func TestCodexWebSocketCompletionRecordsUsageOnce(t *testing.T) {
 	}
 
 	var count int
-	var accountID, accountType, userID, model string
+	var accountID, accountType, userID, model, requested, reported string
 	var input, cached, output, reasoning int64
 	if err := analytics.db.QueryRow(`
-		SELECT COUNT(*), account_id, account_type, user_id, model,
+		SELECT COUNT(*), account_id, account_type, user_id, model, requested_tier,reported_tier,
 			input_tokens, cached_tokens, output_tokens, reasoning_tokens
-		FROM request_costs`).Scan(&count, &accountID, &accountType, &userID, &model, &input, &cached, &output, &reasoning); err != nil {
+		FROM request_costs`).Scan(&count, &accountID, &accountType, &userID, &model, &requested, &reported, &input, &cached, &output, &reasoning); err != nil {
 		t.Fatal(err)
+	}
+	if requested != "default" || reported != "default" {
+		t.Fatalf("WS tiers: %q %q", requested, reported)
 	}
 	if count != 1 || accountID != "usage" || accountType != string(AccountTypeCodex) || userID != "ws-user" || model != "gpt-5.5" {
 		t.Fatalf("websocket attribution count=%d account=%q type=%q user=%q model=%q", count, accountID, accountType, userID, model)

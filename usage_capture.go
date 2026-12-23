@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 )
 
-func (h *proxyHandler) updateUsageFromBody(a *Account, sample []byte, userID, originID string) {
+func (h *proxyHandler) updateUsageFromBody(a *Account, sample []byte, userID, originID, requestedTier string) {
 	if a == nil || len(sample) == 0 {
 		return
 	}
@@ -26,6 +26,28 @@ func (h *proxyHandler) updateUsageFromBody(a *Account, sample []byte, userID, or
 			continue
 		}
 
+		if a.Type == AccountTypeCodex {
+			if rl, ok := obj["rate_limits"].(map[string]any); ok {
+				a.applyRateLimitsFromTokenCount(rl)
+			}
+			if rl, ok := obj["rate_limit"].(map[string]any); ok {
+				a.applyRateLimitObject(rl)
+			}
+			if resp, ok := obj["response"].(map[string]any); ok {
+				if rl, ok := resp["rate_limit"].(map[string]any); ok {
+					a.applyRateLimitObject(rl)
+				}
+			}
+			if ru := (&CodexProvider{}).ParseUsage(obj); ru != nil {
+				ru.AccountID, ru.UserID, ru.OriginID, ru.AccountType = a.ID, userID, originID, a.Type
+				ru.RequestedTier = accountingTier(requestedTier)
+				a.mu.Lock()
+				ru.PlanType = a.PlanType
+				a.mu.Unlock()
+				h.recordUsage(a, *ru)
+			}
+			continue
+		}
 		if objType, _ := obj["type"].(string); objType == "token_count" {
 			ru := parseTokenCountEvent(obj)
 			if ru != nil {

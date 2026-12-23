@@ -152,7 +152,7 @@ func TestPreflightOriginalIntent(t *testing.T) {
 						t.Errorf("reasoning=%v", reasoning)
 					}
 				}
-				if tc.name == "suffix controls" && obj["service_tier"] != "priority" {
+				if tc.name == "suffix controls" && obj["service_tier"] != "default" {
 					t.Errorf("service_tier=%v", obj["service_tier"])
 				}
 				return preflightReply(), nil
