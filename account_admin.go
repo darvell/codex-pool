@@ -82,7 +82,7 @@ func (p *poolState) clearRateLimits() int {
 	cleared := 0
 	for _, a := range p.accounts {
 		a.mu.Lock()
-		if !a.frozenUntil().After(now) && (accountCoolingDownLocked(a, now) || accountOverloadedLocked(a, now) || a.recoveryLocked().steps > 0) {
+		if accountCoolingDownLocked(a, now) || accountOverloadedLocked(a, now) || a.recoveryLocked().steps > 0 {
 			a.RateLimitUntil = time.Time{}
 			a.clearRecoveryLocked()
 			cleared++
@@ -96,9 +96,6 @@ func (h *proxyHandler) refreshManagedAccount(ctx context.Context, id string) err
 	target := h.pool.accountByID(id)
 	if target == nil {
 		return errAccountNotFound
-	}
-	if target.frozen() {
-		return errCodexFrozen
 	}
 	target.mu.Lock()
 	target.RateLimitUntil = time.Time{}

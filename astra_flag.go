@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -191,4 +194,30 @@ func (g *astraGate) save(f *astraState) {
 	if f.Verified {
 		g.state.Store(f)
 	}
+}
+
+// Called before publication, under the pool lock on reload.
+func (p *poolState) bindCodexSeats(accounts []*Account) {
+	for _, a := range accounts {
+		if a == nil || a.Type != AccountTypeCodex {
+			continue
+		}
+		a.mu.Lock()
+		key := chatGPTPhysicalLocked(a)
+		if key == "" {
+			key = fmt.Sprintf("alias:%x", sha256.Sum256([]byte(a.ID+"\x00"+a.AccountID)))
+		}
+		a.astra = p.astraFlags.seat(key)
+		a.mu.Unlock()
+	}
+}
+
+func (h *proxyHandler) roundTripForSeat(a *Account, model string, req *http.Request) (*http.Response, error) {
+	if a.blocksCodexModel(model) {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, errSeatModelBlocked
+	}
+	return h.roundTripWithFirstByteDeadline(req)
 }

@@ -44,7 +44,7 @@ func (h *proxyHandler) checkAstraSeats(ctx context.Context, now time.Time) {
 		h.pool.mu.RLock()
 		a.mu.Lock()
 		_, listed := accountDiscoveredModel(a, astraSlug)
-		eligible := (listed || (f != nil && !f.Since.IsZero())) && h.pool.getLocked(a.ID) == a && !h.pool.chatGPTReservedLocked(a) && accountAvailableForRoutingLocked(a, now) && !a.NeedsVerification && !a.frozen() && a.AccessToken != ""
+		eligible := (listed || (f != nil && !f.Since.IsZero())) && h.pool.getLocked(a.ID) == a && !h.pool.chatGPTReservedLocked(a) && accountAvailableForRoutingLocked(a, now) && !a.NeedsVerification && a.AccessToken != ""
 		a.mu.Unlock()
 		h.pool.mu.RUnlock()
 		if !eligible {

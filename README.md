@@ -56,13 +56,9 @@ A Codex seat that rejects `gpt-6.3-astra` audio with `invalid_value` on `input` 
 
 The flag and next check survive reloads and restarts in the usage database. Starting one hour after rejection, the pool checks each eligible flagged seat hourly using only an embedded 2.1-second synthetic MP3. The check never fails over or uses customer audio. Only a completed GPT-6.3 Astra response identifying the tones in order clears the flag. Failures and timeouts leave it blocked. `/api/pool/stats` exposes `astra_flag.since` and `astra_flag.next_check` only while flagged.
 
-### Codex overload freezes
+### Codex overload recovery
 
-The pool freezes a physical Codex seat for 120 hours when its observed overload rate stays above 10% for at least 30 minutes. The rate is explicit overloads divided by completed plus explicitly overloaded turns across all chats and aliases, including turns without conversation IDs. Retries on the same seat count once per request. Ordinary throttling, quota exhaustion and generic processing errors do not count.
-
-The rate uses the current minute and 34 preceding minutes. An overload starts the streak; another must confirm it after 30 minutes. At least three overloads must be spaced five minutes or more apart. A rate at or below 10%, 25 minutes without outcomes, or 35 minutes without a qualifying overload resets the streak. Short overload recovery still applies while collecting evidence.
-
-The freeze blocks new traffic, including warm chats, last-resort routing, probes, refreshes, polling and credit redemption. Existing responses can finish. The usage database preserves recent counts and deadlines through restarts. `/status` and operator account details show the UTC deadline. Clearing ordinary cooldowns cannot override it. Evidence starts fresh after expiry.
+The pool backs off overloaded seats and restores their traffic gradually as requests succeed. Repeated overloads do not trigger a five-day freeze. Provider quota holds and authentication failures still block routing.
 
 ## Using the dashboard
 

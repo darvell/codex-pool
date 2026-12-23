@@ -11,7 +11,7 @@ import (
 func TestDashboardAvailability(t *testing.T) {
 	a, b, c, d := contextTestAccount("a", "1"), contextTestAccount("b", "2"), contextTestAccount("c", "3"), contextTestAccount("d", "4")
 	h := &proxyHandler{pool: newPoolState([]*Account{a, b, c, d}, false), cfg: &config{}}
-	freezeForTest(a)
+	a.Dead = true
 	b.Disabled = true
 	h.pool.chatGPTReservations = map[string]chatGPTReservation{c.ID: {Alias: c.ID, Enabled: true}}
 	rec := httptest.NewRecorder()
@@ -23,11 +23,8 @@ func TestDashboardAvailability(t *testing.T) {
 	states := map[string]int{}
 	for _, row := range stats.Accounts {
 		states[row.Status]++
-		if row.Status == "frozen" && row.FrozenUntil == "" {
-			t.Fatal("missing expiry")
-		}
 	}
-	if stats.ActiveAccounts != 1 || states["frozen"] != 1 || states["disabled"] != 1 || states["reserved"] != 1 {
+	if stats.ActiveAccounts != 1 || states["dead"] != 1 || states["disabled"] != 1 || states["reserved"] != 1 {
 		t.Fatal(states)
 	}
 	if _, n, _ := poolModelAvailability(h.pool, AccountTypeCodex); n != 1 {

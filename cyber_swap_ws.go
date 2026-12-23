@@ -124,10 +124,6 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 ) codexCyberSwapResult {
 	ctx := clientReq.Context()
 
-	if opts.InitialAccount.frozen() {
-		http.Error(w, "account unavailable", http.StatusServiceUnavailable)
-		return codexCyberSwapResult{statusCode: http.StatusServiceUnavailable, finalAccount: opts.InitialAccount}
-	}
 	dialCtx, disarmDial := beginFirstByteDeadline(ctx, opts.FirstByteTimeout)
 	initialHeaders := cloneHeader(opts.InitialUpstreamHeaders)
 	scopeCodexDeviceHeaders(initialHeaders, opts.InitialAccount, opts.UserID)
@@ -310,7 +306,6 @@ func (h *proxyHandler) relayCodexWithCyberSwap(
 
 type codexRelayTurn struct {
 	requestedTier   string
-	outcomes        codexTurnOutcomes
 	started         time.Time
 	request         []byte
 	model           string
@@ -779,7 +774,6 @@ func (s *codexRelayState) inspectUpstream(data []byte) ([]byte, error) {
 			turn = s.turns[0]
 		}
 		if turn != nil {
-			turn.outcomes.shed(s.activeAccount, turn.conversationID, turn.attempt, data)
 			count := s.recordOverload(s.activeAccount)
 			if !turn.outputStarted && len(s.turns) == 1 && turn.overloadRetries < maxOverloadRetries {
 				turn.overloadRetries++
@@ -1060,7 +1054,6 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 				if s.h != nil && s.h.pool != nil {
 					s.h.pool.commitPin(turn.conversationID, turn.account, turn.started)
 				}
-				turn.outcomes.record(turn.account, turn.conversationID, freezeTurnID(turn.attempt), false)
 				turn.account.completedCodexTurn(turn.sentAt)
 				if turn.responseID != "" && turn.astraEffort.selected != "" {
 					if s.astraOverrides == nil {
@@ -1430,7 +1423,7 @@ func (s *codexRelayState) recordOverload(account *Account) int {
 // The caller holds turnMu.
 func (s *codexRelayState) overloadAction(pending *overloadPendingErr) overloadAction {
 	hint, _ := overloadRetryHint(nil, pending.frame)
-	if s.activeAccount.frozen() || pending.count > 1 || s.activeAccount.recoveringOverload() || hint > maxOverloadRetryDelay {
+	if pending.count > 1 || s.activeAccount.recoveringOverload() || hint > maxOverloadRetryDelay {
 		return overloadMove
 	}
 	context := overloadContextWebsocket
@@ -1575,7 +1568,7 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 			s.turnMu.Unlock()
 			return s.replaceTurnUpstream(cand, turn, "overload")
 		}
-		if s.activeAccount.frozen() || s.activeAccount.upstreamWait() > maxOverloadRetryDelay {
+		if s.activeAccount.upstreamWait() > maxOverloadRetryDelay {
 			s.turnMu.Unlock()
 			return errors.New("upstream overload wait still active")
 		}
@@ -1619,15 +1612,11 @@ func (s *codexRelayState) retryOverloadedTurn(pending *overloadPendingErr) error
 	turn.responseID = ""
 	turn.restartHealthClock()
 	active := s.activeAccount
+	replay := scopeCodexDeviceBody(append([]byte(nil), turn.request...), active, s.opts.UserID)
 	if active.blocksCodexModel(turn.model) {
 		s.turnMu.Unlock()
 		return errSeatModelBlocked
 	}
-	if active.frozen() {
-		s.turnMu.Unlock()
-		return errCodexFrozen
-	}
-	replay := scopeCodexDeviceBody(append([]byte(nil), turn.request...), active, s.opts.UserID)
 	writeErr := s.upstreamConn.Write(s.ctx, websocket.MessageText, replay)
 	s.turnMu.Unlock()
 	if writeErr == nil {
@@ -1733,10 +1722,6 @@ func (s *codexRelayState) replaceTurnUpstream(cand *Account, turn *codexRelayTur
 		newConn.CloseNow()
 		return errSeatModelBlocked
 	}
-	if cand.frozen() {
-		newConn.CloseNow()
-		return errCodexFrozen
-	}
 	if err := newConn.Write(s.ctx, websocket.MessageText, replay); err != nil {
 		newConn.CloseNow()
 		return fmt.Errorf("replay overloaded turn: %w", err)
@@ -1822,10 +1807,6 @@ func (s *codexRelayState) doSwap(cand *Account) error {
 	if cand.blocksCodexModel(turn.model) {
 		newConn.CloseNow()
 		return errSeatModelBlocked
-	}
-	if cand.frozen() {
-		newConn.CloseNow()
-		return errCodexFrozen
 	}
 	if err := newConn.Write(s.ctx, websocket.MessageText, replay); err != nil {
 		newConn.CloseNow()
@@ -1959,9 +1940,6 @@ func (h *proxyHandler) dialSwappedUpstream(
 	acc *Account,
 	subprotocols []string,
 ) (*websocket.Conn, *http.Response, *Account, error) {
-	if acc.frozen() {
-		return nil, nil, nil, errCodexFrozen
-	}
 	if !h.cfg.disableRefresh && h.needsRefresh(acc) {
 		if err := h.refreshAccount(ctx, acc); err != nil {
 			if h.cfg.debug.Load() {
@@ -1991,9 +1969,6 @@ func (h *proxyHandler) dialSwappedUpstream(
 	h.guardCodexTurnStateEcho(opts.UserID, opts.ConversationID, acc, tmpReq.Header)
 	scopeCodexDeviceHeaders(tmpReq.Header, acc, opts.UserID)
 
-	if acc.frozen() {
-		return nil, nil, nil, errCodexFrozen
-	}
 	dialCtx, disarm := beginFirstByteDeadline(ctx, opts.FirstByteTimeout)
 	conn, resp, _, err := dialUpstreamWebSocketWithSubprotocols(dialCtx, h.transport, opts.InitialOutURL, tmpReq.Header, subprotocols, opts.ReadLimit, opts.CompressionEnabled)
 	if disarm() || errors.Is(err, errUpstreamFirstByteTimeout) || errors.Is(context.Cause(dialCtx), errUpstreamFirstByteTimeout) {

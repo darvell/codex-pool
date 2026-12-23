@@ -247,7 +247,6 @@ func poolModelAvailability(pool *poolState, accountType AccountType, modelIDs ..
 		}
 		available := accountAvailableForRoutingLocked(account, now) && !account.NeedsVerification && !pool.chatGPTReservedLocked(account)
 		if gatedSeats != nil {
-			available = available && !account.frozen()
 			wasAvailable, seen := gatedSeats[account.astra]
 			gatedSeats[account.astra] = wasAvailable || available
 			if !seen {

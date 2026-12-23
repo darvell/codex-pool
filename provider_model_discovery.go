@@ -231,9 +231,6 @@ func providerModelsURL(provider Provider) (*url.URL, bool) {
 }
 
 func fetchProviderModels(ctx context.Context, transport http.RoundTripper, provider Provider, account *Account) (providerModelSnapshot, error) {
-	if account.frozen() {
-		return providerModelSnapshot{}, errCodexFrozen
-	}
 	catalog, err := catalogFor(provider)
 	if err != nil {
 		return providerModelSnapshot{}, err
@@ -313,7 +310,7 @@ func syncProviderModels(ctx context.Context, transport http.RoundTripper, regist
 		return errors.New("missing provider model discovery dependency")
 	}
 	account.mu.Lock()
-	unavailable := account.Dead || account.Disabled || account.frozen()
+	unavailable := account.Dead || account.Disabled
 	account.mu.Unlock()
 	if unavailable {
 		return nil
@@ -371,7 +368,7 @@ func (h *proxyHandler) startProviderModelPoller() {
 	syncAll := func() {
 		for _, account := range h.pool.allAccounts() {
 			account.mu.Lock()
-			unavailable := account.Dead || account.Disabled || account.frozen()
+			unavailable := account.Dead || account.Disabled
 			account.mu.Unlock()
 			if unavailable {
 				continue

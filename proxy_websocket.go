@@ -589,14 +589,8 @@ type webSocketWriter struct {
 func (w *webSocketWriter) Write(ctx context.Context, msgType websocket.MessageType, data []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.seat != nil && !w.seat.astraVerified() && isCodexResponseCreate(data) {
-		model := extractCodexWebSocketRequestedModel(data)
-		if w.seat.blocksCodexModel(model) {
-			return errSeatModelBlocked
-		}
-	}
-	if w.seat.frozen() {
-		return errCodexFrozen
+	if w.seat != nil && !w.seat.astraVerified() && isCodexResponseCreate(data) && w.seat.blocksCodexModel(extractCodexWebSocketRequestedModel(data)) {
+		return errSeatModelBlocked
 	}
 	return w.conn.Write(ctx, msgType, data)
 }
@@ -604,9 +598,6 @@ func (w *webSocketWriter) Write(ctx context.Context, msgType websocket.MessageTy
 func (w *webSocketWriter) Ping(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.seat.frozen() {
-		return nil
-	}
 	return w.conn.Ping(ctx)
 }
 

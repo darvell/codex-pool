@@ -136,16 +136,12 @@ func (a *Account) routingLocked() *codexRouting {
 }
 
 func (a *Account) recoveryLocked() overloadRecovery {
-	until := a.frozenUntil()
 	if a.routing == nil {
-		return overloadRecovery{retryAt: until}
+		return overloadRecovery{}
 	}
 	a.routing.mu.Lock()
 	defer a.routing.mu.Unlock()
 	r := a.routing.recovery
-	if until.After(r.retryAt) {
-		r.retryAt = until
-	}
 	if a.routing.quotaUntil.After(r.retryAt) {
 		r.retryAt = a.routing.quotaUntil
 	}

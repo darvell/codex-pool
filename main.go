@@ -99,9 +99,6 @@ func main() {
 		log.Fatalf("open usage store: %v", err)
 	}
 	defer store.Close()
-	if err := pool.freezes.restore(store.db); err != nil {
-		log.Fatalf("restore Codex account freezes: %v", err)
-	}
 	if err := pool.astraFlags.restore(store.db); err != nil {
 		log.Fatalf("restore Astra account flags: %v", err)
 	}
