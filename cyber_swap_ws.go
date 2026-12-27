@@ -27,6 +27,7 @@ type codexCyberSwapOptions struct {
 	InitialOutURL               *url.URL
 	InitialUpstreamHeaders      http.Header
 	ConversationID              string
+	ClientSessionID             string
 	Model                       string
 	ServiceTier                 string
 	RequiredPlan                string
@@ -310,6 +311,7 @@ type codexRelayTurn struct {
 	request         []byte
 	model           string
 	conversationID  string
+	pinSession      pinSession
 	account         *Account
 	responseID      string
 	outputStarted   bool
@@ -893,7 +895,11 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		}
 	}
 	conversationID := extractConversationIDFromJSON(data)
+	var session pinSession
 	if s.contextEnabled() {
+		if mainCodexTurn(s.opts.ClientSessionID, conversationID) {
+			session = s.h.pool.pinSessionFor(s.opts.ClientSessionID, s.opts.UserID, AccountTypeCodex)
+		}
 		conversationID = codexPinKey(s.opts.UserID, conversationID)
 	}
 	if conversationID == "" {
@@ -914,6 +920,7 @@ func (s *codexRelayState) inspectClient(data []byte) ([]byte, error) {
 		request:        append([]byte(nil), data...),
 		model:          model,
 		conversationID: conversationID,
+		pinSession:     session,
 		account:        s.activeAccount,
 		inputItems:     extractInputItems(data),
 		astraEffort:    override,
@@ -1052,7 +1059,7 @@ func (s *codexRelayState) finishTurn(done *codexRelayTurn) {
 		if turn == done {
 			if turn.completedOK {
 				if s.h != nil && s.h.pool != nil {
-					s.h.pool.commitPin(turn.conversationID, turn.account, turn.started)
+					s.h.pool.commitSessionPin(turn.conversationID, turn.account, turn.started, turn.pinSession)
 				}
 				turn.account.completedCodexTurn(turn.sentAt)
 				if turn.responseID != "" && turn.astraEffort.selected != "" {
@@ -1851,7 +1858,7 @@ func (s *codexRelayState) legacyPin(conversationID string) {
 	if conversationID == "" {
 		return
 	}
-	s.h.pinConversationToCyberAccess(conversationID, AccountTypeCodex, s.opts.RequiredPlan, s.opts.ClientIP, s.activeAccount.ID, s.opts.ReqID)
+	s.h.pinConversationToCyberAccess(conversationID, AccountTypeCodex, s.opts.RequiredPlan, s.opts.ClientIP, s.activeAccount.ID, s.opts.ReqID, pinSession{})
 }
 
 // cyberPolicyHTTPSuppressor wires sseInterceptWriter.onEvent so the
@@ -1862,6 +1869,7 @@ func (s *codexRelayState) legacyPin(conversationID string) {
 // retries and it works.
 type cyberPolicyHTTPSuppressor struct {
 	h              *proxyHandler
+	session        pinSession
 	reqID          string
 	conversationID string
 	requiredPlan   string
@@ -1879,7 +1887,7 @@ func (c *cyberPolicyHTTPSuppressor) onEvent(eventData []byte) (drop bool, termin
 		c.h.metrics.incCyberPolicy(c.accountID, "suppressed_sse")
 	}
 	if c.h != nil && c.conversationID != "" {
-		if c.h.pinConversationToCyberAccess(c.conversationID, AccountTypeCodex, c.requiredPlan, c.clientIP, c.accountID, c.reqID) {
+		if c.h.pinConversationToCyberAccess(c.conversationID, AccountTypeCodex, c.requiredPlan, c.clientIP, c.accountID, c.reqID, c.session) {
 			if c.pinned != nil {
 				*c.pinned = true
 			}

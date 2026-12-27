@@ -509,6 +509,7 @@ type poolState struct {
 	astraFlags          astraRegistry
 	convPin             map[string]string // conversation_id -> account ID
 	pinTimes            map[string]pinTime
+	sessions            sessionBindings
 	pinSweep            time.Time
 	debug               bool
 	rr                  uint64
@@ -545,6 +546,7 @@ func (p *poolState) replace(accs []*Account) {
 	p.accounts = accs
 	p.convPin = map[string]string{}
 	p.pinTimes = nil
+	p.sessions = sessionBindings{}
 	p.rr = 0
 	p.generation++
 	p.antigravityModels.ReplaceAll(antigravityRegistryStateFromAccounts(accs))
@@ -621,6 +623,7 @@ func (p *poolState) replaceWithAntigravityRegistry(accs []*Account) error {
 		}
 	}
 	p.convPin = preservedPins
+	p.sessions = sessionBindings{}
 	p.rr = 0
 	p.generation++
 	p.antigravityModels.ReplaceAll(antigravityRegistryStateFromAccounts(accs))
@@ -1636,11 +1639,15 @@ func scoreTooltipFromBreakdownLocked(a *Account, now time.Time, breakdown scoreB
 }
 
 func (p *poolState) pin(conversationID, accountID string) {
+	p.pinWithSession(conversationID, accountID, pinSession{})
+}
+
+func (p *poolState) pinWithSession(conversationID, accountID string, session pinSession) {
 	if conversationID == "" || accountID == "" {
 		return
 	}
 	p.mu.Lock()
-	p.setPinLocked(conversationID, accountID, time.Now())
+	p.setPinLocked(conversationID, accountID, time.Now(), session)
 	p.mu.Unlock()
 }
 

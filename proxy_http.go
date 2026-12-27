@@ -499,6 +499,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 		}
 	}
 
+	session := h.pool.httpPinSession(r, userID, accountType, conversationID)
 	translated, err := translateProxyRequest(r, bodyBytes, accountType, requestedModel)
 	if err != nil {
 		http.Error(w, "format translation error: "+err.Error(), http.StatusBadRequest)
@@ -1211,7 +1212,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			w.Header().Set("Content-Type", "application/json")
 
 			bufWriter := &responsesBufferingWriter{model: requestedModel, onUsage: recordBufferedUsage}
-			inspectWriter := h.wrapBufferedSSEWithCyberDetector(bufWriter, accountType, acc, conversationID, requiredPlan, originIP, reqID, &cyberPinned)
+			inspectWriter := h.wrapBufferedSSEWithCyberDetector(bufWriter, accountType, acc, conversationID, requiredPlan, originIP, reqID, &cyberPinned, session)
 			inspectWriter = &hostedMCPResponseFilterWriter{w: inspectWriter}
 			if _, err := io.Copy(inspectWriter, resp.Body); err != nil {
 				if h.cfg.debug.Load() {
@@ -1277,7 +1278,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					sampleBuf.Write(data)
 				}
 				if accountType == AccountTypeCodex && !acc.CyberAccess && isCyberPolicyError(data) {
-					if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID) {
+					if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID, session) {
 						cyberPinned = true
 					}
 					return
@@ -1322,7 +1323,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 			w.Header().Set("Content-Type", "application/json")
 
 			bufWriter := &responsesBufferingWriter{model: requestedModel, onUsage: recordBufferedUsage}
-			inspectWriter := h.wrapBufferedSSEWithCyberDetector(bufWriter, accountType, acc, conversationID, requiredPlan, originIP, reqID, &cyberPinned)
+			inspectWriter := h.wrapBufferedSSEWithCyberDetector(bufWriter, accountType, acc, conversationID, requiredPlan, originIP, reqID, &cyberPinned, session)
 			var rawImageStream bytes.Buffer
 			if accountType == AccountTypeCodex {
 				inspectWriter = &hostedMCPResponseFilterWriter{w: io.MultiWriter(inspectWriter, &rawImageStream)}
@@ -1359,7 +1360,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					sampleBuf.Write(data)
 				}
 				if accountType == AccountTypeCodex && !acc.CyberAccess && isCyberPolicyError(data) {
-					if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID) {
+					if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID, session) {
 						cyberPinned = true
 					}
 					return
@@ -1407,7 +1408,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					sampleBuf.Write(data)
 				}
 				if accountType == AccountTypeCodex && !acc.CyberAccess && isCyberPolicyError(data) {
-					if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID) {
+					if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID, session) {
 						cyberPinned = true
 					}
 					return
@@ -1545,7 +1546,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 
 			usageCallback := func(data []byte, add func(RequestUsage)) {
 				if accountType == AccountTypeCodex && !acc.CyberAccess && isCyberPolicyError(data) {
-					if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID) {
+					if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID, session) {
 						cyberPinned = true
 						cancel()
 					}
@@ -1661,7 +1662,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 					}
 				} else if accountType == AccountTypeCodex && !acc.CyberAccess {
 					suppressor := &cyberPolicyHTTPSuppressor{
-						h: h, reqID: reqID, conversationID: conversationID,
+						h: h, reqID: reqID, conversationID: conversationID, session: session,
 						requiredPlan: requiredPlan, clientIP: originIP, accountID: acc.ID, pinned: &cyberPinned,
 					}
 					writer = &sseInterceptWriter{w: writer, onEvent: suppressor.onEvent}
@@ -1770,7 +1771,7 @@ func (h *proxyHandler) proxyRequest(w http.ResponseWriter, r *http.Request, reqI
 				}
 			}
 			if conversationID != "" && !cyberPinned {
-				h.pool.commitPin(conversationID, acc, start)
+				h.pool.commitSessionPin(conversationID, acc, start, session)
 			}
 			// The client now holds this account's turn-state blob. Record it
 			// so a later failover to another account strips the echo instead

@@ -291,6 +291,7 @@ func (p *poolState) reserveAntigravityModel(conversationID string, exclude map[s
 	report := buildAntigravityReport(decisions)
 	if len(eligible) == 0 {
 		if pinnedID != "" {
+			p.sessions.forgetRoute(pinKey)
 			delete(p.convPin, pinKey)
 		}
 		return nil, report
@@ -361,7 +362,9 @@ func (p *poolState) pinAntigravityModel(reservation *antigravityReservation, con
 	if !current {
 		return false
 	}
-	p.convPin["antigravity:"+model+":"+conversationID] = reservation.Account.ID
+	key := "antigravity:" + model + ":" + conversationID
+	p.sessions.forgetRoute(key)
+	p.convPin[key] = reservation.Account.ID
 	return true
 }
 

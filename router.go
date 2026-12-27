@@ -314,6 +314,13 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleChatGPT(w, r)
 		return
 	}
+	if r.URL.Path == sessionAccountPath || strings.HasPrefix(r.URL.Path, sessionAccountPath+"/") {
+		noStore(w)
+		if h.authorizeOperatorBearer(w, r) {
+			h.handleSessionAccount(w, r)
+		}
+		return
+	}
 	reqID := randomID()
 	if h.cfg.debug.Load() {
 		log.Printf("[%s] incoming %s %s", reqID, r.Method, r.URL.Path)

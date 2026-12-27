@@ -34,7 +34,7 @@ func extractConversationIDFromHeaders(headers http.Header) string {
 	return ""
 }
 
-func (h *proxyHandler) pinConversationToCyberAccess(conversationID string, accountType AccountType, requiredPlan, clientIP, currentAccountID, reqID string) bool {
+func (h *proxyHandler) pinConversationToCyberAccess(conversationID string, accountType AccountType, requiredPlan, clientIP, currentAccountID, reqID string, session pinSession) bool {
 	if conversationID == "" || accountType != AccountTypeCodex {
 		return false
 	}
@@ -49,7 +49,7 @@ func (h *proxyHandler) pinConversationToCyberAccess(conversationID string, accou
 		}
 		return false
 	}
-	h.pool.pin(conversationID, acc.ID)
+	h.pool.pinWithSession(conversationID, acc.ID, session)
 	if h.cfg.debug.Load() {
 		log.Printf("[%s] pinned conversation %s to cyber_access account %s after cyber_policy", reqID, conversationID, acc.ID)
 	}
@@ -67,7 +67,7 @@ func (h *proxyHandler) shouldRetryBufferedSSEForCyberPolicy(cyberPinned bool, at
 	return true
 }
 
-func (h *proxyHandler) wrapBufferedSSEWithCyberDetector(under io.Writer, accountType AccountType, acc *Account, conversationID, requiredPlan, originIP, reqID string, cyberPinned *bool) io.Writer {
+func (h *proxyHandler) wrapBufferedSSEWithCyberDetector(under io.Writer, accountType AccountType, acc *Account, conversationID, requiredPlan, originIP, reqID string, cyberPinned *bool, session pinSession) io.Writer {
 	if accountType != AccountTypeCodex || acc == nil || acc.CyberAccess {
 		return under
 	}
@@ -80,7 +80,7 @@ func (h *proxyHandler) wrapBufferedSSEWithCyberDetector(under io.Writer, account
 			if h.metrics != nil {
 				h.metrics.incCyberPolicy(acc.ID, "suppressed_buffered")
 			}
-			if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID) {
+			if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, originIP, acc.ID, reqID, session) {
 				if cyberPinned != nil {
 					*cyberPinned = true
 				}
