@@ -187,6 +187,7 @@ func (h *proxyHandler) proxyRequestWebSocket(
 			InitialOutURL:               outURL,
 			InitialUpstreamHeaders:      upstreamHeaders,
 			ConversationID:              conversationID,
+			ClientSessionID:             clientSessionID(r.Header),
 			Model:                       hintModel,
 			ServiceTier:                 hintTier,
 			RequiredPlan:                requiredPlan,

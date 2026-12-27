@@ -26,6 +26,7 @@ func (h *proxyHandler) proxyRequestStreamed(w http.ResponseWriter, r *http.Reque
 		requestedModel, requestedTier = spooled.Model, spooled.ServiceTier
 	}
 
+	session := h.pool.httpPinSession(r, userID, accountType, conversationID)
 	if accountType == AccountTypeCodex {
 		conversationID = codexPinKey(userID, conversationID)
 	}
@@ -392,7 +393,7 @@ retryAccount:
 	if isSSE {
 		usageCallback := func(data []byte, add func(RequestUsage)) {
 			if accountType == AccountTypeCodex && !acc.CyberAccess && isCyberPolicyError(data) {
-				if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, clientIP, acc.ID, reqID) {
+				if h.pinConversationToCyberAccess(conversationID, accountType, requiredPlan, clientIP, acc.ID, reqID, session) {
 					cyberPinned = true
 					cancel()
 				}
@@ -460,6 +461,7 @@ retryAccount:
 		}
 		if accountType == AccountTypeCodex && !acc.CyberAccess {
 			suppressor := &cyberPolicyHTTPSuppressor{
+				session:        session,
 				h:              h,
 				reqID:          reqID,
 				conversationID: conversationID,
@@ -547,7 +549,7 @@ retryAccount:
 			}
 		}
 		if conversationID != "" && !cyberPinned {
-			h.pool.commitPin(conversationID, acc, start)
+			h.pool.commitSessionPin(conversationID, acc, start, session)
 		}
 		acc.mu.Lock()
 		acc.LastUsed = time.Now()

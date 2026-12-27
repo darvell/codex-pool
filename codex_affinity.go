@@ -28,23 +28,30 @@ func codexPinKey(user, id string) string {
 
 type pinTime struct{ started, expires time.Time }
 
+func (p *poolState) pinExpiredLocked(key string, now time.Time) bool {
+	t, ok := p.pinTimes[key]
+	return ok && !now.Before(t.expires)
+}
+
 func (p *poolState) pinOwnerLocked(key string, now time.Time) string {
-	if t, ok := p.pinTimes[key]; ok && !now.Before(t.expires) {
+	if p.pinExpiredLocked(key, now) {
+		p.sessions.forgetRoute(key)
 		delete(p.pinTimes, key)
 		delete(p.convPin, key)
 	}
 	return p.convPin[key]
 }
 
-func (p *poolState) setPinLocked(key, id string, started time.Time) {
+func (p *poolState) setPinLocked(key, id string, started time.Time, session pinSession) {
+	now := time.Now()
 	if strings.HasPrefix(key, "codex:") {
-		now := time.Now()
 		if p.pinTimes == nil {
 			p.pinTimes = map[string]pinTime{}
 		}
 		if !now.Before(p.pinSweep) {
 			for k, v := range p.pinTimes {
 				if !now.Before(v.expires) || p.convPin[k] == "" {
+					p.sessions.forgetRoute(k)
 					delete(p.pinTimes, k)
 					delete(p.convPin, k)
 				}
@@ -57,9 +64,14 @@ func (p *poolState) setPinLocked(key, id string, started time.Time) {
 		p.pinTimes[key] = pinTime{started, now.Add(codexTurnStateProvenanceTTL)}
 	}
 	p.convPin[key] = id
+	p.recordPinSessionLocked(key, session, started, now)
 }
 
 func (p *poolState) commitPin(key string, a *Account, started time.Time) {
+	p.commitSessionPin(key, a, started, pinSession{})
+}
+
+func (p *poolState) commitSessionPin(key string, a *Account, started time.Time, session pinSession) {
 	if key == "" || a == nil || a.ID == "" {
 		return
 	}
@@ -68,7 +80,7 @@ func (p *poolState) commitPin(key string, a *Account, started time.Time) {
 	if a.Type == AccountTypeCodex && p.currentCodexSeatLocked(a) == nil {
 		return
 	}
-	p.setPinLocked(key, a.ID, started)
+	p.setPinLocked(key, a.ID, started, session)
 }
 
 func codexFailedEvent(obj map[string]any) bool {
